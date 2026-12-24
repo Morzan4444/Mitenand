@@ -27,6 +27,7 @@ export type Photos = ReturnType<typeof usePhotos>
 export function usePhotos(hid: string, onUploaded?: () => Promise<unknown>) {
   const [photos, setPhotos] = useState<Photo[]>([])
   const request = useMutation({ mutationFn: uploadPhoto })
+  const queue = useRef(Promise.resolve())
   const urls = useRef<string[]>([])
   useEffect(() => () => urls.current.forEach((url) => URL.revokeObjectURL(url)), [])
 
@@ -48,19 +49,27 @@ export function usePhotos(hid: string, onUploaded?: () => Promise<unknown>) {
     return added
   }
 
-  /** One after the other, because phones often have little upstream. Never rejects. */
-  const upload = async (entryId: string, list: Photo[] = photos) => {
-    for (const { id, prepared, ...photo } of list) {
-      if (photo.status === 'done' || isFinal({ id, prepared, ...photo })) continue
+  /**
+   * One after the other, also across several calls: together they would share the little upstream of
+   * a phone and run into the time limit of the server. Never rejects.
+   */
+  const upload = (entryId: string, list: Photo[] = photos): Promise<void> => {
+    const open = list.filter((photo) => photo.status !== 'done' && !isFinal(photo))
+    open.forEach(({ id }) => change(id, { status: 'waiting' }))
+    queue.current = queue.current.then(async () => {
+      for (const photo of open) await send(entryId, photo)
+    })
+    return queue.current
+  }
+  const send = async (entryId: string, { id, prepared }: Photo) => {
+    try {
+      const photo = await prepared
       change(id, { status: 'uploading', progress: 0 })
-      try {
-        const onProgress = (progress: number) => change(id, { progress })
-        await request.mutateAsync({ hid, entryId, id, photo: await prepared, onProgress })
-        change(id, { status: 'done' })
-        await onUploaded?.()
-      } catch (error) {
-        change(id, { status: 'failed', code: codeOf(error) })
-      }
+      await request.mutateAsync({ hid, entryId, id, photo, onProgress: (progress) => change(id, { progress }) })
+      change(id, { status: 'done' })
+      await onUploaded?.()
+    } catch (error) {
+      change(id, { status: 'failed', code: codeOf(error) })
     }
   }
   return { photos, add, remove, upload }

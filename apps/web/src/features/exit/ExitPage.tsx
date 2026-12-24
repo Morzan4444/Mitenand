@@ -1,0 +1,161 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ApiError, call, client, hasCode } from '../../api/client'
+import { exitChanged, type Entry } from '../../api/money'
+import { membersQuery, type Household, type Member } from '../../api/queries'
+import { ConfirmButton } from '../../components/ConfirmButton'
+import { ErrorNotice } from '../../components/ErrorNotice'
+import { TextField } from '../../components/Field'
+import { Form, SubmitButton } from '../../components/Form'
+import { Loaded } from '../../components/Loading'
+import { NotFoundPage } from '../../components/NotFoundPage'
+import { Page } from '../../components/Page'
+import { t } from '../../i18n/de'
+import { useHousehold } from '../household/HouseholdLayout'
+import { todayIn } from '../money/dates'
+import { EntryRow } from '../money/EntryRow'
+import { People } from '../money/people'
+
+/** Sets, corrects or withdraws the day on which somebody moves out. */
+export function ExitPage() {
+  const household = useHousehold()
+  const { mid } = useParams()
+  return (
+    <Loaded fullPage query={useQuery(membersQuery(household.id))}>
+      {(members) => {
+        const member = members.find(({ id }) => id === mid)
+        return member ? <Exit household={household} members={members} member={member} /> : <NotFoundPage />
+      }}
+    </Loaded>
+  )
+}
+
+function Exit({ household, members, member }: { household: Household; members: Member[]; member: Member }) {
+  const isMe = member.id === household.me.id
+  const allowed = isMe || household.me.role === 'admin'
+  return (
+    <Page
+      title={isMe ? t('exit.title.you') : t('exit.title.other', { name: member.name })}
+      back={`/h/${household.id}/household`}
+    >
+      {!allowed ? (
+        <p>{t('exit.notAllowed')}</p>
+      ) : member.status === 'closed' ? (
+        <p>{t('settlement.closed')}</p>
+      ) : (
+        <ExitForm household={household} members={members} member={member} isMe={isMe} />
+      )}
+    </Page>
+  )
+}
+
+interface Props {
+  household: Household
+  members: Member[]
+  member: Member
+  isMe: boolean
+}
+
+function ExitForm({ household, members, member, isMe }: Props) {
+  const base = `/h/${household.id}`
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const [leftOn, setLeftOn] = useState(member.leftOn ?? todayIn(household.timezone))
+  const path = { hid: household.id, mid: member.id }
+
+  const save = useMutation({
+    mutationFn: () =>
+      call(client.PUT('/api/v1/households/{hid}/members/{mid}/exit', { params: { path }, body: { leftOn } })),
+    onSuccess: ({ status }) => {
+      void exitChanged(queryClient, household.id)
+      const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
+      return navigate(`${base}/${next}`, { replace: true })
+    },
+  })
+  const withdraw = useMutation({
+    mutationFn: () => call(client.DELETE('/api/v1/households/{hid}/members/{mid}/exit', { params: { path } })),
+    onSuccess: () => {
+      void exitChanged(queryClient, household.id)
+      return navigate(`${base}/household`, { replace: true })
+    },
+  })
+
+  const staying = members.filter(
+    (other) => other.id !== member.id && other.status === 'active' && (other.leftOn === null || other.leftOn > leftOn),
+  )
+  return (
+    <>
+      <p>{isMe ? t('exit.explain.you') : t('exit.explain.other', { name: member.name })}</p>
+      <Form onSubmit={() => save.mutate()}>
+        <TextField
+          label={t('exit.leftOn')}
+          hint={t(member.status === 'movedOut' ? 'exit.leftOnHintMovedOut' : 'exit.leftOnHint')}
+          type="date"
+          value={leftOn}
+          min={member.joinedOn}
+          max="9999-12-31"
+          onChange={(event) => {
+            setLeftOn(event.target.value)
+            save.reset()
+          }}
+          required
+        />
+        {leftOn !== '' && staying.length === 0 && (
+          <div role="status" className="notice warning">
+            <p>
+              <strong>{t('exit.last.title')}</strong>
+            </p>
+            <p>{t('exit.last.text')}</p>
+          </div>
+        )}
+        <ExitError error={save.error} household={household} members={members} isMe={isMe} />
+        <SubmitButton pending={save.isPending}>{t('common.save')}</SubmitButton>
+      </Form>
+      {member.leftOn !== null && member.status === 'active' && (
+        <>
+          <ErrorNotice error={withdraw.error} />
+          <ConfirmButton
+            label={t('exit.withdraw')}
+            confirmLabel={t('exit.withdrawConfirm')}
+            disabled={withdraw.isPending}
+            onConfirm={() => withdraw.mutate()}
+          />
+        </>
+      )}
+      {member.status === 'movedOut' && (
+        <Link to={`${base}/members/${member.id}/settlement`}>{t('balances.settlement')}</Link>
+      )}
+    </>
+  )
+}
+
+/** Explains what stands in the way and leads there. */
+function ExitError({ error, household, members, isMe }: Omit<Props, 'member'> & { error: unknown }) {
+  const details = error instanceof ApiError ? (error.details as { entries?: Entry[] } | undefined) : undefined
+  return (
+    <>
+      <ErrorNotice
+        error={error}
+        texts={{ LAST_ADMIN: t(isMe ? 'exit.lastAdmin.you' : 'exit.lastAdmin.other') }}
+      />
+      {hasCode(error, 'LAST_ADMIN') && (
+        <Link to={`/h/${household.id}/household`} className="button">
+          {t('exit.toMembers')}
+        </Link>
+      )}
+      {hasCode(error, 'EXPENSES_AFTER_EXIT') && details?.entries && (
+        <ul className="plates" aria-label={t('exit.expenses')}>
+          {details.entries.map((entry) => (
+            <EntryRow
+              key={entry.id}
+              entry={entry}
+              people={new People(members, household)}
+              to={`/h/${household.id}/money/entries/${entry.id}`}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
