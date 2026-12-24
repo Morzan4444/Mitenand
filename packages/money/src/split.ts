@@ -1,10 +1,20 @@
 /** Highest amount of a single booking, in cents (Rappen). */
 export const MAX_AMOUNT = 100_000_000
 
-export class MoneyError extends Error {
-  readonly code: string
+export type MoneyErrorCode =
+  | 'INVALID_AMOUNT'
+  | 'NO_PARTICIPANTS'
+  | 'DUPLICATE_MEMBER'
+  | 'INVALID_WEIGHT'
+  | 'INVALID_SHARE'
+  | 'SHARE_SUM_MISMATCH'
+  | 'INVALID_INTERVAL'
+  | 'UNBALANCED'
 
-  constructor(code: string, message: string) {
+export class MoneyError extends Error {
+  readonly code: MoneyErrorCode
+
+  constructor(code: MoneyErrorCode, message: string) {
     super(message)
     this.name = 'MoneyError'
     this.code = code

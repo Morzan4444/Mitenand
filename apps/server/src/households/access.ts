@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, sql, type SQL } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
@@ -33,6 +33,9 @@ export function currentMembership(own: Membership[], today: string): Membership 
     latestFirst.find((m) => memberStatus(m, today) === 'movedOut')
   )
 }
+
+/** The household that `withHousehold` opened the transaction for; null outside of it. */
+export const currentHousehold = sql<string>`nullif(current_setting('app.household_id', true), '')::uuid`
 
 interface HouseholdContext {
   userId: string
@@ -89,7 +92,7 @@ export async function requireMembership(req: FastifyRequest): Promise<void> {
 }
 
 /** Locks the household until the end of the transaction. Take it before checks that others could overtake. */
-export async function lockHousehold(tx: Tx, householdId: string): Promise<Household> {
+export async function lockHousehold(tx: Tx, householdId: string | SQL<string>): Promise<Household> {
   const [household] = await tx.select().from(households).where(eq(households.id, householdId)).for('update')
   if (!household) throw notFound()
   return household

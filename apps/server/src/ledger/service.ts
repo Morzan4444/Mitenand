@@ -1,0 +1,363 @@
+import { isDeepStrictEqual } from 'node:util'
+import { computeBalances, resolveSplit, suggestTransfers, type Entry, type Share, type Split } from '@wg-app/money'
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql, type SQL } from 'drizzle-orm'
+import type { Tx } from '../db/client.js'
+import { entries, entryHistory, entryShares, households, memberships, users, type EntryContent } from '../db/schema.js'
+import { AppError, notFound } from '../errors.js'
+import { currentHousehold, isMemberOn, lockHousehold, type Household, type Membership } from '../households/access.js'
+import { todayIn } from '../households/dates.js'
+import { listMembers } from '../households/service.js'
+
+// Everything here runs inside of withHousehold.
+
+const PAGE_SIZE = 50
+
+type EntryRow = typeof entries.$inferSelect
+type StoredEntry = EntryRow & { shares: Share[] }
+
+export interface ExpenseContent {
+  date: string
+  description: string
+  amount: number
+  payerId: string
+  split: Split
+}
+export interface PaymentContent {
+  date: string
+  description: string
+  amount: number
+  payerId: string
+  toId: string
+}
+/** Without a date, it is today in the time zone of the household. */
+type Undated<T extends { date: string }> = Omit<T, 'date'> & { date?: string | undefined }
+type New<T extends { date: string }> = Undated<T> & { id: string }
+type Recurrence =
+  | { recurringId: string; recurringDueOn: string }
+  | { recurringId?: undefined; recurringDueOn?: undefined }
+
+type Draft = Undated<EntryContent> & { kind: 'expense' | 'payment' }
+
+/**
+ * Books an expense. Repeating the call with the same id and content returns the existing entry in
+ * its present state. `actorId` null stands for the system, whose bookings are no sign of activity.
+ */
+export function createExpense(tx: Tx, input: New<ExpenseContent> & Recurrence, actorId: string | null, now: Date) {
+  const { recurringId, recurringDueOn } = input
+  return createEntry(tx, input.id, expenseDraft(input), actorId, now, { recurringId, recurringDueOn })
+}
+
+/** Like `createExpense`, for money that one member gave another. */
+export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string | null, now: Date) {
+  return createEntry(tx, input.id, paymentDraft(input), actorId, now)
+}
+
+async function createEntry(
+  tx: Tx,
+  id: string,
+  { kind, ...draft }: Draft,
+  actorId: string | null,
+  now: Date,
+  recurrence: Partial<Recurrence> = {},
+): Promise<{ entry: StoredEntry; created: boolean }> {
+  const household = await lockForWriting(tx, actorId, now)
+  const existing = await findEntry(tx, id)
+  if (existing) {
+    const original = await originalContent(tx, existing)
+    // A repeated request without a date may arrive on the next day.
+    const repeated = { ...draft, date: draft.date ?? original.date }
+    if (existing.kind !== kind || !isDeepStrictEqual(repeated, original)) {
+      throw new AppError(409, 'ID_IN_USE', 'Unter dieser ID gibt es bereits eine andere Buchung.')
+    }
+    return { entry: existing, created: false }
+  }
+
+  const today = todayIn(household.timezone, now)
+  const content = { ...draft, date: draft.date ?? today }
+  await assertUnlocked(tx, participants(content))
+  await assertAllowed(tx, kind, content, today)
+  const { shares, ...columns } = content
+  const householdId = household.id
+  await tx.insert(entries).values({ ...columns, ...recurrence, id, householdId, kind, createdBy: actorId, createdAt: now })
+  await insertShares(tx, householdId, id, shares)
+  return { entry: await getEntry(tx, id), created: true }
+}
+
+/** Replaces the content of an expense or payment. `version` is the one the change is based on. */
+export async function updateEntry(
+  tx: Tx,
+  me: Membership,
+  entryId: string,
+  input: { version: number } & (({ kind: 'expense' } & ExpenseContent) | ({ kind: 'payment' } & PaymentContent)),
+  now: Date,
+): Promise<StoredEntry> {
+  const household = await lockForWriting(tx, me.id, now)
+  const entry = await findForChange(tx, entryId, input.version)
+  if (entry.kind !== input.kind) {
+    throw new AppError(409, 'KIND_FIXED', 'Die Art einer Buchung ist nicht änderbar.')
+  }
+  const { kind, ...draft } = input.kind === 'expense' ? expenseDraft(input) : paymentDraft(input)
+  const before = contentOf(entry)
+  const after = { ...draft, date: input.date }
+  await assertUnlocked(tx, [...participants(before), ...participants(after)])
+  if (isDeepStrictEqual(before, after)) return entry
+  await assertAllowed(tx, kind, after, todayIn(household.timezone, now))
+
+  const { shares, ...columns } = after
+  await tx.update(entries).set({ ...columns, version: entry.version + 1 }).where(isEntry(entry.id))
+  await tx
+    .delete(entryShares)
+    .where(and(eq(entryShares.householdId, household.id), eq(entryShares.entryId, entry.id)))
+  await insertShares(tx, household.id, entry.id, shares)
+  await tx
+    .insert(entryHistory)
+    .values({ householdId: household.id, entryId: entry.id, actorId: me.id, at: now, before, after })
+  return getEntry(tx, entry.id)
+}
+
+export async function deleteEntry(tx: Tx, me: Membership, entryId: string, version: number, now: Date): Promise<void> {
+  const household = await lockForWriting(tx, me.id, now)
+  const entry = await findForChange(tx, entryId, version)
+  if (entry.kind === 'writeOff' && me.role !== 'admin') {
+    throw new AppError(403, 'ADMIN_REQUIRED', 'Das dürfen nur Admins.')
+  }
+  const before = contentOf(entry)
+  await assertUnlocked(tx, participants(before))
+  await tx.update(entries).set({ deletedAt: now, version: entry.version + 1 }).where(isEntry(entry.id))
+  await tx
+    .insert(entryHistory)
+    .values({ householdId: household.id, entryId: entry.id, actorId: me.id, at: now, before })
+}
+
+/** The position after an entry in the list, as it was when the page was read. */
+export interface Cursor {
+  date: string
+  id: string
+}
+
+export async function listEntries(tx: Tx, after: Cursor | undefined) {
+  // The date comes from the cursor, because the entry may have been moved to another day since. Its
+  // place in the order of creation never changes.
+  const older =
+    after &&
+    sql`(${entries.date}, ${entries.seq}) <
+      (${after.date}::date, (select c.seq from entries c where c.household_id = ${currentHousehold} and c.id = ${after.id}))`
+  const rows = await selectEntries(tx, and(isNull(entries.deletedAt), older))
+    .orderBy(desc(entries.date), desc(entries.seq))
+    .limit(PAGE_SIZE + 1)
+  const page = rows.slice(0, PAGE_SIZE)
+  const last = rows.length > PAGE_SIZE ? page.at(-1) : undefined
+  return { entries: page, next: last ? { date: last.date, id: last.id } : null }
+}
+
+/** Changes and deletion of an entry, oldest first. Also for deleted entries. */
+export async function listHistory(tx: Tx, entryId: string) {
+  await getEntry(tx, entryId)
+  return tx
+    .select({
+      actorId: entryHistory.actorId,
+      actorName: users.name,
+      at: entryHistory.at,
+      before: entryHistory.before,
+      after: entryHistory.after,
+    })
+    .from(entryHistory)
+    .leftJoin(memberships, eq(memberships.id, entryHistory.actorId))
+    .leftJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(entryHistory.householdId, currentHousehold), eq(entryHistory.entryId, entryId)))
+    .orderBy(asc(entryHistory.id))
+}
+
+/** Balance per member in cents; members without any entry are missing. The sum is always 0. */
+export async function loadBalances(tx: Tx, householdId: string): Promise<Map<string, number>> {
+  const { kind, amount, payerId, toId, direction } = entries
+  const rows = await tx
+    .select({ kind, amount, payerId, toId, direction, shares: sharesOfEntry })
+    .from(entries)
+    .where(and(eq(entries.householdId, householdId), isNull(entries.deletedAt)))
+  return computeBalances(rows.map(toMoneyEntry))
+}
+
+/** Everybody who lives here or still has an open balance, with the payments that would settle it all. */
+export async function getBalances(tx: Tx, householdId: string, now: Date) {
+  // In this order, nobody who joins in between can have a balance but be missing from the members.
+  const balances = await loadBalances(tx, householdId)
+  const members = await listMembers(tx, householdId, now)
+  return {
+    balances: members
+      .map(({ id, name, status }) => ({ memberId: id, name, status, balance: balances.get(id) ?? 0 }))
+      .filter(({ status, balance }) => status === 'active' || balance !== 0),
+    suggestions: suggestTransfers(balances),
+  }
+}
+
+/** Everybody was a member of this household on that day. */
+export async function assertParticipants(tx: Tx, date: string, memberIds: string[]): Promise<void> {
+  const members = await findMembers(tx, memberIds)
+  if (!members.every((m) => isMemberOn(m, date))) {
+    throw new AppError(400, 'NOT_MEMBER_ON_DATE', 'Nicht alle Beteiligten wohnten an diesem Datum in der WG.')
+  }
+}
+
+/** Nobody's settlement is closed. Needs the lock on the household to stay true. */
+export async function assertUnlocked(tx: Tx, memberIds: string[]): Promise<void> {
+  const members = await findMembers(tx, memberIds)
+  if (members.some((m) => m.closedAt)) {
+    const message = 'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen.'
+    throw new AppError(409, 'ENTRY_LOCKED', message)
+  }
+}
+
+async function findMembers(tx: Tx, memberIds: string[]): Promise<Membership[]> {
+  const ids = [...new Set(memberIds)]
+  const members = await tx
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.householdId, currentHousehold), inArray(memberships.id, ids)))
+  if (members.length !== ids.length) {
+    throw new AppError(400, 'UNKNOWN_MEMBER', 'Mindestens eine Person gehört nicht zu dieser WG.')
+  }
+  return members
+}
+
+async function assertAllowed(tx: Tx, kind: Draft['kind'], content: EntryContent, today: string): Promise<void> {
+  if (kind === 'payment') {
+    if (content.payerId === content.toId) {
+      throw new AppError(400, 'SAME_MEMBER', 'Eine Zahlung braucht zwei verschiedene Personen.')
+    }
+    if (content.date > today) {
+      throw new AppError(400, 'DATE_IN_FUTURE', 'Eine Zahlung kann nicht in der Zukunft liegen.')
+    }
+    return
+  }
+  if (content.date > nextYear(today)) {
+    throw new AppError(400, 'DATE_TOO_FAR_AHEAD', 'Das Datum darf höchstens ein Jahr in der Zukunft liegen.')
+  }
+  await assertParticipants(tx, content.date, participants(content))
+}
+
+/** The same day next year. As a mere limit for comparisons, 29 February needs no special treatment. */
+const nextYear = (day: string) => `${Number(day.slice(0, 4)) + 1}${day.slice(4)}`
+
+/** Makes all writing in a household happen one after the other. */
+async function lockForWriting(tx: Tx, actorId: string | null, now: Date): Promise<Household> {
+  const household = await lockHousehold(tx, currentHousehold)
+  if (actorId !== null) {
+    await tx.update(households).set({ lastActivityAt: now }).where(eq(households.id, household.id))
+  }
+  return household
+}
+
+const isEntry = (id: string) => and(eq(entries.householdId, currentHousehold), eq(entries.id, id))
+
+// Part of the same statement as the entry, so that a change in between cannot separate the two.
+// The columns of entries are written out: Drizzle would insert them without the name of the table,
+// and "household_id" alone would mean the one of entry_shares.
+const sharesOfEntry = sql<Share[]>`(
+  select coalesce(json_agg(json_build_object('memberId', s.member_id, 'amount', s.amount) order by s.member_id), '[]')
+  from entry_shares s where s.household_id = entries.household_id and s.entry_id = entries.id)`
+
+const selectEntries = (tx: Tx, condition: SQL | undefined) =>
+  tx
+    .select({ ...getTableColumns(entries), shares: sharesOfEntry })
+    .from(entries)
+    .where(and(eq(entries.householdId, currentHousehold), condition))
+
+async function findEntry(tx: Tx, id: string): Promise<StoredEntry | undefined> {
+  const [entry] = await selectEntries(tx, eq(entries.id, id))
+  return entry
+}
+
+async function getEntry(tx: Tx, id: string): Promise<StoredEntry> {
+  const entry = await findEntry(tx, id)
+  if (!entry) throw notFound()
+  return entry
+}
+
+async function findForChange(tx: Tx, id: string, version: number): Promise<StoredEntry> {
+  const entry = await getEntry(tx, id)
+  if (entry.deletedAt) throw notFound()
+  if (entry.version !== version) {
+    throw new AppError(409, 'ENTRY_CHANGED', 'Die Buchung wurde inzwischen geändert.')
+  }
+  return entry
+}
+
+/** What the entry said before its first change. */
+async function originalContent(tx: Tx, entry: StoredEntry): Promise<EntryContent> {
+  const [first] = await tx
+    .select({ before: entryHistory.before })
+    .from(entryHistory)
+    .where(and(eq(entryHistory.householdId, currentHousehold), eq(entryHistory.entryId, entry.id)))
+    .orderBy(asc(entryHistory.id))
+    .limit(1)
+  return first?.before ?? contentOf(entry)
+}
+
+async function insertShares(tx: Tx, householdId: string, entryId: string, shares: Share[]): Promise<void> {
+  if (shares.length === 0) return
+  await tx.insert(entryShares).values(shares.map((share) => ({ ...share, householdId, entryId })))
+}
+
+const contentOf = ({ date, description, amount, payerId, toId, direction, split, shares }: StoredEntry): EntryContent => ({
+  date,
+  description,
+  amount,
+  payerId,
+  toId,
+  direction,
+  split,
+  shares,
+})
+
+const participants = ({ payerId, toId, shares }: Pick<EntryContent, 'payerId' | 'toId' | 'shares'>) => [
+  payerId,
+  ...(toId === null ? [] : [toId]),
+  ...shares.map((share) => share.memberId),
+]
+
+const expenseDraft = ({ date, description, amount, payerId, split }: Undated<ExpenseContent>): Draft => ({
+  kind: 'expense',
+  date,
+  description,
+  amount,
+  payerId,
+  toId: null,
+  direction: null,
+  split: sorted(split),
+  shares: resolveSplit(amount, split),
+})
+
+const paymentDraft = ({ date, description, amount, payerId, toId }: Undated<PaymentContent>): Draft => ({
+  kind: 'payment',
+  date,
+  description,
+  amount,
+  payerId,
+  toId,
+  direction: null,
+  split: null,
+  shares: [],
+})
+
+/** The order of the participants means nothing and must not look like a difference. */
+function sorted(split: Split): Split {
+  const byMember = (a: { memberId: string }, b: { memberId: string }) => (a.memberId < b.memberId ? -1 : 1)
+  switch (split.mode) {
+    case 'equal':
+      return { mode: 'equal', memberIds: split.memberIds.toSorted() }
+    case 'weights':
+      return { mode: 'weights', weights: split.weights.toSorted(byMember) }
+    case 'exact':
+      return { mode: 'exact', shares: split.shares.toSorted(byMember) }
+  }
+}
+
+type MoneyColumns = Pick<StoredEntry, 'kind' | 'amount' | 'payerId' | 'toId' | 'direction' | 'shares'>
+
+function toMoneyEntry({ kind, amount, payerId, toId, direction, shares }: MoneyColumns): Entry {
+  if (kind === 'expense') return { kind, payerId, amount, shares }
+  // The database guarantees both columns for their kind.
+  if (kind === 'payment') return { kind, fromId: payerId, toId: toId!, amount }
+  return { kind, memberId: payerId, direction: direction!, amount, shares }
+}

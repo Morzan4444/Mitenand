@@ -1,9 +1,12 @@
-import { compareIds } from './split.ts'
+import { compareIds, MoneyError } from './split.ts'
 
 export type Transfer = { fromId: string; toId: string; amount: number }
 
 /** Payments that bring all balances to 0, at most one less than there are members. */
 export function suggestTransfers(balances: Map<string, number>): Transfer[] {
+  if ([...balances.values()].reduce((sum, balance) => sum + balance, 0) !== 0) {
+    throw new MoneyError('UNBALANCED', 'Die Salden ergeben zusammen nicht 0.')
+  }
   const open = [...balances].map(([memberId, balance]) => ({ memberId, balance }))
   open.sort((a, b) => compareIds(a.memberId, b.memberId))
 

@@ -1,5 +1,5 @@
 import * as fc from 'fast-check'
-import { computeBalances, suggestTransfers } from '../src/index.ts'
+import { computeBalances, MoneyError, suggestTransfers } from '../src/index.ts'
 import { entry } from './arbitraries.ts'
 
 test('grösste Schuld wird mit grösstem Guthaben verrechnet', () => {
@@ -31,6 +31,12 @@ test('bei Gleichstand entscheidet die memberId, nicht die Reihenfolge', () => {
 test('ausgeglichene Salden brauchen keine Zahlung', () => {
   expect(suggestTransfers(new Map([['anna', 0]]))).toEqual([])
   expect(suggestTransfers(new Map())).toEqual([])
+})
+
+test.each([[[-100, 99]], [[1]], [[-1]], [[Number.NaN]]])('Salden %j, die nicht 0 ergeben, werden abgelehnt', (values) => {
+  const call = () => suggestTransfers(new Map(values.map((value, i) => [`m${i}`, value])))
+  expect(call).toThrow(MoneyError)
+  expect(call).toThrow(expect.objectContaining({ code: 'UNBALANCED' }))
 })
 
 test('nach allen Vorschlägen sind alle Salden 0, mit höchstens n-1 Zahlungen', () => {

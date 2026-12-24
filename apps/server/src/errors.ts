@@ -1,3 +1,4 @@
+import { MoneyError } from '@wg-app/money'
 import { DrizzleQueryError } from 'drizzle-orm'
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify'
 import type pg from 'pg'
@@ -51,10 +52,14 @@ const clientErrors: Record<number, [code: string, message: string]> = {
   429: ['TOO_MANY_REQUESTS', 'Zu viele Anfragen. Bitte später erneut versuchen.'],
 }
 
-export function errorHandler(error: FastifyError, req: FastifyRequest, reply: FastifyReply) {
+export function errorHandler(error: FastifyError | MoneyError, req: FastifyRequest, reply: FastifyReply) {
   if (error instanceof AppError) {
     if (error.statusCode >= 500) req.log.error(loggable(error))
     return reply.status(error.statusCode).send(errorBody(error.code, error.message))
+  }
+  // Balances that do not add up are no mistake of the client and end as an unexpected error.
+  if (error instanceof MoneyError && error.code !== 'UNBALANCED') {
+    return reply.status(400).send(errorBody(error.code, error.message))
   }
   if (hasZodFastifySchemaValidationErrors(error)) {
     // Nothing can exist under a malformed id.
@@ -62,7 +67,7 @@ export function errorHandler(error: FastifyError, req: FastifyRequest, reply: Fa
     const fields = error.validation.map((v) => v.instancePath.slice(1) || error.validationContext)
     return reply.status(400).send(errorBody('VALIDATION_ERROR', `Ungültige Eingabe: ${fields.join(', ')}`))
   }
-  const status = error.statusCode
+  const status = 'statusCode' in error ? error.statusCode : undefined
   if (status && status >= 400 && status < 500) {
     const [code, message] = clientErrors[status] ?? ['BAD_REQUEST', 'Ungültige Anfrage.']
     return reply.status(status).send(errorBody(code, message))

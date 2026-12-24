@@ -1,5 +1,8 @@
 import { MoneyError } from './split.ts'
 
+const MAX_INTERVAL = 120
+
+/** `interval` is a whole number from 1 to 120. */
 export type Rhythm = { unit: 'week' | 'month' | 'year'; interval: number }
 
 /**
@@ -7,8 +10,8 @@ export type Rhythm = { unit: 'week' | 'month' | 'year'; interval: number }
  * or all from `start` on if `after` is null.
  */
 export function dueDates(rhythm: Rhythm, start: string, after: string | null, until: string): string[] {
-  if (!Number.isInteger(rhythm.interval) || rhythm.interval <= 0) {
-    throw new MoneyError('INVALID_INTERVAL', 'Das Intervall muss eine ganze Zahl grösser als 0 sein.')
+  if (!Number.isInteger(rhythm.interval) || rhythm.interval < 1 || rhythm.interval > MAX_INTERVAL) {
+    throw new MoneyError('INVALID_INTERVAL', `Das Intervall muss eine ganze Zahl von 1 bis ${MAX_INTERVAL} sein.`)
   }
   const dates: string[] = []
   for (let n = 0; ; n++) {

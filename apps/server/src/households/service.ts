@@ -2,7 +2,7 @@ import { and, asc, eq, gt, isNull, ne, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { createToken } from '../auth/tokens.js'
 import type { Tx } from '../db/client.js'
-import { households, invites, memberships, users } from '../db/schema.js'
+import { entries, households, invites, memberships, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentMembership, lockHousehold, memberStatus, type Household, type Membership } from './access.js'
 import { todayIn } from './dates.js'
@@ -103,6 +103,13 @@ export async function getHousehold(tx: Tx, me: Membership, now: Date) {
 }
 
 export async function updateHousehold(tx: Tx, me: Membership, changes: Changes<HouseholdSettings>, now: Date) {
+  const current = await lockHousehold(tx, me.householdId)
+  if (changes.currency && changes.currency !== current.currency) {
+    // Deleted entries count as well: their history shows amounts in the old currency.
+    if ((await tx.$count(entries, eq(entries.householdId, me.householdId))) > 0) {
+      throw new AppError(409, 'CURRENCY_FIXED', 'Die Währung ist nicht mehr änderbar, sobald etwas gebucht wurde.')
+    }
+  }
   const [household] = await tx.update(households).set(changes).where(eq(households.id, me.householdId)).returning()
   if (!household) throw notFound()
   return view(household, me, todayIn(household.timezone, now))

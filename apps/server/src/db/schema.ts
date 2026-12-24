@@ -1,4 +1,5 @@
-import { bigint, date, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { Share, Split } from '@wg-app/money'
+import { bigint, date, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 // Mirrors the SQL files in migrations/, which are the source of truth for constraints and indexes.
 
@@ -73,4 +74,55 @@ export const invites = pgTable('invites', {
   code: text('code').notNull(),
   expiresAt: instant('expires_at').notNull(),
   revokedAt: instant('revoked_at'),
+})
+
+export const entries = pgTable(
+  'entries',
+  {
+    id: uuid('id').notNull(),
+    householdId: uuid('household_id').notNull(),
+    seq: bigint('seq', { mode: 'number' }).notNull().generatedAlwaysAsIdentity(),
+    version: integer('version').notNull().default(1),
+    kind: text('kind', { enum: ['expense', 'payment', 'writeOff'] }).notNull(),
+    date: date('date').notNull(),
+    description: text('description').notNull(),
+    amount: integer('amount').notNull(),
+    payerId: uuid('payer_id').notNull(),
+    toId: uuid('to_id'),
+    direction: text('direction', { enum: ['debt', 'credit'] }),
+    split: jsonb('split').$type<Split>(),
+    createdBy: uuid('created_by'),
+    createdAt: instant('created_at').notNull(),
+    deletedAt: instant('deleted_at'),
+    recurringId: uuid('recurring_id'),
+    recurringDueOn: date('recurring_due_on'),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)
+
+export const entryShares = pgTable(
+  'entry_shares',
+  {
+    householdId: uuid('household_id').notNull(),
+    entryId: uuid('entry_id').notNull(),
+    memberId: uuid('member_id').notNull(),
+    amount: integer('amount').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.entryId, t.memberId] })],
+)
+
+/** What an entry says, without how it came about; this is also what the history keeps. */
+export type EntryContent = Pick<
+  typeof entries.$inferSelect,
+  'date' | 'description' | 'amount' | 'payerId' | 'toId' | 'direction' | 'split'
+> & { shares: Share[] }
+
+export const entryHistory = pgTable('entry_history', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+  householdId: uuid('household_id').notNull(),
+  entryId: uuid('entry_id').notNull(),
+  actorId: uuid('actor_id'),
+  at: instant('at').notNull(),
+  before: jsonb('before').$type<EntryContent>().notNull(),
+  after: jsonb('after').$type<EntryContent>(),
 })

@@ -1,4 +1,5 @@
 import { inspect } from 'node:util'
+import { MoneyError } from '@wg-app/money'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -23,6 +24,12 @@ beforeAll(async () => {
   )
   app.get('/conflict', async () => {
     throw new AppError(409, 'LAST_ADMIN', 'Es braucht mindestens eine Admin-Person.')
+  })
+  app.get('/split', async () => {
+    throw new MoneyError('SHARE_SUM_MISMATCH', 'Die Anteile ergeben nicht den Gesamtbetrag.')
+  })
+  app.get('/unbalanced', async () => {
+    throw new MoneyError('UNBALANCED', 'Die Salden ergeben zusammen nicht 0.')
   })
   app.get('/boom', async () => {
     throw new Error('secret connection string')
@@ -56,6 +63,14 @@ test('fachliche Fehler behalten Status und Code', async () => {
   expect(res.json()).toEqual({ error: { code: 'LAST_ADMIN', message: 'Es braucht mindestens eine Admin-Person.' } })
 })
 
+test('Fehler aus dem Geldpaket ergeben 400 mit ihrem Code', async () => {
+  const res = await t.app.inject('/split')
+  expect(res.statusCode).toBe(400)
+  expect(res.json()).toEqual({
+    error: { code: 'SHARE_SUM_MISMATCH', message: 'Die Anteile ergeben nicht den Gesamtbetrag.' },
+  })
+})
+
 test('kaputtes JSON ergibt 400 in derselben Form', async () => {
   const res = await t.app.inject({
     method: 'POST',
@@ -73,7 +88,8 @@ test('unbekannte Route ergibt 404 in derselben Form', async () => {
   expect(res.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Nicht gefunden.' } })
 })
 
-test.each(['/boom', '/bad-response'])('%s ergibt 500 ohne Interna und wird protokolliert', async (url) => {
+// Balances that do not add up are our fault, not that of the request.
+test.each(['/boom', '/bad-response', '/unbalanced'])('%s ergibt 500 ohne Interna und wird protokolliert', async (url) => {
   const res = await t.app.inject(url)
   expect(res.statusCode).toBe(500)
   expect(res.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Ein unerwarteter Fehler ist aufgetreten.' } })

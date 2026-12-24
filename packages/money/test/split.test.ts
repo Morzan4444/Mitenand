@@ -1,5 +1,5 @@
 import * as fc from 'fast-check'
-import { MoneyError, resolveSplit, type Split } from '../src/index.ts'
+import { MAX_AMOUNT, MoneyError, resolveSplit, type Split } from '../src/index.ts'
 import { splitCase } from './arbitraries.ts'
 
 const sum = (shares: { amount: number }[]) => shares.reduce((total, s) => total + s.amount, 0)
@@ -87,7 +87,8 @@ test.each<[string, number, Split, string]>([
 })
 
 test('der Höchstbetrag ist erlaubt', () => {
-  expect(resolveSplit(100_000_000, one)).toEqual([{ memberId: 'a', amount: 100_000_000 }])
+  expect(MAX_AMOUNT).toBe(100_000_000)
+  expect(resolveSplit(MAX_AMOUNT, one)).toEqual([{ memberId: 'a', amount: MAX_AMOUNT }])
 })
 
 test('die Anteile ergeben immer genau den Gesamtbetrag', () => {
@@ -96,6 +97,47 @@ test('die Anteile ergeben immer genau den Gesamtbetrag', () => {
       const shares = resolveSplit(total, split)
       expect(sum(shares)).toBe(total)
       expect(shares.every((s) => Number.isInteger(s.amount) && s.amount >= 0)).toBe(true)
+    }),
+  )
+})
+
+test('gleiche und gewichtete Anteile liegen weniger als 1 Rappen neben der exakten Quote', () => {
+  fc.assert(
+    fc.property(splitCase, ({ total, split }) => {
+      fc.pre(split.mode !== 'exact')
+      const weights =
+        split.mode === 'weights'
+          ? split.weights
+          : split.mode === 'equal'
+            ? split.memberIds.map((memberId) => ({ memberId, weight: 1 }))
+            : []
+      const weightSum = weights.reduce((acc, w) => acc + BigInt(w.weight), 0n)
+      const amounts = new Map(resolveSplit(total, split).map((s) => [s.memberId, s.amount]))
+      expect(amounts.size).toBe(weights.length)
+      for (const { memberId, weight } of weights) {
+        // |amount - total * weight / weightSum| < 1, without rounding
+        const difference = BigInt(amounts.get(memberId)!) * weightSum - BigInt(total) * BigInt(weight)
+        expect(difference > -weightSum && difference < weightSum).toBe(true)
+      }
+    }),
+  )
+})
+
+test('die Reihenfolge der Eingabe ändert die Anteile nicht', () => {
+  fc.assert(
+    fc.property(splitCase, fc.array(fc.nat(), { minLength: 6, maxLength: 6 }), ({ total, split }, keys) => {
+      const shuffled = <T>(items: T[]) =>
+        items
+          .map((item, i) => ({ item, key: keys[i]! }))
+          .sort((a, b) => a.key - b.key)
+          .map(({ item }) => item)
+      const reordered: Split =
+        split.mode === 'equal'
+          ? { mode: 'equal', memberIds: shuffled(split.memberIds) }
+          : split.mode === 'weights'
+            ? { mode: 'weights', weights: shuffled(split.weights) }
+            : { mode: 'exact', shares: shuffled(split.shares) }
+      expect(resolveSplit(total, reordered)).toEqual(resolveSplit(total, split))
     }),
   )
 })

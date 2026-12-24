@@ -47,6 +47,12 @@ test.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Europe/Zurich'])('unabhä
   expect(dueDates(monthly, '2027-10-31', null, '2027-11-30')).toEqual(['2027-10-31', '2027-11-30'])
 })
 
-test.each([0, -1, 1.5, Number.NaN])('lehnt das Intervall %s ab', (interval) => {
-  expect(() => dueDates({ unit: 'week', interval }, '2027-01-01', null, '2027-02-01')).toThrow(MoneyError)
+test.each([0, -1, 1.5, Number.NaN, 121, 1e300])('lehnt das Intervall %s ab', (interval) => {
+  const call = () => dueDates({ unit: 'week', interval }, '2027-01-01', null, '2027-02-01')
+  expect(call).toThrow(MoneyError)
+  expect(call).toThrow(expect.objectContaining({ code: 'INVALID_INTERVAL' }))
+})
+
+test('das längste Intervall ist 120', () => {
+  expect(dueDates({ unit: 'month', interval: 120 }, '2027-01-31', null, '2037-01-31')).toEqual(['2027-01-31', '2037-01-31'])
 })

@@ -238,7 +238,7 @@ describe('Row-Level Security', () => {
     const isGlobal = (row: (typeof rows)[number]) => global.includes(row.name) && !row.scoped
     expect(rows.filter(isGlobal).map((row) => row.name)).toEqual(global)
     const scoped = rows.filter((row) => !isGlobal(row))
-    expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['households', 'invites', 'memberships']))
+    expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['entries', 'entry_history', 'entry_shares', 'households', 'invites', 'memberships']))
     for (const { name, protected: isProtected, policies } of scoped) {
       const column = name === 'households' ? 'id' : 'household_id'
       expect({ name, isProtected, policies }).toEqual({
