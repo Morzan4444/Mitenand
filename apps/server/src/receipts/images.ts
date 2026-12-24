@@ -3,13 +3,15 @@ import sharp from 'sharp'
 import { AppError } from '../errors.js'
 import { createTurns } from './turns.js'
 
-const MAX_PIXELS = 50_000_000
-/** As much as 50 megapixels with 8 bits and transparency; with 16 bits, fewer pixels fit. */
+/** Enough for the 8160 x 6144 pixels of current phones. */
+const MAX_PIXELS = 51_000_000
+/** As much as 51 megapixels with 8 bits and transparency; with 16 bits, fewer pixels fit. */
 const MAX_DECODED_BYTES = MAX_PIXELS * 4
 const MAX_SIDE = 2000
 /**
  * One picture at a time: the largest allowed ones, interlaced PNG and progressive JPEG, let the
- * whole server grow to about 760 MB, and every further one in parallel would add to that.
+ * whole server grow to about 770 MB, and every further one in parallel would add to that. The
+ * memory limit in compose.yaml leaves room for one.
  */
 const takeTurns = createTurns()
 
@@ -32,7 +34,7 @@ export function convertImage(path: string, userId: string): Promise<Buffer> {
     const pixels = header.width * header.height
     const bytesPerPixel = header.channels * (header.depth === 'uchar' ? 1 : 2)
     if (pixels > MAX_PIXELS || pixels * bytesPerPixel > MAX_DECODED_BYTES) {
-      const message = 'Das Bild hat zu viele Pixel. Möglich sind 50 Megapixel, mit 16 Bit pro Farbe weniger.'
+      const message = 'Das Bild hat zu viele Pixel. Möglich sind 51 Megapixel, mit 16 Bit pro Farbe weniger.'
       throw new AppError(400, 'IMAGE_TOO_LARGE', message)
     }
     return sharp(path, { limitInputPixels: MAX_PIXELS, failOn: 'error' })
