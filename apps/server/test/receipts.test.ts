@@ -244,9 +244,9 @@ describe('Hochladen', () => {
     await expectNothingStored(wg)
   })
 
-  test('über 50 Megapixel: 400', async () => {
+  test('über 51 Megapixel: 400', async () => {
     const wg = await setUp()
-    const huge = await sharp({ create: { width: 10_000, height: 5_001, channels: 3, background: 'red' } })
+    const huge = await sharp({ create: { width: 10_000, height: 5_101, channels: 3, background: 'red' } })
       .png()
       .toBuffer()
     expect(huge.length).toBeLessThan(MB)
@@ -348,13 +348,14 @@ describe('Hochladen', () => {
     await wg.uploaded(entryId)
   })
 
-  test('50 Megapixel als JPEG gehen, mit 16 Bit pro Farbe nur halb so viele', async () => {
+  test('Fotos mit 8160 x 6144 Pixeln gehen, mit 16 Bit pro Farbe nur halb so viele', async () => {
     const wg = await setUp()
-    const create = (width: number, channels: 3 | 4) =>
-      sharp({ create: { width, height: 5000, channels, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } })
-    const photo = await create(10_000, 3).jpeg().toBuffer()
+    const create = (width: number, height: number, channels: 3 | 4) =>
+      sharp({ create: { width, height, channels, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } })
+    // The largest format that phones commonly use.
+    const photo = await create(8160, 6144, 3).jpeg().toBuffer()
     expect((await wg.upload(await wg.addExpense(), photo)).statusCode).toBe(201)
-    const deep = await create(5_001, 4).toColourspace('rgb16').png().toBuffer()
+    const deep = await create(5_101, 5_000, 4).toColourspace('rgb16').png().toBuffer()
     expect((await sharp(deep).metadata()).depth).toBe('ushort')
     expect(code(await wg.upload(await wg.addExpense(), deep))).toEqual([400, 'IMAGE_TOO_LARGE'])
   })

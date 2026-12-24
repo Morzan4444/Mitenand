@@ -1,0 +1,78 @@
+# The app and its database on one server. Settings come from the file .env, see .env.example.
+name: wg-app
+
+services:
+  app:
+    # Without APP_IMAGE, the image is built from this folder.
+    image: ${APP_IMAGE:-localhost/wg-app:latest}
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://wgapp:${POSTGRES_PASSWORD:?is missing in the file .env}@db:5432/wgapp
+      PUBLIC_URL: ${PUBLIC_URL:?is missing in the file .env}
+      SMTP_URL: ${SMTP_URL:?is missing in the file .env}
+      MAIL_FROM: ${MAIL_FROM:?is missing in the file .env}
+      # An empty value means the default of the app.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-}
+      OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: ${LIMIT_RECEIPT_MB_PER_HOUSEHOLD:-}
+      LIMIT_MEMBERS: ${LIMIT_MEMBERS:-}
+      LIMIT_HOUSEHOLDS_PER_USER: ${LIMIT_HOUSEHOLDS_PER_USER:-}
+      LIMIT_HOUSEHOLDS_TOTAL: ${LIMIT_HOUSEHOLDS_TOTAL:-}
+      LIMIT_EMAILS_PER_DAY: ${LIMIT_EMAILS_PER_DAY:-}
+      LIMIT_REQUESTS_PER_MINUTE: ${LIMIT_REQUESTS_PER_MINUTE:-}
+    ports:
+      # Only for the reverse proxy on the same server, which adds HTTPS.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    volumes:
+      - uploads:/data/uploads
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    # Equal values: no swap.
+    mem_limit: 1g
+    memswap_limit: 1g
+    # The same as in the Dockerfile. Images built with Podman may lack it.
+    healthcheck:
+      test: ["CMD", "node", "--eval", "fetch('http://127.0.0.1:3000/healthz').then((res) => process.exit(res.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+    logging: &logging
+      options:
+        max-size: 10m
+
+  db:
+    # Stay on the same Debian release: another one may sort texts differently and damage indexes.
+    image: docker.io/library/postgres:17-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wgapp
+      POSTGRES_DB: wgapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing in the file .env}
+    # No ports: only the app can reach the database.
+    volumes:
+      - db:/var/lib/postgresql/data
+    security_opt:
+      - no-new-privileges
+    healthcheck:
+      # Over TCP: during its first start, PostgreSQL only listens on its socket.
+      test: ["CMD", "pg_isready", "--quiet", "--host", "127.0.0.1", "--username", "wgapp"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging: *logging
+
+volumes:
+  db:
+  uploads:

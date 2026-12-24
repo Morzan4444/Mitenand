@@ -6,3 +6,5 @@ dist
 uploads
 # Written by the browser tests
 /e2e/results
+# Backups made as described in the README
+/backup

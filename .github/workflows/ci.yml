@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ./dev is the same wrapper as on the computers of developers. It uses Podman, which the runners include.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./dev npm ci
+      - run: ./dev npm run typecheck
+      - run: ./dev npm test
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./dev npm ci
+      - run: ./dev e2e
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/smoke.sh
+      - name: Start compose.yaml
+        run: |
+          if docker compose config --quiet 2>/dev/null; then
+            echo "compose.yaml must not work without a password" >&2
+            exit 1
+          fi
+          sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 32)/" \
+            -e 's|^PUBLIC_URL=.*|PUBLIC_URL=http://localhost:3000|' \
+            -e 's|^SMTP_URL=.*|SMTP_URL=smtp://127.0.0.1:1|' \
+            -e 's|^MAIL_FROM=.*|MAIL_FROM=wg@example.com|' .env.example > .env
+          docker compose up --detach --build --wait --wait-timeout 120 || { docker compose logs; exit 1; }
+          curl --fail http://127.0.0.1:3000/healthz

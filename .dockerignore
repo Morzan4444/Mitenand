@@ -1,5 +1,6 @@
 .git
 .superpowers
+.worktrees
 **/.env
 **/.env.*
 !**/.env.example
@@ -7,3 +8,4 @@
 **/dist
 **/uploads
 e2e/results
+backup
