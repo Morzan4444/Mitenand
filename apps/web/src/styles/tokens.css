@@ -1,0 +1,66 @@
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2')
+    format('woff2');
+}
+
+/* Named after the parts of a house: plaster, shutters, lamps, brick. */
+:root {
+  color-scheme: light dark;
+
+  --plaster: #e6ece3;
+  --paper: #fafcf7;
+  --ink: #1c2822;
+  --ink-soft: #4a5a51;
+  --line: #c6d1c4;
+  --control: #6f7f75;
+  --shutter: #1d5a47;
+  --shutter-soft: #d3e4d8;
+  --on-shutter: #f7fbf4;
+  --lamp: #f7d06c;
+  --glow: transparent;
+  --wing: #1d5a47;
+  --brick: #a23a22;
+  --brick-soft: #f7e2d9;
+  --roof: #b4583f;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2.25rem;
+  --space-7: 3.5rem;
+
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-title: 'Bricolage Grotesque', var(--font-body);
+  --text-s: 0.9375rem;
+  --text-m: 1.0625rem;
+  --text-l: 1.375rem;
+  --text-xl: clamp(2rem, 1.6rem + 1.6vw, 2.75rem);
+
+  --radius: 0.5rem;
+  --touch: 3rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --plaster: #121915;
+    --paper: #1c2620;
+    --ink: #e8eee4;
+    --ink-soft: #a8b8ac;
+    --line: #35443b;
+    --control: #7d9084;
+    --shutter: #8fd0b3;
+    --shutter-soft: #274437;
+    --on-shutter: #0d2119;
+    --lamp: #f5c65a;
+    --glow: rgb(245 198 90 / 0.45);
+    --wing: #37705b;
+    --brick: #f3a18a;
+    --brick-soft: #43241c;
+    --roof: #7d3d2d;
+  }
+}

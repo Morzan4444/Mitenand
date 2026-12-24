@@ -9,6 +9,7 @@ test('setzt die Standardwerte', () => {
     PORT: 3000,
     PUBLIC_URL: 'http://localhost:3000',
     UPLOAD_DIR: './uploads',
+    WEB_DIR: expect.stringMatching(/\/apps\/web\/dist$/),
     REGISTRATION_ENABLED: true,
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 250,
     LIMIT_MEMBERS: 15,

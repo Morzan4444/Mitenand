@@ -1,0 +1,54 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { call, client } from '../../api/client'
+import { meQuery } from '../../api/queries'
+import { ErrorNotice } from '../../components/ErrorNotice'
+import { NAME_RULES, TextField } from '../../components/Field'
+import { Form, SubmitButton } from '../../components/Form'
+import { Notice } from '../../components/Notice'
+import { Page } from '../../components/Page'
+import { t } from '../../i18n/de'
+import { useMe } from './guards'
+
+export function AccountPage() {
+  const me = useMe()
+  const queryClient = useQueryClient()
+  const rename = useMutation({
+    mutationFn: (name: string) => call(client.PATCH('/api/v1/me', { body: { name } })),
+    onSuccess: (user) => {
+      queryClient.setQueryData(meQuery.queryKey, user)
+      // The lists of members contain the name as well.
+      return queryClient.invalidateQueries({ queryKey: ['household'] })
+    },
+  })
+  const logout = useMutation({
+    mutationFn: () => call(client.POST('/api/v1/auth/logout')),
+    // A full page load leaves nothing of this person in memory.
+    onSuccess: () => window.location.assign('/login'),
+  })
+  return (
+    <Page title={t('account.title')} back="/">
+      <Form onSubmit={({ name = '' }) => rename.mutate(name)}>
+        <TextField
+          label={t('field.name')}
+          hint={t('field.nameHint')}
+          name="name"
+          autoComplete="name"
+          defaultValue={me.name}
+          onChange={rename.reset}
+          {...NAME_RULES}
+        />
+        <ErrorNotice error={rename.error} />
+        {rename.isSuccess && <Notice>{t('common.saved')}</Notice>}
+        <SubmitButton pending={rename.isPending}>{t('common.save')}</SubmitButton>
+      </Form>
+      <dl className="facts">
+        <dt>{t('account.email')}</dt>
+        <dd>{me.email}</dd>
+      </dl>
+      <ErrorNotice error={logout.error} />
+      <button type="button" className="button" disabled={logout.isPending} onClick={() => logout.mutate()}>
+        {t('account.logout')}
+      </button>
+    </Page>
+  )
+}
