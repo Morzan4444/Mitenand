@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { day, flat, photo, png } from '../support/money.ts'
 import { api, db, expect, test } from '../support/test.ts'
@@ -402,6 +403,7 @@ test('Miete als wiederkehrende Ausgabe anlegen, ändern und löschen', async ({ 
 test('eine pausierte Vorlage nennt den Grund und lässt sich korrigieren und fortsetzen', async ({ page, newPerson }) => {
   const { hid, url, anna, ben, moveOut } = await flat(page, newPerson)
   await api(anna.context, 'POST', `/households/${hid}/recurring`, {
+    id: randomUUID(),
     description: 'Internet',
     amount: 6000,
     payerId: ben.id,
@@ -416,7 +418,7 @@ test('eine pausierte Vorlage nennt den Grund und lässt sich korrigieren und for
   await page.getByRole('link', { name: 'Internet korrigieren' }).click()
   await expect(main(page)).toContainText('Ben wohnt nicht mehr hier')
   await expect(main(page)).toContainText('2 Termine')
-  await save(page).click()
+  await page.getByRole('button', { name: 'Speichern und fortsetzen' }).click()
   await expect(alert(page)).toContainText('Wähle, wer bezahlt')
   await page.getByRole('group', { name: 'Bezahlt von' }).getByLabel('Anna').check()
   await page.getByRole('radio', { name: 'Nachtragen' }).check()

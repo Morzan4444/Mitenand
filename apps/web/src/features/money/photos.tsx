@@ -111,7 +111,7 @@ export function PhotoList({ photos: { photos, remove, upload }, entryId }: { pho
           <Preview url={photo.url} name={photo.name} />
           <div role={photo.status === 'failed' ? 'alert' : undefined}>
             <strong>{photo.name}</strong>
-            <PhotoStatus photo={photo} />
+            <PhotoStatus photo={photo} sending={entryId !== undefined} />
           </div>
           {entryId && photo.status === 'failed' && !isFinal(photo) && (
             <button
@@ -139,17 +139,23 @@ export function PhotoList({ photos: { photos, remove, upload }, entryId }: { pho
   )
 }
 
-function PhotoStatus({ photo: { status, progress, code, name } }: { photo: Photo }) {
+function PhotoStatus({ photo: { status, progress, code, name }, sending }: { photo: Photo; sending: boolean }) {
   switch (status) {
     case 'waiting':
-      return null
+      return sending ? <p className="field-hint">{t('photos.waiting')}</p> : null
     case 'uploading':
       return <progress max={100} value={progress} aria-label={t('photos.uploading', { name })} />
     case 'done':
       return <p className="field-hint">{t('photos.done')}</p>
     case 'failed':
-      return <p className="field-error">{code === 'LIMIT_REACHED' ? t('photos.full') : errorText(code ?? 'UNKNOWN')}</p>
+      return <p className="field-error">{photoError(code ?? 'UNKNOWN')}</p>
   }
+}
+
+function photoError(code: string): string {
+  if (code === 'LIMIT_REACHED') return t('photos.full')
+  if (code === 'PAYLOAD_TOO_LARGE') return t('photos.tooLarge')
+  return errorText(code)
 }
 
 function Preview({ url, name }: { url: string; name: string }) {

@@ -4,7 +4,9 @@ import type { Household } from '../../api/queries'
 import { t, type TextKey } from '../../i18n/de'
 
 /** Texts that exist twice: "….you" for the person themselves and "….other" with a {name}. */
-type PersonalText = { [K in TextKey]: K extends `${infer Base}.you` ? Base : never }[TextKey]
+type PersonalText = {
+  [K in TextKey]: K extends `${infer Base}.you` ? (`${Base}.other` extends TextKey ? Base : never) : never
+}[TextKey]
 
 export const ownBalance = ({ balances }: Balances, { me }: Household) =>
   balances.find(({ memberId }) => memberId === me.id)?.balance ?? 0

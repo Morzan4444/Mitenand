@@ -1,8 +1,8 @@
 import { dueDates } from '@wg-app/money'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
-import { call, client } from '../../api/client'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { call, client, hasCode, newId } from '../../api/client'
 import { recurringChanged } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -45,34 +45,30 @@ function NewTemplate({ household, members }: { household: Household; members: Me
     startOn: today,
     endOn: '',
   })
-  // The server cannot recognise a repeated request here, so a second press must not send one.
-  const sending = useRef(false)
+  // Stays the same until it is saved, so that trying again never creates it twice.
+  const [id] = useState(newId)
   const create = useMutation({
     mutationFn: async () => {
-      const body = readTemplate(draft, residents)
+      const body = { id, ...readTemplate(draft, residents) }
       return call(client.POST('/api/v1/households/{hid}/recurring', { params: { path: { hid } }, body }))
     },
     onSuccess: () => {
       void recurringChanged(queryClient, hid)
       return navigate(list, { replace: true })
     },
-    onError: () => {
-      sending.current = false
-    },
   })
   return (
     <Page title={t('recurring.new')} back={list}>
-      <Form
-        onSubmit={() => {
-          if (sending.current) return
-          sending.current = true
-          create.mutate()
-        }}
-      >
+      <Form onSubmit={() => create.mutate()}>
         <TemplateFields household={household} members={members} value={draft} onChange={setDraft} />
         <AlreadyDue draft={draft} today={today} />
         <FormEnd>
-          <ErrorNotice error={create.error} texts={{ NETWORK_ERROR: t('recurring.maybeSaved') }} />
+          <ErrorNotice error={create.error} texts={{ ID_IN_USE: t('recurring.alreadySaved') }} />
+          {hasCode(create.error, 'ID_IN_USE') && (
+            <Link to={`${list}/${id}`} className="button">
+              {t('recurring.editSaved')}
+            </Link>
+          )}
           <SubmitButton pending={create.isPending || !addsUp(draft, residents)}>{t('common.save')}</SubmitButton>
         </FormEnd>
       </Form>

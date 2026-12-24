@@ -25,6 +25,8 @@
   --brick: #a23a22;
   --brick-soft: #f7e2d9;
   --roof: #b4583f;
+  --warning: #fbedc2;
+  --warning-line: #d9ae3c;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -62,5 +64,7 @@
     --brick: #f3a18a;
     --brick-soft: #43241c;
     --roof: #7d3d2d;
+    --warning: #3b321b;
+    --warning-line: #8a7132;
   }
 }

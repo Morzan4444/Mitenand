@@ -180,6 +180,15 @@ input[aria-invalid] {
   }
 }
 
+.notice.warning {
+  border: 1.5px solid var(--warning-line);
+  background: var(--warning);
+}
+
+.notice h2 {
+  font-size: 1.1875rem;
+}
+
 .empty {
   display: grid;
   gap: var(--space-2);
@@ -275,6 +284,290 @@ a.plate:hover strong {
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* Amounts never break apart */
+
+.money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.amount-large {
+  font-family: var(--font-title);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+/* The own balance: like the balances below it, but first and large */
+
+.own-balance {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-5);
+  border: 1.5px solid var(--line);
+  border-left: 0.5rem solid var(--shutter);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.own-balance.owes {
+  border-left-color: var(--brick);
+}
+
+.own-balance > p:first-child {
+  font-size: 1.1875rem;
+  font-weight: 600;
+}
+
+.own-balance > .money {
+  font-family: var(--font-title);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.own-balance > .button {
+  margin-top: var(--space-2);
+}
+
+/* Entries: what on the left, how much on the right, details below */
+
+.plate.entry > .money,
+.plate.balance > span {
+  grid-area: 1 / 2;
+  color: var(--ink);
+  font-size: var(--text-m);
+  font-weight: 600;
+}
+
+.plate.balance > .owes {
+  color: var(--brick);
+}
+
+.plate.balance > a {
+  grid-row: 2;
+}
+
+.plate > a:not(.button) {
+  justify-self: start;
+  align-content: center;
+  min-height: 2.75rem;
+}
+
+.plate.transfer {
+  gap: var(--space-2) var(--space-3);
+}
+
+.plate.transfer > .button {
+  justify-self: start;
+}
+
+.links {
+  display: grid;
+  justify-items: start;
+}
+
+.links > a {
+  align-content: center;
+  min-height: var(--touch);
+}
+
+.facts > div {
+  display: contents;
+}
+
+.history {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.history ul {
+  margin-top: var(--space-1);
+  padding-left: var(--space-4);
+  list-style: disc;
+}
+
+/* Splitting an expense */
+
+.split {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.split > legend {
+  margin-bottom: var(--space-1);
+  font-weight: 600;
+}
+
+.split-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.split-row > .field {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 11rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.split-row .field > p {
+  grid-column: 1 / -1;
+}
+
+.split-row:has(.split-share) > .field {
+  grid-template-columns: minmax(0, 1fr) 5rem;
+}
+
+.split-row input {
+  text-align: right;
+}
+
+.split-row .amount input {
+  font-size: var(--text-m);
+}
+
+.split-share {
+  flex: none;
+  min-width: 6.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.split-rest {
+  color: var(--brick);
+  font-weight: 600;
+}
+
+.split-rest.done {
+  color: var(--shutter);
+}
+
+.field-pair {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  gap: var(--space-3);
+}
+
+/* Photos */
+
+.button:has(> input[type='file']:focus-visible) {
+  outline: 3px solid var(--shutter);
+  outline-offset: 2px;
+}
+
+/* A second button that does the same is no use without a camera at hand. */
+@media not (pointer: coarse) {
+  .button.camera {
+    display: none;
+  }
+}
+
+.photo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.photo-row > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.photo-row progress {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-2);
+  accent-color: var(--shutter);
+}
+
+.thumbnail {
+  flex: none;
+  width: 4rem;
+  height: 4rem;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+
+.receipts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: var(--space-2);
+}
+
+.receipts button {
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  cursor: zoom-in;
+}
+
+.receipts img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+}
+
+.receipt {
+  width: fit-content;
+  max-width: min(56rem, 100vw - 2 * var(--space-4));
+  max-height: calc(100dvh - 2 * var(--space-4));
+  padding: var(--space-4);
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.receipt::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.receipt img {
+  display: block;
+  min-width: min(16rem, 100%);
+  max-width: 100%;
+  max-height: calc(100dvh - 10rem);
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.receipt > .notice,
+.receipt > .actions {
+  margin-top: var(--space-4);
+}
+
+/* Balances before and after */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1.5px solid var(--line);
+  background: var(--paper);
+}
+
+th,
+td {
+  padding: var(--space-3);
+  border-top: 1.5px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+td {
+  font-variant-numeric: tabular-nums;
 }
 
 /* The house on the start screen */
