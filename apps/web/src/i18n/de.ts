@@ -503,6 +503,7 @@ const de = {
     'E-Mail oder Passwort stimmt nicht. Hast du dein Konto neu erstellt? Dann öffne zuerst den Link in der E-Mail.',
   'error.INVALID_TOKEN': 'Dieser Link ist abgelaufen oder wurde schon benutzt.',
   'error.TOO_MANY_REQUESTS': 'Das war zu viel auf einmal. Bitte warte eine Weile und versuche es dann nochmals.',
+  'error.REGISTRATIONS_PAUSED': 'Heute haben sich schon zu viele neu registriert. Versuche es bitte morgen nochmals.',
   'error.REGISTRATION_DISABLED': 'Hier kannst du nur mit einer gültigen Einladung ein Konto erstellen.',
   'error.UNAUTHENTICATED': 'Bitte melde dich neu an.',
   'error.FOREIGN_ORIGIN':

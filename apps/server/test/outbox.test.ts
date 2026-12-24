@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from 'node:net'
 import { inspect } from 'node:util'
 import { asc } from 'drizzle-orm'
 import { emailOutbox } from '../src/db/schema.js'
-import { createMailer, enqueueMail, sendPendingMails, type Mail } from '../src/mail/outbox.js'
+import { cleanUpOutbox, createMailer, enqueueMail, sendPendingMails, type Mail } from '../src/mail/outbox.js'
 import { createTestApp } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -38,8 +38,10 @@ const deps = (limit = 0, mailer = deliver) => ({
   config: { ...t.config, LIMIT_EMAILS_PER_DAY: limit },
   mailer,
 })
-const enqueue = (subject: string, priority: 'account' | 'notice' = 'account') =>
-  t.db.transaction((tx) => enqueueMail(tx, { to: 'anna@example.com', subject, text: `Text ${subject}`, priority }))
+const enqueue = (subject: string, priority: 'confirmed' | 'account' | 'notice' = 'account', expiresAt?: Date) =>
+  t.db.transaction((tx) =>
+    enqueueMail(tx, { to: 'anna@example.com', subject, text: `Text ${subject}`, priority, ...(expiresAt && { expiresAt }) }),
+  )
 const rows = () => t.db.select().from(emailOutbox).orderBy(asc(emailOutbox.id))
 const subjects = () => sent.map((mail) => mail.subject)
 
@@ -87,8 +89,41 @@ test('Hinweise belegen höchstens die Hälfte des Tageslimits, Konto-Mails den R
   expect(await sendPendingMails(deps(0))).toBe(3)
 })
 
+test('ein Fünftel des Tageslimits bleibt für bestätigte Konten, und ihre Mails gehen zuerst', async () => {
+  for (let i = 0; i < 9; i++) await enqueue(`Neu ${i}`)
+  expect(await sendPendingMails(deps(10))).toBe(8)
+  for (let i = 0; i < 3; i++) await enqueue(`Reset ${i}`, 'confirmed')
+  expect(await sendPendingMails(deps(10))).toBe(2)
+  expect(subjects().slice(8)).toEqual(['Reset 0', 'Reset 1'])
+  t.setNow(new Date('2027-01-11T00:00:00Z'))
+  await sendPendingMails(deps(10))
+  expect(subjects().slice(10)).toEqual(['Reset 2', 'Neu 8'])
+})
+
+test('ist der Link abgelaufen, verschwindet der Text, auch wenn heute nichts mehr verschickt wird', async () => {
+  await enqueue('heute', 'account')
+  expect(await sendPendingMails(deps(1))).toBe(1)
+  await enqueue('Link', 'account', new Date(START.getTime() + MINUTE))
+  await sendPendingMails(deps(1))
+  expect((await rows())[1]?.text).toBe('Text Link')
+  t.setNow(new Date(START.getTime() + MINUTE))
+  await sendPendingMails(deps(1))
+  expect((await rows())[1]).toMatchObject({ text: null, sentAt: null })
+  t.setNow(new Date(START.getTime() + 31 * 24 * 60 * MINUTE))
+  await cleanUpOutbox(t)
+  expect(await rows()).toEqual([])
+})
+
+test('eine Mail, die gerade unterwegs ist, verliert ihren Text nicht', async () => {
+  await enqueue('Link', 'account', new Date(START.getTime() + MINUTE))
+  await t.db.update(emailOutbox).set({ lockedUntil: new Date(START.getTime() + 5 * MINUTE) })
+  t.setNow(new Date(START.getTime() + 2 * MINUTE))
+  await sendPendingMails(deps())
+  expect((await rows())[0]?.text).toBe('Text Link')
+})
+
 test('parallele Läufe verschicken nichts doppelt und halten das Limit ein', async () => {
-  for (let i = 0; i < 8; i++) await enqueue(`Mail ${i}`)
+  for (let i = 0; i < 8; i++) await enqueue(`Mail ${i}`, 'confirmed')
   const slow = async (mail: Mail) => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     sent.push(mail)

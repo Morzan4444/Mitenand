@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import { verifyPassword } from '../auth/passwords.js'
 import { requireUser } from '../auth/sessions.js'
-import { accountKey, mailKey } from '../auth/service.js'
+import { forgetThrottlesOf } from '../auth/service.js'
 import { resetThrottle, throttle } from '../auth/throttle.js'
 import type { Tx } from '../db/client.js'
 import { emailOutbox, emailTokens, households, memberships, sessions, users } from '../db/schema.js'
@@ -92,7 +92,7 @@ async function deleteAccount(deps: AppDeps, userId: string, password: string): P
     await tx.delete(emailOutbox).where(and(eq(emailOutbox.to, email), isNull(emailOutbox.sentAt)))
     // Mails that went out still count for the daily limit.
     await tx.update(emailOutbox).set({ to: '', lastError: null }).where(eq(emailOutbox.to, email))
-    for (const key of [accountKey(email), mailKey(email)]) await resetThrottle(tx, key)
+    await forgetThrottlesOf(tx, email)
     await tx
       .update(users)
       .set({ name: 'Ehemaliges Mitglied', email: null, passwordHash: null, emailVerifiedAt: null, deletedAt: now() })

@@ -8,7 +8,7 @@ import { loggable } from '../errors.js'
 import { memberStatus } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { loadBalances } from '../ledger/service.js'
-import { enqueueMail } from '../mail/outbox.js'
+import { enqueueMail, isQueueFull } from '../mail/outbox.js'
 import { inactivityMail } from './mails.js'
 
 const DAY = 24 * 60 * 60_000
@@ -97,6 +97,8 @@ async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promi
 
   const isRecent = valid.some(({ queuedAt }) => queuedAt.getTime() + REPEATED_AFTER > time.getTime())
   if (isRecent || (await isWaiting(tx, idsOf(valid)))) return false
+  // It would only wait there and announce a day that is too early by then. The next run tries again.
+  if (await isQueueFull(tx, config, 'notice')) return false
   await dropWarnings(tx, idsOf(warnings))
   const earliest = new Date(Math.max(endOfPeriod.getTime(), time.getTime() + NOTICE_PERIOD))
   const content = {
