@@ -322,6 +322,30 @@ test.describe('Fotos unterwegs', () => {
     await expect.poll(() => db('select id from receipts where household_id = $1', [hid])).toHaveLength(2)
   })
 
+  test('ist der Server voll, bleibt die Ausgabe, und das Foto lässt sich nur noch entfernen', async ({ page, newPerson }) => {
+    const { hid, url } = await flat(page, newPerson)
+    let requests = 0
+    await page.route('**/receipts?*', (route) => {
+      requests++
+      return route.fulfill({ status: 409, json: { error: { code: 'SERVER_STORAGE_FULL', message: 'x' } } })
+    })
+    await page.goto(url('/money/new'))
+    await amount(page).fill('20')
+    await page.getByLabel('Wofür?').fill('Putzmittel')
+    await picker(page).setInputFiles([photo('a.png')])
+    await save(page).click()
+    await expect(page.getByRole('list', { name: 'Fotos' })).toContainText('Auf diesem Server ist kein Platz mehr für Fotos.')
+    await expect(page.getByRole('button', { name: 'a.png nochmals hochladen' })).toHaveCount(0)
+    await page.getByRole('navigation').getByRole('link', { name: 'Start' }).click()
+    const notice = page.getByRole('region', { name: 'Foto nicht angekommen' })
+    await expect(notice).toContainText('kein Platz mehr')
+    await expect(notice.getByRole('button')).toHaveCount(1)
+    await notice.getByRole('button', { name: 'a.png entfernen' }).click()
+    await expect(notice).toHaveCount(0)
+    expect(requests).toBe(1)
+    expect(await db('select id from entries where household_id = $1', [hid])).toHaveLength(1)
+  })
+
   test('nach dem Abmelden ist nichts mehr davon da', async ({ page, newPerson }) => {
     const { url } = await flat(page, newPerson)
     await page.goto(url('/money/new'))

@@ -36,7 +36,10 @@ export function preparePhotos(files: File[]): Photo[] {
 export const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : 'UNKNOWN')
 
 /** Trying again cannot help with these. */
-const FINAL = ['HEIC', 'UNSUPPORTED_IMAGE', 'PAYLOAD_TOO_LARGE', 'IMAGE_TOO_LARGE', 'NOT_FOUND', 'ENTRY_LOCKED']
+const FINAL = [
+  ...['HEIC', 'UNSUPPORTED_IMAGE', 'PAYLOAD_TOO_LARGE', 'IMAGE_TOO_LARGE'],
+  ...['NOT_FOUND', 'ENTRY_LOCKED', 'SERVER_STORAGE_FULL'],
+]
 export const isFinal = ({ status, code }: Photo) => status === 'failed' && code !== undefined && FINAL.includes(code)
 
 /**
