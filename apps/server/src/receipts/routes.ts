@@ -2,7 +2,7 @@ import type { ReadStream } from 'node:fs'
 import multipart from '@fastify/multipart'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { notFound } from '../errors.js'
+import { AppError, notFound } from '../errors.js'
 import { withHousehold } from '../households/access.js'
 import { addReceipt, deleteReceipt, getReceipt } from './service.js'
 import { readPhoto } from './store.js'
@@ -33,8 +33,14 @@ export const receiptRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const target = { id: req.query.id, entryId: req.params.id }
-      const result = await addReceipt(deps, req.household, target, (path) => receiveFile(req, path))
-      return reply.status(result.created ? 201 : 200).send(result.receipt)
+      try {
+        const result = await addReceipt(deps, req.household, target, (path) => receiveFile(reply, path))
+        return reply.status(result.created ? 201 : 200).send(result.receipt)
+      } catch (error) {
+        // Server errors are logged by the error handler.
+        if (error instanceof AppError && error.statusCode < 500 && error.cause) req.log.info(error)
+        throw error
+      }
     },
   )
 
