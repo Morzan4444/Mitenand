@@ -16,6 +16,7 @@ import { todayIn } from '../households/dates.js'
 import { findMember, getMember, listMemberships, membershipClosed, updateMember } from '../households/members.js'
 import { assertFreePlace } from '../households/service.js'
 import { createWriteOff, loadBalances, loadPosition } from '../ledger/service.js'
+import { bookBeforeClosing } from '../recurring/service.js'
 
 // Everything here runs inside of withHousehold. Moving out touches no entry and no balance; the
 // status of a member follows from the dates alone.
@@ -103,9 +104,11 @@ export async function waive(tx: Tx, me: Membership, membershipId: string, input:
 export async function closeSettlement(tx: Tx, membershipId: string, now: Date) {
   const { id: householdId, timezone } = await lockHousehold(tx, currentHousehold)
   const target = await findMember(tx, membershipId)
-  const status = memberStatus(target, todayIn(timezone, now))
+  const today = todayIn(timezone, now)
+  const status = memberStatus(target, today)
   if (status === 'closed') throw membershipClosed()
   if (status === 'active') throw new AppError(409, 'NOT_MOVED_OUT', 'Die Person ist noch nicht ausgezogen.')
+  await bookBeforeClosing(tx, target, today, now)
   const balance = (await loadBalances(tx, householdId)).get(target.id) ?? 0
   if (balance !== 0) {
     throw new AppError(409, 'BALANCE_NOT_ZERO', 'Die Abrechnung lässt sich erst mit Saldo 0 abschliessen.')

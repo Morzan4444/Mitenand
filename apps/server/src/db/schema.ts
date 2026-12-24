@@ -141,6 +141,7 @@ export const recurringExpenses = pgTable('recurring_expenses', {
   startOn: date('start_on').notNull(),
   endOn: date('end_on'),
   lastBookedOn: date('last_booked_on'),
+  missedOn: date('missed_on').array().notNull().default([]),
   pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
   createdBy: uuid('created_by').notNull(),
 })

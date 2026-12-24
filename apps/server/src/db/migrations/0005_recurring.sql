@@ -12,8 +12,10 @@ create table recurring_expenses (
   start_on date not null,
   -- Inclusive.
   end_on date,
-  -- Every due date up to this day is done with: booked, or skipped on request.
+  -- The schedule counts only after this day. Everything up to it is booked, skipped or in missed_on.
   last_booked_on date,
+  -- Dates that were due but not booked before the schedule changed; the new one could not tell them.
+  missed_on date[] not null default '{}',
   paused_reason text check (paused_reason in ('PAYER_LEFT', 'SPLIT_INVALID')),
   created_by uuid not null,
   unique (household_id, id),

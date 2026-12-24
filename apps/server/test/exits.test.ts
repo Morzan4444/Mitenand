@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { entries, households, memberships } from '../src/db/schema.js'
+import { bookDueExpenses } from '../src/recurring/service.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -533,5 +534,75 @@ describe('Abschliessen', () => {
       expect(code(put)).toEqual(LOCKED)
     }
     expect(await t.db.$count(entries, and(mine, sql`deleted_at is null`))).toBe(3)
+  })
+
+  describe('mit wiederkehrenden Ausgaben', () => {
+    const addTemplate = (wg: Household, changes: Payload = {}) =>
+      wg.ok('POST', '/recurring', {
+        description: 'Miete',
+        amount: 9000,
+        payerId: wg.id.Anna,
+        split: { mode: 'equal', memberIds: 'all' },
+        rhythm: { unit: 'month', interval: 1 },
+        startOn: '2027-01-20',
+        ...changes,
+      })
+    const dates = async (wg: Household) =>
+      (await wg.ok('GET', '/entries')).entries.map((entry: { date: string }) => entry.date)
+
+    test('fällige Termine werden vorher gebucht und zählen zum Saldo', async () => {
+      const wg = await setUp()
+      await addTemplate(wg)
+      await wg.setExit('Caro', EXIT)
+      t.setNow(AFTER)
+      // The balance is still 0, but Caro owes a third of the rent that nobody has booked yet.
+      expect(await wg.balances()).toEqual({ Anna: 0, Ben: 0 })
+      expect(code(await wg.close('Caro'))).toEqual([409, 'BALANCE_NOT_ZERO'])
+      const payment = { id: randomUUID(), date: TODAY, amount: 3000, payerId: wg.id.Caro, toId: wg.id.Anna }
+      await wg.ok('POST', '/payments', payment)
+      expect((await wg.close('Caro')).statusCode).toBe(200)
+      expect(await dates(wg)).toEqual(['2027-01-20', TODAY])
+      expect(await wg.balances()).toEqual({ Anna: 3000, Ben: -3000 })
+    })
+
+    test('ausgelassene Termine einer pausierten Vorlage verhindern den Abschluss', async () => {
+      const wg = await setUp()
+      const shared = await addTemplate(wg, { payerId: wg.id.Ben, description: 'Internet' })
+      const chosen = await addTemplate(wg, { split: wg.equal('Ben', 'Caro') })
+      // Does not concern Caro.
+      await addTemplate(wg, { payerId: wg.id.Ben, split: wg.equal('Anna', 'Ben'), description: 'Zeitung' })
+      await wg.setExit('Ben', '2027-01-15')
+      await wg.setExit('Caro', EXIT)
+      t.setNow(AFTER)
+
+      const refused = await wg.close('Caro')
+      expect([refused.statusCode, refused.json().error]).toEqual([
+        409,
+        {
+          code: 'RECURRING_OPEN',
+          message: expect.any(String),
+          templates: [
+            { id: shared.id, description: 'Internet' },
+            { id: chosen.id, description: 'Miete' },
+          ],
+        },
+      ])
+      expect((await wg.settlement('Caro')).json().status).toBe('movedOut')
+
+      await wg.ok('DELETE', `/recurring/${chosen.id}`)
+      await bookDueExpenses(t)
+      await wg.ok('PATCH', `/recurring/${shared.id}`, { payerId: wg.id.Anna })
+      await wg.ok('POST', `/recurring/${shared.id}/resume`, { skipMissed: true })
+      expect((await wg.close('Caro')).statusCode).toBe(200)
+    })
+
+    test('Termine nach dem Auszug verhindern ihn nicht', async () => {
+      const wg = await setUp()
+      await addTemplate(wg, { payerId: wg.id.Caro, startOn: '2027-02-01' })
+      await wg.setExit('Caro', EXIT)
+      t.setNow(AFTER)
+      expect((await wg.close('Caro')).statusCode).toBe(200)
+      expect(await wg.ok('GET', '/recurring')).toMatchObject([{ pausedReason: 'PAYER_LEFT', nextDueOn: '2027-02-01' }])
+    })
   })
 })
