@@ -2,10 +2,9 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
+import { LOCKS } from './locks.js'
 
 const MIGRATIONS_DIR = join(import.meta.dirname, 'migrations')
-// Arbitrary, but must stay the same across releases.
-const MIGRATION_LOCK = 7_305_001
 
 export function createDb(url: string) {
   const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000 })
@@ -23,7 +22,7 @@ export async function runMigrations(db: Db, dir = MIGRATIONS_DIR): Promise<void>
   const client = await db.$client.connect()
   try {
     // Held for the whole run so that instances starting at the same time wait for each other.
-    await client.query('select pg_advisory_lock($1)', [MIGRATION_LOCK])
+    await client.query('select pg_advisory_lock($1)', [LOCKS.migrations])
     await client.query(
       'create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())',
     )

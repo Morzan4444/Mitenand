@@ -1,15 +1,17 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile, mkdir } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
+import pg from 'pg'
 import sharp from 'sharp'
 import { createSession } from '../src/auth/sessions.js'
 import { households, memberships, receipts } from '../src/db/schema.js'
 import { removeOrphanedFiles } from '../src/receipts/store.js'
+import { uploadDeadline } from '../src/receipts/upload.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const MB = 1024 * 1024
@@ -117,6 +119,21 @@ type Household = Awaited<ReturnType<typeof setUp>>
 type Response_ = Awaited<ReturnType<Household['call']>>
 const code = (res: Response_) => [res.statusCode, res.json().error?.code]
 
+/** An upload over a real connection whose body is written by hand. */
+async function openUpload(wg: Household, entryId: string) {
+  if (!t.app.server.listening) await t.app.listen({ port: 0, host: '127.0.0.1' })
+  const req = httpRequest({
+    port: (t.app.server.address() as AddressInfo).port,
+    method: 'POST',
+    path: `${wg.base}/entries/${entryId}/receipts?id=${randomUUID()}`,
+    headers: { ...wg.members.Anna.headers, 'content-type': 'multipart/form-data; boundary=x' },
+  })
+  req.on('error', () => {})
+  const closed = new Promise<void>((resolve) => req.on('close', resolve))
+  return { req, closed }
+}
+const PART_START = '--x\r\ncontent-disposition: form-data; name="file"; filename="a.jpg"\r\n\r\n'
+
 async function expectNothingStored(wg: Household) {
   expect(await wg.rows()).toEqual([])
   expect(await wg.files()).toEqual([])
@@ -208,6 +225,9 @@ describe('Hochladen', () => {
     ['GIF', () => picture().gif().toBuffer()],
     ['TIFF', () => picture().tiff().toBuffer()],
     ['abgeschnittenes JPEG', async () => (await picture(800, 800).jpeg().toBuffer()).subarray(0, 1500)],
+    ['abgeschnittenes PNG', async () => (await noise()).subarray(0, 5000)],
+    ['abgeschnittenes PNG mit Zeilensprung', async () => (await sharp(await noise()).png({ progressive: true }).toBuffer()).subarray(0, 5000)],
+    ['abgeschnittenes WebP', async () => (await sharp(await noise()).webp().toBuffer()).subarray(0, 5000)],
     ['genau 10 MB, aber kein Bild', () => Buffer.alloc(10 * MB, 'x')],
   ])('%s: 415', async (_, create) => {
     const wg = await setUp()
@@ -264,17 +284,9 @@ describe('Hochladen', () => {
   test('eine endlose Anfrage wird abgebrochen und hinterlässt nichts', async () => {
     const wg = await setUp()
     const entryId = await wg.addExpense()
-    if (!t.app.server.listening) await t.app.listen({ port: 0, host: '127.0.0.1' })
-    const req = httpRequest({
-      port: (t.app.server.address() as AddressInfo).port,
-      method: 'POST',
-      path: `${wg.base}/entries/${entryId}/receipts?id=${randomUUID()}`,
-      headers: { ...wg.members.Anna.headers, 'content-type': 'multipart/form-data; boundary=x' },
-    })
+    const { req, closed } = await openUpload(wg, entryId)
     let sent = 0
-    const closed = new Promise<void>((resolve) => req.on('close', resolve))
-    req.on('error', () => {})
-    req.write('--x\r\ncontent-disposition: form-data; name="file"; filename="a.jpg"\r\n\r\n')
+    req.write(PART_START)
     const chunk = Buffer.alloc(256 * 1024)
     while (!req.destroyed && sent < 200 * MB) {
       sent += chunk.length
@@ -283,6 +295,96 @@ describe('Hochladen', () => {
     expect(req.destroyed).toBe(true)
     await closed
     await vi.waitFor(() => expectNothingStored(wg))
+  })
+
+  test('bricht die Verbindung vor dem Empfang ab, bleiben weder Platz noch Datei belegt', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const other = new pg.Client({ connectionString: t.config.DATABASE_URL })
+    await other.connect()
+    onTestFinished(() => other.end())
+    // Holds back the checks that come before the upload is read.
+    await other.query('begin; lock table receipts in access exclusive mode')
+    const uploads = await Promise.all(Array.from({ length: 10 }, () => openUpload(wg, entryId)))
+    for (const { req } of uploads) req.write(PART_START + 'x')
+    await vi.waitFor(async () => {
+      const { rows } = await other.query(
+        `select from pg_locks where relation = 'receipts'::regclass and not granted
+         and database = (select oid from pg_database where datname = current_database())`,
+      )
+      expect(rows).toHaveLength(10)
+    })
+    for (const { req } of uploads) req.destroy()
+    await vi.waitFor(async () => {
+      const open = await new Promise((resolve) => t.app.server.getConnections((_, count) => resolve(count)))
+      expect(open).toBe(0)
+    })
+    await other.query('rollback')
+    await vi.waitFor(() => wg.uploaded(entryId))
+    await vi.waitFor(async () => expect(await wg.files()).toHaveLength(1))
+  })
+
+  test('stockende Uploads enden nach der Frist und geben Platz und Datei frei', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const { ms } = uploadDeadline
+    expect(ms).toBe(3 * 60_000)
+    onTestFinished(() => {
+      uploadDeadline.ms = ms
+    })
+    uploadDeadline.ms = 300
+    const uploads = await Promise.all(Array.from({ length: 10 }, () => openUpload(wg, entryId)))
+    // Some stop within the file, others before it.
+    const answers = uploads.map(async ({ req, closed }, i) => {
+      req.write(i % 2 ? PART_START + 'x' : '--x')
+      const [res] = await once(req, 'response')
+      const body = JSON.parse(Buffer.concat(await res.toArray()).toString())
+      await closed
+      return [res.statusCode, body.error.code, res.headers.connection]
+    })
+    expect(await Promise.all(answers)).toEqual(answers.map(() => [408, 'UPLOAD_TIMEOUT', 'close']))
+    await vi.waitFor(() => expectNothingStored(wg))
+    uploadDeadline.ms = ms
+    await wg.uploaded(entryId)
+  })
+
+  test('50 Megapixel als JPEG gehen, mit 16 Bit pro Farbe nur halb so viele', async () => {
+    const wg = await setUp()
+    const create = (width: number, channels: 3 | 4) =>
+      sharp({ create: { width, height: 5000, channels, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } })
+    const photo = await create(10_000, 3).jpeg().toBuffer()
+    expect((await wg.upload(await wg.addExpense(), photo)).statusCode).toBe(201)
+    const deep = await create(5_001, 4).toColourspace('rgb16').png().toBuffer()
+    expect((await sharp(deep).metadata()).depth).toBe('ushort')
+    expect(code(await wg.upload(await wg.addExpense(), deep))).toEqual([400, 'IMAGE_TOO_LARGE'])
+  })
+
+  test('nur ein unlesbares Bild gilt als solches; Fehler des Servers heissen so und werden protokolliert', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const image = await picture().jpeg().toBuffer()
+    const [info, error] = [vi.spyOn(t.app.log, 'info'), vi.spyOn(t.app.log, 'error')]
+    // Fastify also reports every request at this level.
+    const refused = () => info.mock.calls.map(([first]) => first as unknown).filter((first) => first instanceof Error)
+    const toBuffer = vi.spyOn(sharp.prototype, 'toBuffer')
+    onTestFinished(() => {
+      for (const spy of [info, error, toBuffer]) spy.mockRestore()
+    })
+    // The messages are those of libvips.
+    toBuffer.mockRejectedValueOnce(new Error('timeout: 28% complete\nVipsImage: killed for image "temp-1"'))
+    expect(code(await wg.upload(entryId, image))).toEqual([503, 'CONVERSION_TIMEOUT'])
+    expect(error).toHaveBeenCalledTimes(1)
+    toBuffer.mockRejectedValueOnce(new Error('vips_tracked: out of memory -- size == 47MB'))
+    expect(code(await wg.upload(entryId, image))).toEqual([500, 'INTERNAL_ERROR'])
+    toBuffer.mockRejectedValueOnce(new Error('VipsJpeg: Insufficient memory (case 4)'))
+    expect(code(await wg.upload(entryId, image))).toEqual([500, 'INTERNAL_ERROR'])
+    expect(error).toHaveBeenCalledTimes(3)
+    expect(refused()).toEqual([])
+
+    expect(code(await wg.upload(entryId, Buffer.from('kein Bild')))).toEqual([415, 'UNSUPPORTED_IMAGE'])
+    expect(refused()).toMatchObject([{ cause: { message: expect.stringContaining('unsupported image') } }])
+    expect(error).toHaveBeenCalledTimes(3)
+    await expectNothingStored(wg)
   })
 
   test('eine Wiederholung legt kein zweites Foto an, auch nicht gleichzeitig', async () => {
@@ -578,6 +680,34 @@ describe('removeOrphanedFiles', () => {
     expect(await readFile(join(uploadDir, oldPhoto), 'utf8')).toBe('x')
     expect(await readdir(outside)).toEqual([oldPhoto])
     expect(await removeOrphanedFiles(t)).toBe(0)
+  })
+
+  test('ein Fehler bei einem Ordner oder einer Datei wird gemeldet und hält den Rest nicht auf', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'orphans-'))
+    const time = new Date(START.getTime() - 61 * 60_000)
+    const folder = async () => {
+      const dir = join(root, randomUUID())
+      await mkdir(dir)
+      const path = join(dir, `${randomUUID()}.webp`)
+      await writeFile(path, 'x')
+      await utimes(path, time, time)
+      return dir
+    }
+    const [unreadable, readOnly, ...fine] = [await folder(), await folder(), await folder(), await folder()]
+    await chmod(unreadable!, 0o000)
+    await chmod(readOnly!, 0o500)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(async () => {
+      log.mockRestore()
+      for (const dir of [unreadable!, readOnly!]) await chmod(dir, 0o700)
+      await rm(root, { recursive: true })
+    })
+    expect(await removeOrphanedFiles({ ...t, config: { ...t.config, UPLOAD_DIR: root } })).toBe(2)
+    for (const dir of fine) expect(await readdir(dir)).toEqual([])
+    expect(await readdir(readOnly!)).toHaveLength(1)
+    const reported = log.mock.calls.map((call) => call.join(' '))
+    expect(reported).toHaveLength(2)
+    for (const dir of [unreadable!, readOnly!]) expect(reported).toContainEqual(expect.stringContaining(dir))
   })
 
   test('ohne Verzeichnis gibt es nichts zu tun', async () => {

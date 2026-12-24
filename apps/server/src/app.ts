@@ -8,6 +8,7 @@ import { registerSessionCookie } from './auth/sessions.js'
 import type { Config } from './config.js'
 import type { Db } from './db/client.js'
 import { AppError, errorHandler, sendNotFound } from './errors.js'
+import { loggerOptions } from './logging.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
 import { registerOpenApi } from './openapi.js'
@@ -28,7 +29,10 @@ declare module 'fastify' {
 export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) => void): Promise<FastifyInstance> {
   const { config, db } = deps
   const app = Fastify({
-    logger: config.NODE_ENV !== 'test',
+    logger: config.NODE_ENV !== 'test' && loggerOptions,
+    // Counted from this server outwards: what comes before the entries of our own proxies was
+    // written by the client itself.
+    trustProxy: (_address: string, hop: number) => hop < config.TRUST_PROXY,
     // Undecodable addresses and overlong ids, for which Fastify would answer in its own format.
     frameworkErrors: (_error, _req, reply) => {
       sendNotFound(reply)

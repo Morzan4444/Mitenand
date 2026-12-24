@@ -86,6 +86,11 @@ test.each<[string, number, Split, string]>([
   expect(codeOf(total, split)).toBe(code)
 })
 
+test('ein Anteil von -0 wird zu 0', () => {
+  const shares = resolveSplit(100, exact(100, -0))
+  expect(Object.is(shares[1]?.amount, 0)).toBe(true)
+})
+
 test('der Höchstbetrag ist erlaubt', () => {
   expect(MAX_AMOUNT).toBe(100_000_000)
   expect(resolveSplit(MAX_AMOUNT, one)).toEqual([{ memberId: 'a', amount: MAX_AMOUNT }])

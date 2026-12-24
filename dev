@@ -69,10 +69,13 @@ podman network create --ignore "$NETWORK" >/dev/null
 
 if ! podman container exists "$DB_NAME"; then
   # "trust" is acceptable here: the port is never published to the host.
+  # The settings trade safety for speed, above all when tests drop their databases: after a crash of
+  # the computer the data may be damaged. Never use them in production. They only apply to a new
+  # container; to replace an old one while nobody uses it: ./dev stop && podman rm wg-app-dev-db
   podman create --name "$DB_NAME" --label "$LABEL" --network "$NETWORK" \
     --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=wgapp \
     --volume "$DB_VOLUME:/var/lib/postgresql/data" \
-    "$DB_IMAGE" >/dev/null ||
+    "$DB_IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null ||
     podman container exists "$DB_NAME" # A parallel first run may have been faster.
 fi
 podman start "$DB_NAME" >/dev/null

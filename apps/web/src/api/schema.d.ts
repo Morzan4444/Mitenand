@@ -2294,10 +2294,62 @@ export interface paths {
                          * @default null
                          */
                         endOn?: string | null;
+                        /** Format: uuid */
+                        id: string;
                     };
                 };
             };
             responses: {
+                /** @description Bereits vorhanden */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            description: string;
+                            amount: number;
+                            /** Format: uuid */
+                            payerId: string;
+                            split: {
+                                /** @enum {string} */
+                                mode: "equal";
+                                /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                                memberIds: "all" | string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            };
+                            rhythm: {
+                                /** @enum {string} */
+                                unit: "week" | "month" | "year";
+                                interval: number;
+                            };
+                            startOn: string;
+                            endOn: string | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
+                            nextDueOn: string | null;
+                        };
+                    };
+                };
                 /** @description Default Response */
                 201: {
                     headers: {

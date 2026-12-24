@@ -1,11 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { and, eq, gt, lte } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNull, lte, notInArray, or } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
-import { emailTokens, sessions, throttles, users } from '../db/schema.js'
+import { emailTokens, invites, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { isValidInvite } from '../households/service.js'
-import { enqueueMail } from '../mail/outbox.js'
+import { cleanUpOutbox, enqueueMail } from '../mail/outbox.js'
 import { alreadyRegisteredMail, resetMail, verificationMail } from './mails.js'
 import { hashPassword, verifyPassword } from './passwords.js'
 import { createSession, type User } from './sessions.js'
@@ -14,6 +14,7 @@ import { createToken, hashToken } from './tokens.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 const LOGINS_PER_ACCOUNT = { max: 10, windowMs: 15 * MINUTE }
 const LOGINS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
@@ -21,8 +22,13 @@ const VERIFICATIONS_PER_TOKEN = { max: 10, windowMs: 15 * MINUTE }
 const VERIFICATIONS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
 const MAILS_PER_ADDRESS = { max: 5, windowMs: HOUR }
 const MAILS_PER_IP = { max: 20, windowMs: HOUR }
+/** What one IP address may use of the daily limit for all mails. */
+const IP_SHARE = 0.2
 
 const TOKEN_LIFETIME = { verify: 24 * HOUR, reset: HOUR }
+
+const UNCONFIRMED_KEPT = 7 * DAY
+const INVITES_KEPT = 30 * DAY
 
 /** Longer than the work takes for a known address, so that the duration does not reveal one. */
 const MIN_DURATION = 150
@@ -40,14 +46,21 @@ interface Registration {
 
 export async function register(deps: AppDeps, input: Registration, ip: string): Promise<void> {
   const { config, db, now } = deps
+  // The address of the client first, so that nobody can try out invite codes without limit.
+  await throttleMailsOfIp(deps, ip)
   await assertMayRegister(deps, input.inviteCode)
-  await throttleMails(deps, input.email, ip)
+  await throttleMailsTo(deps, input.email)
   await withMinDuration(async () => {
     const { email, name } = input
     const passwordHash = await hashPassword(input.password)
     await db.transaction(async (tx) => {
-      await tx.insert(users).values({ email, name, passwordHash }).onConflictDoNothing({ target: users.email })
-      const user = await lockUser(tx, eq(users.email, email))
+      // The update changes nothing, but locks an existing account.
+      const [user] = await tx
+        .insert(users)
+        .values({ email, name, passwordHash, createdAt: now() })
+        .onConflictDoUpdate({ target: users.email, set: { email } })
+        .returning({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
+      if (!user) throw new Error('user was not created')
       if (user.emailVerifiedAt) {
         await enqueueMail(tx, { to: email, ...alreadyRegisteredMail(config), priority: 'account' })
         return
@@ -136,7 +149,8 @@ const invalidCredentials = () =>
 
 export async function requestReset(deps: AppDeps, email: string, ip: string): Promise<void> {
   const { config, db, now } = deps
-  await throttleMails(deps, email, ip)
+  await throttleMailsOfIp(deps, ip)
+  await throttleMailsTo(deps, email)
   await withMinDuration(() =>
     db.transaction(async (tx) => {
       const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email))
@@ -152,11 +166,15 @@ export async function resetPassword(
   { db, now }: AppDeps,
   { token, password }: { token: string; password: string },
 ): Promise<void> {
+  const [candidate] = await db.select().from(emailTokens).where(validToken(token, 'reset', now()))
+  if (!candidate) throw invalidToken()
+  // Hashing is slow, so it happens before the transaction, which then checks the token again.
+  const passwordHash = await hashPassword(password)
   await db.transaction(async (tx) => {
     const { userId, email, emailVerifiedAt } = await consumeToken(tx, token, 'reset', now())
     await tx
       .update(users)
-      .set({ passwordHash: await hashPassword(password), emailVerifiedAt: emailVerifiedAt ?? now() })
+      .set({ passwordHash, emailVerifiedAt: emailVerifiedAt ?? now() })
       .where(eq(users.id, userId))
     await tx.delete(sessions).where(eq(sessions.userId, userId))
     await resetThrottle(tx, accountKey(email))
@@ -170,14 +188,44 @@ export async function renameUser({ db }: AppDeps, userId: string, name: string):
 }
 
 /** Removes what has expired anyway; without it the tables would only grow. */
-export async function deleteExpired({ db, now }: Pick<AppDeps, 'db' | 'now'>): Promise<void> {
+export async function deleteExpired(deps: Pick<AppDeps, 'db' | 'now'>): Promise<void> {
+  const { db, now } = deps
   for (const table of [sessions, emailTokens, throttles]) {
     await db.delete(table).where(lte(table.expiresAt, now()))
   }
+  const oldInvites = new Date(now().getTime() - INVITES_KEPT)
+  await db.delete(invites).where(or(lte(invites.expiresAt, oldInvites), lte(invites.revokedAt, oldInvites)))
+  await deleteUnconfirmed(deps)
+  await cleanUpOutbox(deps)
 }
 
-async function throttleMails({ db, now }: AppDeps, email: string, ip: string): Promise<void> {
-  await throttle(db, `mail:ip:${ipKey(ip)}`, MAILS_PER_IP, now())
+/** Accounts whose address nobody confirmed, unless a link to do so is still open. */
+async function deleteUnconfirmed({ db, now }: Pick<AppDeps, 'db' | 'now'>): Promise<void> {
+  const createdBefore = new Date(now().getTime() - UNCONFIRMED_KEPT)
+  await db.transaction(async (tx) => {
+    const old = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(and(isNull(users.emailVerifiedAt), lte(users.createdAt, createdBefore)))
+      .for('update', { skipLocked: true })
+    if (old.length === 0) return
+    // Asked under the lock: a link created in the meantime is visible now, and none can follow.
+    const open = tx.select({ userId: emailTokens.userId }).from(emailTokens).where(gt(emailTokens.expiresAt, now()))
+    await tx.delete(users).where(and(inArray(users.id, old.map((user) => user.id)), notInArray(users.id, open)))
+  })
+}
+
+async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Promise<void> {
+  const key = ipKey(ip)
+  await throttle(db, `mail:ip:${key}`, MAILS_PER_IP, now())
+  const limit = config.LIMIT_EMAILS_PER_DAY
+  if (limit === 0) return
+  // At least a few, so that a small limit does not lock out a whole household.
+  const max = Math.max(MAILS_PER_ADDRESS.max, Math.floor(limit * IP_SHARE))
+  await throttle(db, `mail:ip-day:${key}`, { max, windowMs: DAY }, now())
+}
+
+async function throttleMailsTo({ db, now }: AppDeps, email: string): Promise<void> {
   await throttle(db, `mail:address:${email}`, MAILS_PER_ADDRESS, now())
 }
 

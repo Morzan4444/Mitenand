@@ -1,8 +1,8 @@
 import { and, eq } from 'drizzle-orm'
 import { isMemberOn, memberStatus } from '../src/households/access.js'
 import { isTimeZone, todayIn } from '../src/households/dates.js'
-import { emailOutbox, households, memberships, users } from '../src/db/schema.js'
-import { createHousehold, createTestApp, createUser } from './helpers.js'
+import { emailOutbox, households, invites, memberships, users } from '../src/db/schema.js'
+import { createHousehold, createTestApp, createUser, whileLocked } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
@@ -217,6 +217,26 @@ describe('Einladungen', () => {
     }
   })
 
+  test('eine Einladung, die während des Annehmens widerrufen wird, gilt nicht mehr', async () => {
+    const { householdId, members } = await createHousehold(t.app, ['Anna'])
+    const { id, code: inviteCode } = await invite(householdId, members.Anna.headers)
+    const { headers } = await createUser(t.app, 'Ben')
+    const [res] = await whileLocked(t.db, householdId, [() => accept(inviteCode, headers)], (tx) =>
+      tx.update(invites).set({ revokedAt: START }).where(eq(invites.id, id)),
+    )
+    expect(code(res!)).toEqual([410, 'INVITE_INVALID'])
+  })
+
+  test('die Liste der Einladungen wartet nicht auf andere', async () => {
+    const { householdId, members } = await createHousehold(t.app, ['Anna'])
+    await t.db.transaction(async (tx) => {
+      await tx.select().from(households).where(eq(households.id, householdId)).for('update')
+      const list = call('GET', `/households/${householdId}/invites`, members.Anna.headers)
+      const timeout = new Promise((resolve) => setTimeout(resolve, 2000, 'timeout'))
+      expect(await Promise.race([list, timeout])).toMatchObject({ statusCode: 200 })
+    })
+  })
+
   test('gleichzeitiges Annehmen durch dieselbe Person ergibt eine Mitgliedschaft', async () => {
     const { householdId, members } = await createHousehold(t.app, ['Anna'])
     const { code: inviteCode } = await invite(householdId, members.Anna.headers)
@@ -405,4 +425,8 @@ test('geschlossene Registrierung: ein gültiger Code lässt zu, tritt aber noch 
 
   own.setNow(new Date(START.getTime() + 7 * DAY))
   expect(code(await register('caro@example.com', open.code))).toEqual([403, 'REGISTRATION_DISABLED'])
+
+  // Codes cannot be guessed without limit.
+  const guesses = await Promise.all(Array.from({ length: 21 }, (_, i) => register(`p${i}@example.com`, `code-${i}`)))
+  expect(new Set(guesses.map((r) => r.statusCode))).toEqual(new Set([403, 429]))
 })

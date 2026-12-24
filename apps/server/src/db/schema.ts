@@ -130,21 +130,36 @@ export const entryHistory = pgTable('entry_history', {
 /** 'all' stands for everybody who lives in the household on the due date. */
 export type RecurringSplit = Split | { mode: 'equal'; memberIds: 'all' }
 
-export const recurringExpenses = pgTable('recurring_expenses', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  householdId: uuid('household_id').notNull(),
-  description: text('description').notNull(),
-  amount: integer('amount').notNull(),
-  payerId: uuid('payer_id').notNull(),
-  split: jsonb('split').$type<RecurringSplit>().notNull(),
-  rhythm: jsonb('rhythm').$type<Rhythm>().notNull(),
-  startOn: date('start_on').notNull(),
-  endOn: date('end_on'),
-  lastBookedOn: date('last_booked_on'),
-  missedOn: date('missed_on').array().notNull().default([]),
-  pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
-  createdBy: uuid('created_by').notNull(),
-})
+export const recurringExpenses = pgTable(
+  'recurring_expenses',
+  {
+    id: uuid('id').notNull(),
+    householdId: uuid('household_id').notNull(),
+    description: text('description').notNull(),
+    amount: integer('amount').notNull(),
+    payerId: uuid('payer_id').notNull(),
+    split: jsonb('split').$type<RecurringSplit>().notNull(),
+    rhythm: jsonb('rhythm').$type<Rhythm>().notNull(),
+    startOn: date('start_on').notNull(),
+    endOn: date('end_on'),
+    lastBookedOn: date('last_booked_on'),
+    missedOn: date('missed_on').array().notNull().default([]),
+    pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
+    createdBy: uuid('created_by').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)
+
+/** What was sent to create a template; also for templates that were deleted since. */
+export const recurringRequests = pgTable(
+  'recurring_requests',
+  {
+    householdId: uuid('household_id').notNull(),
+    id: uuid('id').notNull(),
+    content: jsonb('content').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)
 
 export const receipts = pgTable(
   'receipts',

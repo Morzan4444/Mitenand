@@ -78,7 +78,8 @@ export function deleteReceiptsOf(tx: Tx, entryId: string): Promise<StoredFile[]>
 
 /**
  * Removes what a crash or a deleted household left behind: files named by this module that are
- * older than an hour and belong to no row. Returns how many it removed.
+ * older than an hour and belong to no row. Returns how many it removed. What fails is logged and
+ * tried again next time.
  */
 export async function removeOrphanedFiles(deps: Pick<AppDeps, 'config' | 'db' | 'now'>): Promise<number> {
   const root = deps.config.UPLOAD_DIR
@@ -87,10 +88,10 @@ export async function removeOrphanedFiles(deps: Pick<AppDeps, 'config' | 'db' | 
     // Links are neither directories nor files here, so nothing outside is ever touched.
     if (!dir.isDirectory() || !HOUSEHOLD_DIR.test(dir.name)) continue
     const old: { name: string; fileId: string; isPhoto: boolean }[] = []
-    for (const file of await list(join(root, dir.name))) {
+    for (const file of (await attempt(() => list(join(root, dir.name)))) ?? []) {
       const [name, fileId, extension] = OWN_FILE.exec(file.name) ?? []
       if (!name || !fileId || !file.isFile()) continue
-      const age = await ageOf(join(root, dir.name, name), deps.now())
+      const age = await attempt(() => ageOf(join(root, dir.name, name), deps.now()))
       if (age !== undefined && age > ORPHANED_AFTER) old.push({ name, fileId, isPhoto: extension === 'webp' })
     }
     // Asked after listing: a file this old gets no row any more.
@@ -100,11 +101,23 @@ export async function removeOrphanedFiles(deps: Pick<AppDeps, 'config' | 'db' | 
       .where(eq(receipts.householdId, dir.name))
     const used = new Set(rows.map((row) => row.fileId))
     for (const { name } of old.filter((file) => !file.isPhoto || !used.has(file.fileId))) {
-      await rm(join(root, dir.name, name), { force: true })
-      removed++
+      await attempt(async () => {
+        await rm(join(root, dir.name, name), { force: true })
+        removed++
+      })
     }
   }
   return removed
+}
+
+/** One broken file or folder must not keep the others from being cleaned up. */
+async function attempt<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn()
+  } catch (error) {
+    console.error('Removing orphaned files failed:', error)
+    return undefined
+  }
 }
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'

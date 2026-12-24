@@ -73,7 +73,9 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
 /** Ends the session of this request, if there is one. */
 export async function endSession(req: FastifyRequest): Promise<void> {
   const credentials = readCredentials(req)
-  if (credentials) {
+  // Without this, a foreign page could sign somebody out whose cookie the browser held back.
+  if (!credentials) assertOwnOrigin(req)
+  else {
     await req.server.deps.db.delete(sessions).where(eq(sessions.tokenHash, credentials.tokenHash))
   }
   req.setSessionCookie(null)

@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
-import { entries, households, memberships, recurringExpenses } from '../db/schema.js'
+import { entries, households, memberships, recurringExpenses, recurringRequests } from '../db/schema.js'
 import { AppError, loggable, notFound } from '../errors.js'
 import { currentHousehold, isMemberOn, lockHousehold, withHouseholdAsSystem, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { createExpense, lockForWriting } from '../ledger/service.js'
+import { createExpense, lockForWriting, sorted } from '../ledger/service.js'
 
 type Template = typeof recurringExpenses.$inferSelect
 type PausedReason = NonNullable<Template['pausedReason']>
@@ -57,9 +57,29 @@ export async function bookDueExpenses(deps: Pick<AppDeps, 'db' | 'now'>, signal?
 
 export const listTemplates = async (tx: Tx) => (await loadTemplates(tx)).map(view)
 
-/** A start in the past books the missed dates at once. */
-export async function createTemplate(tx: Tx, me: Membership, content: TemplateContent, now: Date) {
+/**
+ * A start in the past books the missed dates at once. Repeating the call with the same id and content
+ * returns the existing template in its present state, or 404 if it was deleted since.
+ */
+export async function createTemplate(
+  tx: Tx,
+  me: Membership,
+  { id, ...input }: TemplateContent & { id: string },
+  now: Date,
+): Promise<{ template: ReturnType<typeof view>; created: boolean }> {
   const household = await lockForWriting(tx, me.id, now)
+  const content = { ...input, split: isForAll(input.split) ? input.split : sorted(input.split) }
+  const [request] = await tx
+    .select()
+    .from(recurringRequests)
+    .where(and(eq(recurringRequests.householdId, currentHousehold), eq(recurringRequests.id, id)))
+  if (request) {
+    if (!isDeepStrictEqual(request.content, content)) {
+      throw new AppError(409, 'ID_IN_USE', 'Unter dieser ID gibt es bereits eine andere wiederkehrende Ausgabe.')
+    }
+    return { template: view(await getTemplate(tx, id)), created: false }
+  }
+
   const today = todayIn(household.timezone, now)
   assertStart(content.startOn, today)
   const draft = { ...content, lastBookedOn: null, missedOn: [] }
@@ -68,10 +88,11 @@ export async function createTemplate(tx: Tx, me: Membership, content: TemplateCo
   assertBookable(draft, members)
   const [template] = await tx
     .insert(recurringExpenses)
-    .values({ ...content, householdId: household.id, createdBy: me.id })
+    .values({ ...content, id, householdId: household.id, createdBy: me.id })
     .returning()
   if (!template) throw new Error('recurring expense was not created')
-  return view(await save(tx, (await bookOpenDates(tx, template, today, now)).template))
+  await tx.insert(recurringRequests).values({ householdId: household.id, id, content })
+  return { template: view(await save(tx, (await bookOpenDates(tx, template, today, now)).template)), created: true }
 }
 
 /**

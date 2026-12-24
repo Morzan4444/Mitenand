@@ -2,14 +2,13 @@ import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { createToken } from '../auth/tokens.js'
 import type { Tx } from '../db/client.js'
+import { LOCKS } from '../db/locks.js'
 import { entries, households, invites, memberships, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentMembership, lockHousehold, memberStatus, type Household, type Membership } from './access.js'
 import { todayIn } from './dates.js'
 
 const INVITE_LIFETIME = 7 * 24 * 60 * 60 * 1000
-// Arbitrary, but different from the other advisory locks.
-const HOUSEHOLD_TOTAL_LOCK = 7_305_002
 
 export type HouseholdSettings = Pick<Household, 'name' | 'currency' | 'timezone'>
 export type Changes<T> = { [K in keyof T]?: T[K] | undefined }
@@ -34,7 +33,7 @@ export async function createHousehold({ config, db, now }: AppDeps, userId: stri
     await lockUser(tx, userId)
     await assertMayJoinAnother(tx, userId, config.LIMIT_HOUSEHOLDS_PER_USER, time)
     if (config.LIMIT_HOUSEHOLDS_TOTAL > 0) {
-      await tx.execute(sql`select pg_advisory_xact_lock(${HOUSEHOLD_TOTAL_LOCK})`)
+      await tx.execute(sql`select pg_advisory_xact_lock(${LOCKS.householdTotal})`)
       const message = 'Auf diesem Server können zurzeit keine weiteren WGs erstellt werden.'
       assertBelow(config.LIMIT_HOUSEHOLDS_TOTAL, await tx.$count(households), message)
     }
@@ -67,17 +66,16 @@ async function findInvite({ db, now }: AppDeps, code: string) {
 export async function acceptInvite({ config, db, now }: AppDeps, userId: string, code: string) {
   const time = now()
   return db.transaction(async (tx) => {
-    // Order of locks: user, then household. They keep the limits and the single open membership
-    // intact when several people, or several households, are involved at the same time.
+    // Order of locks everywhere: user, then household, then its rows. They keep the limits and the
+    // single open membership intact when several people or households are involved at the same time.
     await lockUser(tx, userId)
-    const [found] = await tx
-      .select({ invite: invites, household: households })
-      .from(invites)
-      .innerJoin(households, eq(households.id, invites.householdId))
-      .where(eq(invites.code, code))
-      .for('update')
+    const readInvite = () => tx.select().from(invites).where(eq(invites.code, code))
+    const [found] = await readInvite()
     if (!found) throw notFound()
-    const { invite, household } = found
+    const household = await lockHousehold(tx, found.householdId)
+    // Whoever revokes it holds the lock on the household, so it is only certain now.
+    const [invite] = await readInvite()
+    if (!invite) throw notFound()
     if (!isOpen(invite, time)) {
       throw new AppError(410, 'INVITE_INVALID', 'Die Einladung ist abgelaufen oder wurde widerrufen.')
     }
@@ -90,7 +88,10 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
     assertFreePlace(all, config.LIMIT_MEMBERS, today)
     await assertMayJoinAnother(tx, userId, config.LIMIT_HOUSEHOLDS_PER_USER, time)
     const me = await join(tx, household.id, userId, 'member', today)
-    assertAdminRemains([...all, me], today)
+    if (!hasAdminToTheEnd([...all, me], today)) {
+      const message = 'Alle Admins dieser WG ziehen aus. Bitte sie, vor deiner Einladung jemand anderen zum Admin zu machen.'
+      throw new AppError(409, 'HOUSEHOLD_WITHOUT_ADMIN', message)
+    }
     return view(household, me, today)
   })
 }
@@ -139,12 +140,16 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
  * is known today. Call it with the members as they are after a change, while the household is locked.
  */
 export function assertAdminRemains(members: Membership[], today: string): void {
+  if (!hasAdminToTheEnd(members, today)) {
+    throw new AppError(409, 'LAST_ADMIN', 'Es braucht mindestens eine Admin-Person, solange jemand in der WG wohnt.')
+  }
+}
+
+function hasAdminToTheEnd(members: Membership[], today: string): boolean {
   const active = members.filter((m) => memberStatus(m, today) === 'active')
   const lastDay = (m: Membership) => m.leftOn ?? '9999-12-31'
   const staysToTheEnd = (m: Membership) => active.every((other) => lastDay(other) <= lastDay(m))
-  if (active.length > 0 && !active.some((m) => m.role === 'admin' && staysToTheEnd(m))) {
-    throw new AppError(409, 'LAST_ADMIN', 'Es braucht mindestens eine Admin-Person, solange jemand in der WG wohnt.')
-  }
+  return active.length === 0 || active.some((m) => m.role === 'admin' && staysToTheEnd(m))
 }
 
 /** Needs the lock on the household. */
