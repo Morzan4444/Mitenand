@@ -10,6 +10,12 @@ const watchRestoring = (page: Page) =>
     window.addEventListener('pageshow', (event) => {
       if (event.persisted) sessionStorage.setItem('restored', document.body.innerText)
     })
+    // Registered later than the listener of the app, so this runs after it and before anything is drawn.
+    window.addEventListener('load', () => {
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) sessionStorage.setItem('visible', String(document.body.checkVisibility()))
+      })
+    })
   })
 // Not goBack(): it waits for a load event, which a page from this cache does not have.
 const back = (page: Page) => page.evaluate(() => history.back())
@@ -51,4 +57,5 @@ test('eine Seite aus dem Cache des Browsers wird neu geladen', async ({ page, co
   await expect.poll(() => restored(page)).toContain(email)
   await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
   expect(await page.evaluate(() => 'oldPage' in window)).toBe(false)
+  expect(await page.evaluate(() => sessionStorage.getItem('visible'))).toBe('false')
 })
