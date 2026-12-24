@@ -11,12 +11,16 @@ export class AppError extends Error {
     readonly code: string,
     message: string,
     options?: ErrorOptions,
+    /** Further fields of the answer, for whoever may see them. */
+    readonly details?: Record<string, unknown>,
   ) {
     super(message, options)
   }
 }
 
-export const errorBody = (code: string, message: string) => ({ error: { code, message } })
+export const errorBody = (code: string, message: string, details?: Record<string, unknown>) => ({
+  error: { ...details, code, message },
+})
 
 /** Also used where somebody must not learn that a thing exists. */
 export const notFound = () => new AppError(404, 'NOT_FOUND', 'Nicht gefunden.')
@@ -55,7 +59,7 @@ const clientErrors: Record<number, [code: string, message: string]> = {
 export function errorHandler(error: FastifyError | MoneyError, req: FastifyRequest, reply: FastifyReply) {
   if (error instanceof AppError) {
     if (error.statusCode >= 500) req.log.error(loggable(error))
-    return reply.status(error.statusCode).send(errorBody(error.code, error.message))
+    return reply.status(error.statusCode).send(errorBody(error.code, error.message, error.details))
   }
   // Balances that do not add up are no mistake of the client and end as an unexpected error.
   if (error instanceof MoneyError && error.code !== 'UNBALANCED') {

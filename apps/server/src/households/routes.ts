@@ -4,6 +4,7 @@ import { requireUser } from '../auth/sessions.js'
 import { calendarDay, displayName } from '../validation.js'
 import { withHousehold } from './access.js'
 import { isTimeZone } from './dates.js'
+import { updateMember } from './members.js'
 import {
   acceptInvite,
   createHousehold,
@@ -15,13 +16,12 @@ import {
   revokeInvite,
   showInvite,
   updateHousehold,
-  updateMember,
 } from './service.js'
 
 const currency = z.enum(['CHF', 'EUR', 'USD', 'GBP'])
 const timezone = z.string().max(64).refine(isTimeZone)
 const role = z.enum(['admin', 'member'])
-const status = z.enum(['active', 'movedOut', 'closed'])
+export const status = z.enum(['active', 'movedOut', 'closed'])
 
 const household = z.object({
   id: z.uuid(),
@@ -30,7 +30,7 @@ const household = z.object({
   timezone: z.string(),
   me: z.object({ id: z.uuid(), role, status }).describe('Eigene Mitgliedschaft'),
 })
-const member = z.object({
+export const member = z.object({
   id: z.uuid(),
   name: z.string(),
   role,
@@ -118,8 +118,8 @@ export const householdRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) =>
-      withHousehold(deps, { ...req.household, admin: true }, (tx, me) =>
-        updateMember(tx, me.householdId, req.params.mid, req.body, deps.now()),
+      withHousehold(deps, { ...req.household, admin: true }, (tx) =>
+        updateMember(tx, req.params.mid, req.body, deps.now()),
       ),
   )
 

@@ -1,0 +1,82 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
+import { z } from 'zod'
+import { withHousehold } from '../households/access.js'
+import { member, status } from '../households/routes.js'
+import { cents, entry, id, split, transfer } from '../ledger/routes.js'
+import { calendarDay } from '../validation.js'
+import { closeSettlement, getSettlement, setExit, waive, withdrawExit, writeOff } from './service.js'
+
+const params = z.object({ hid: z.uuid(), mid: id })
+const settling = z.object({ id, amount: cents, split })
+const booked = { 200: entry.describe('Bereits vorhanden'), 201: entry }
+
+/** Routes under /households/:hid/members/:mid, registered in households/scope.ts. */
+export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
+  const { deps } = app
+
+  app.put(
+    '/members/:mid/exit',
+    {
+      schema: {
+        params,
+        body: z.object({ leftOn: calendarDay.describe('Letzter Tag in der WG') }),
+        response: { 200: member },
+      },
+    },
+    async (req) =>
+      withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+        setExit(tx, me, req.params.mid, req.body.leftOn, deps.now(), deps.config.LIMIT_MEMBERS),
+      ),
+  )
+
+  app.delete(
+    '/members/:mid/exit',
+    { schema: { params, response: { 204: z.undefined().describe('Austritt zurücknehmen') } } },
+    async (req, reply) => {
+      await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+        withdrawExit(tx, me, req.params.mid, deps.now()),
+      )
+      return reply.status(204).send()
+    },
+  )
+
+  app.get(
+    '/members/:mid/settlement',
+    {
+      schema: {
+        params,
+        response: {
+          200: z.object({
+            status,
+            balance: z.int().describe('In Rappen; positiv: bekommt Geld'),
+            transfers: z.array(transfer),
+            entries: z.array(entry),
+            members: z.array(z.object({ id: z.uuid(), name: z.string() })).describe('Alle, die darin vorkommen'),
+          }),
+        },
+      },
+    },
+    async (req) =>
+      withHousehold(deps, { ...req.household, allow: 'any' }, (tx, me, myStatus) =>
+        getSettlement(tx, me, myStatus, req.params.mid, deps.now()),
+      ),
+  )
+
+  app.post('/members/:mid/write-off', { schema: { params, body: settling, response: booked } }, async (req, reply) => {
+    const result = await withHousehold(deps, { ...req.household, admin: true }, (tx, me) =>
+      writeOff(tx, me, req.params.mid, req.body, deps.now()),
+    )
+    return reply.status(result.created ? 201 : 200).send(result.entry)
+  })
+
+  app.post('/members/:mid/waive', { schema: { params, body: settling, response: booked } }, async (req, reply) => {
+    const result = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me) =>
+      waive(tx, me, req.params.mid, req.body, deps.now()),
+    )
+    return reply.status(result.created ? 201 : 200).send(result.entry)
+  })
+
+  app.post('/members/:mid/close', { schema: { params, response: { 200: member } } }, async (req) =>
+    withHousehold(deps, { ...req.household, admin: true }, (tx) => closeSettlement(tx, req.params.mid, deps.now())),
+  )
+}

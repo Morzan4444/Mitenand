@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { createToken } from '../auth/tokens.js'
 import type { Tx } from '../db/client.js'
@@ -12,7 +12,7 @@ const INVITE_LIFETIME = 7 * 24 * 60 * 60 * 1000
 const HOUSEHOLD_TOTAL_LOCK = 7_305_002
 
 export type HouseholdSettings = Pick<Household, 'name' | 'currency' | 'timezone'>
-type Changes<T> = { [K in keyof T]?: T[K] | undefined }
+export type Changes<T> = { [K in keyof T]?: T[K] | undefined }
 
 // These run outside of withHousehold, because they concern several households or somebody who is
 // not a member yet.
@@ -84,13 +84,14 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
 
     const today = todayIn(household.timezone, time)
     const all = await tx.select().from(memberships).where(eq(memberships.householdId, household.id))
-    const active = all.filter((m) => memberStatus(m, today) === 'active')
-    if (active.some((m) => m.userId === userId)) {
+    if (all.some((m) => m.userId === userId && memberStatus(m, today) === 'active')) {
       throw new AppError(409, 'ALREADY_MEMBER', 'Du bist bereits Mitglied dieser WG.')
     }
-    assertBelow(config.LIMIT_MEMBERS, active.length, 'Diese WG hat keinen freien Platz mehr.')
+    assertFreePlace(all, config.LIMIT_MEMBERS, today)
     await assertMayJoinAnother(tx, userId, config.LIMIT_HOUSEHOLDS_PER_USER, time)
-    return view(household, await join(tx, household.id, userId, 'member', today), today)
+    const me = await join(tx, household.id, userId, 'member', today)
+    assertAdminRemains([...all, me], today)
+    return view(household, me, today)
   })
 }
 
@@ -133,32 +134,23 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
   }))
 }
 
-export async function updateMember(
-  tx: Tx,
-  householdId: string,
-  membershipId: string,
-  changes: Changes<Pick<Membership, 'role' | 'joinedOn'>>,
-  now: Date,
-) {
-  await lockHousehold(tx, householdId)
-  const ofHousehold = eq(memberships.householdId, householdId)
-  const [target] = await tx.select().from(memberships).where(and(ofHousehold, eq(memberships.id, membershipId)))
-  if (!target) throw notFound()
+/**
+ * Whoever lives here must have an admin among them until the last day of the last one, as far as it
+ * is known today. Call it with the members as they are after a change, while the household is locked.
+ */
+export function assertAdminRemains(members: Membership[], today: string): void {
+  const active = members.filter((m) => memberStatus(m, today) === 'active')
+  const lastDay = (m: Membership) => m.leftOn ?? '9999-12-31'
+  const staysToTheEnd = (m: Membership) => active.every((other) => lastDay(other) <= lastDay(m))
+  if (active.length > 0 && !active.some((m) => m.role === 'admin' && staysToTheEnd(m))) {
+    throw new AppError(409, 'LAST_ADMIN', 'Es braucht mindestens eine Admin-Person, solange jemand in der WG wohnt.')
+  }
+}
 
-  if (changes.joinedOn && target.leftOn && changes.joinedOn > target.leftOn) {
-    throw new AppError(400, 'JOINED_AFTER_LEFT', 'Das Eintrittsdatum liegt nach dem Austrittsdatum.')
-  }
-  if (target.role === 'admin' && changes.role === 'member') {
-    // Somebody with a date of leaving will be gone soon and does not count.
-    const staying = and(eq(memberships.role, 'admin'), isNull(memberships.leftOn), ne(memberships.id, target.id))
-    if ((await tx.$count(memberships, and(ofHousehold, staying))) === 0) {
-      throw new AppError(409, 'LAST_ADMIN', 'Es braucht mindestens eine Admin-Person.')
-    }
-  }
-  await tx.update(memberships).set(changes).where(eq(memberships.id, target.id))
-  const updated = (await listMembers(tx, householdId, now)).find((m) => m.id === target.id)
-  if (!updated) throw new Error('membership vanished while locked')
-  return updated
+/** Needs the lock on the household. */
+export function assertFreePlace(members: Membership[], limit: number, today: string): void {
+  const active = members.filter((m) => memberStatus(m, today) === 'active')
+  assertBelow(limit, active.length, 'Diese WG hat keinen freien Platz mehr.')
 }
 
 const inviteView = { id: invites.id, code: invites.code, expiresAt: invites.expiresAt }

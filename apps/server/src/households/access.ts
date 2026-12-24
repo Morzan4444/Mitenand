@@ -37,6 +37,9 @@ export function currentMembership(own: Membership[], today: string): Membership 
 /** The household that `withHousehold` opened the transaction for; null outside of it. */
 export const currentHousehold = sql<string>`nullif(current_setting('app.household_id', true), '')::uuid`
 
+export const movedOut = () => new AppError(403, 'MOVED_OUT', 'Du bist aus dieser WG ausgezogen.')
+export const adminRequired = () => new AppError(403, 'ADMIN_REQUIRED', 'Das dürfen nur Admins.')
+
 interface HouseholdContext {
   userId: string
   householdId: string
@@ -49,25 +52,27 @@ interface HouseholdContext {
  * - Strangers, people whose settlement is closed and unknown or malformed ids: 404.
  * - `allow: 'active'` (default) rejects people who moved out with 403, `'any'` admits them.
  * - `admin: true` requires an active admin, whatever `allow` says.
+ * - `lock: true` locks the household before looking at the membership, so that nobody who is demoted
+ *   or moves out in the meantime can finish what they started. Set it for everything that writes;
+ *   `admin: true` includes it.
  */
 export async function withHousehold<T>(
   { db, now }: Pick<AppDeps, 'db' | 'now'>,
-  ctx: HouseholdContext & { allow?: 'active' | 'any'; admin?: boolean },
-  fn: (tx: Tx, me: Membership) => Promise<T>,
+  ctx: HouseholdContext & { allow?: 'active' | 'any'; admin?: boolean; lock?: boolean },
+  fn: (tx: Tx, me: Membership, status: MemberStatus) => Promise<T>,
 ): Promise<T> {
   assertUuid(ctx.householdId)
   return db.transaction(async (tx) => {
     // Both settings end with the transaction, so a pooled connection never keeps them.
     await tx.execute(sql`set local role wgapp_app`)
     await tx.execute(sql`select set_config('app.household_id', ${ctx.householdId}, true)`)
+    if (ctx.admin || ctx.lock) await lockHousehold(tx, ctx.householdId)
     const { me, status } = await findAccess(tx, ctx, now())
-    if (status !== 'active' && ctx.allow !== 'any') {
-      throw new AppError(403, 'MOVED_OUT', 'Du bist aus dieser WG ausgezogen.')
-    }
+    if (status !== 'active' && ctx.allow !== 'any') throw movedOut()
     if (ctx.admin && (status !== 'active' || me.role !== 'admin')) {
-      throw new AppError(403, 'ADMIN_REQUIRED', 'Das dürfen nur Admins.')
+      throw adminRequired()
     }
-    return fn(tx, me)
+    return fn(tx, me, status)
   })
 }
 

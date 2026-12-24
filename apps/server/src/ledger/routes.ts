@@ -5,18 +5,19 @@ import { withHousehold } from '../households/access.js'
 import { calendarDay } from '../validation.js'
 import {
   createExpense,
-  createPayment,
   deleteEntry,
   getBalances,
+  listDeletedEntries,
   listEntries,
   listHistory,
+  reportPayment,
   updateEntry,
   type Cursor,
 } from './service.js'
 
 // PostgreSQL returns ids in lower case; they must be comparable with those from requests.
-const id = z.uuid().toLowerCase()
-const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
+export const id = z.uuid().toLowerCase()
+export const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
 // Neither control characters nor half surrogate pairs, which PostgreSQL cannot store.
 const description = z
   .string()
@@ -24,7 +25,7 @@ const description = z
   .max(200)
   .regex(/^[^\p{Cc}\p{Cs}]*$/u)
 const share = z.object({ memberId: id, amount: z.int().min(0).max(MAX_AMOUNT) })
-const split = z.discriminatedUnion('mode', [
+export const split = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('equal'), memberIds: z.array(id) }),
   z.object({ mode: z.literal('weights'), weights: z.array(z.object({ memberId: id, weight: z.int().min(1) })) }),
   z.object({ mode: z.literal('exact'), shares: z.array(share) }),
@@ -50,7 +51,7 @@ const content = z.object({
   split: split.nullable(),
   shares: z.array(share),
 })
-const entry = content.extend({
+export const entry = content.extend({
   id: z.uuid(),
   kind: z.enum(['expense', 'payment', 'writeOff']),
   version: z.int(),
@@ -58,6 +59,11 @@ const entry = content.extend({
   createdAt: z.date(),
   deletedAt: z.date().nullable(),
 })
+const listedEntry = entry.extend({
+  deletedBy: z.uuid().nullable().optional().describe('Nur in der Liste der gelöschten Buchungen'),
+  deletedByName: z.string().nullable().optional(),
+})
+export const transfer = z.object({ fromId: z.uuid(), toId: z.uuid(), amount: z.int() })
 const change = z.object({
   actorId: z.uuid().nullable(),
   actorName: z.string().nullable(),
@@ -74,7 +80,7 @@ const balances = z.object({
       balance: z.int().describe('In Rappen; positiv: bekommt Geld'),
     }),
   ),
-  suggestions: z.array(z.object({ fromId: z.uuid(), toId: z.uuid(), amount: z.int() })),
+  suggestions: z.array(transfer),
 })
 
 const cursor = z
@@ -96,12 +102,16 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofHousehold,
-        querystring: z.object({ cursor: cursor.optional() }),
-        response: { 200: z.object({ entries: z.array(entry), nextCursor: z.string().nullable() }) },
+        querystring: z.object({
+          cursor: cursor.optional(),
+          deleted: z.enum(['true', 'false']).default('false').describe('Nur gelöschte statt der gültigen Buchungen'),
+        }),
+        response: { 200: z.object({ entries: z.array(listedEntry), nextCursor: z.string().nullable() }) },
       },
     },
     async (req) => {
-      const page = await withHousehold(deps, req.household, (tx) => listEntries(tx, req.query.cursor))
+      const list = req.query.deleted === 'true' ? listDeletedEntries : listEntries
+      const page = await withHousehold(deps, req.household, (tx) => list(tx, req.query.cursor))
       return { entries: page.entries, nextCursor: formatCursor(page.next) }
     },
   )
@@ -116,7 +126,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const result = await withHousehold(deps, req.household, (tx, me) =>
+      const result = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
         createExpense(tx, req.body, me.id, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
@@ -133,8 +143,8 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const result = await withHousehold(deps, req.household, (tx, me) =>
-        createPayment(tx, req.body, me.id, deps.now()),
+      const result = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me, status) =>
+        reportPayment(tx, me, status, req.body, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
     },
@@ -153,7 +163,9 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) =>
-      withHousehold(deps, req.household, (tx, me) => updateEntry(tx, me, req.params.id, req.body, deps.now())),
+      withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+        updateEntry(tx, me, req.params.id, req.body, deps.now()),
+      ),
   )
 
   app.delete(
@@ -166,7 +178,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      await withHousehold(deps, req.household, (tx, me) =>
+      await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
         deleteEntry(tx, me, req.params.id, req.query.version, deps.now()),
       )
       return reply.status(204).send()

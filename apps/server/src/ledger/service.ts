@@ -1,10 +1,19 @@
 import { isDeepStrictEqual } from 'node:util'
 import { computeBalances, resolveSplit, suggestTransfers, type Entry, type Share, type Split } from '@wg-app/money'
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { entries, entryHistory, entryShares, households, memberships, users, type EntryContent } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
-import { currentHousehold, isMemberOn, lockHousehold, type Household, type Membership } from '../households/access.js'
+import {
+  currentHousehold,
+  isMemberOn,
+  lockHousehold,
+  memberStatus,
+  movedOut,
+  type Household,
+  type MemberStatus,
+  type Membership,
+} from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { listMembers } from '../households/service.js'
 
@@ -29,6 +38,14 @@ export interface PaymentContent {
   payerId: string
   toId: string
 }
+export interface WriteOff {
+  id: string
+  /** Whose debt or credit it is. The shares of the others make up for it. */
+  memberId: string
+  direction: 'debt' | 'credit'
+  amount: number
+  split: Split
+}
 /** Without a date, it is today in the time zone of the household. */
 type Undated<T extends { date: string }> = Omit<T, 'date'> & { date?: string | undefined }
 type New<T extends { date: string }> = Undated<T> & { id: string }
@@ -36,7 +53,7 @@ type Recurrence =
   | { recurringId: string; recurringDueOn: string }
   | { recurringId?: undefined; recurringDueOn?: undefined }
 
-type Draft = Undated<EntryContent> & { kind: 'expense' | 'payment' }
+type Draft = Undated<EntryContent> & { kind: EntryRow['kind'] }
 
 /**
  * Books an expense. Repeating the call with the same id and content returns the existing entry in
@@ -50,6 +67,26 @@ export function createExpense(tx: Tx, input: New<ExpenseContent> & Recurrence, a
 /** Like `createExpense`, for money that one member gave another. */
 export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string | null, now: Date) {
   return createEntry(tx, input.id, paymentDraft(input), actorId, now)
+}
+
+/**
+ * For payments that people report themselves: whoever moved out may only do so for payments of their
+ * own. `status` is the one of `me`.
+ */
+export async function reportPayment(tx: Tx, me: Membership, status: MemberStatus, input: New<PaymentContent>, now: Date) {
+  if (status !== 'active') {
+    const involved = await findMembers(tx, [input.payerId, input.toId])
+    if (!involved.some((m) => m.userId === me.userId)) throw movedOut()
+  }
+  return createPayment(tx, input, me.id, now)
+}
+
+/** Like `createExpense`. Who may do it is up to the caller; the state of the member is checked here. */
+export function createWriteOff(tx: Tx, input: WriteOff, actorId: string, now: Date) {
+  const { id, memberId, direction, amount, split } = input
+  const shares = resolveSplit(amount, split)
+  const draft = { date: undefined, description: '', amount, payerId: memberId, toId: null, direction, shares }
+  return createEntry(tx, id, { ...draft, kind: 'writeOff', split: sorted(split) }, actorId, now)
 }
 
 async function createEntry(
@@ -135,7 +172,15 @@ export interface Cursor {
   id: string
 }
 
-export async function listEntries(tx: Tx, after: Cursor | undefined) {
+type Page<T> = { entries: T[]; next: Cursor | null }
+
+function toPage<T extends Cursor>(rows: T[]): Page<T> {
+  const page = rows.slice(0, PAGE_SIZE)
+  const last = rows.length > PAGE_SIZE ? page.at(-1) : undefined
+  return { entries: page, next: last ? { date: last.date, id: last.id } : null }
+}
+
+export async function listEntries(tx: Tx, after: Cursor | undefined): Promise<Page<StoredEntry>> {
   // The date comes from the cursor, because the entry may have been moved to another day since. Its
   // place in the order of creation never changes.
   const older =
@@ -145,9 +190,40 @@ export async function listEntries(tx: Tx, after: Cursor | undefined) {
   const rows = await selectEntries(tx, and(isNull(entries.deletedAt), older))
     .orderBy(desc(entries.date), desc(entries.seq))
     .limit(PAGE_SIZE + 1)
-  const page = rows.slice(0, PAGE_SIZE)
-  const last = rows.length > PAGE_SIZE ? page.at(-1) : undefined
-  return { entries: page, next: last ? { date: last.date, id: last.id } : null }
+  return toPage(rows)
+}
+
+export type DeletedEntry = StoredEntry & { deletedBy: string | null; deletedByName: string | null }
+
+/** Deleted entries, the latest deletion first. */
+export async function listDeletedEntries(tx: Tx, after: Cursor | undefined): Promise<Page<DeletedEntry>> {
+  // Nothing about a deleted entry changes any more, so that its id is enough to find the position.
+  const older =
+    after &&
+    sql`(${entries.deletedAt}, ${entries.seq}) <
+      (select c.deleted_at, c.seq from entries c where c.household_id = ${currentHousehold} and c.id = ${after.id})`
+  const rows = await tx
+    .select({
+      ...getTableColumns(entries),
+      shares: sharesOfEntry,
+      deletedBy: entryHistory.actorId,
+      deletedByName: users.name,
+    })
+    .from(entries)
+    .innerJoin(
+      entryHistory,
+      and(
+        eq(entryHistory.householdId, entries.householdId),
+        eq(entryHistory.entryId, entries.id),
+        isNull(entryHistory.after),
+      ),
+    )
+    .leftJoin(memberships, eq(memberships.id, entryHistory.actorId))
+    .leftJoin(users, eq(users.id, memberships.userId))
+    .where(and(eq(entries.householdId, currentHousehold), isNotNull(entries.deletedAt), older))
+    .orderBy(desc(entries.deletedAt), desc(entries.seq))
+    .limit(PAGE_SIZE + 1)
+  return toPage(rows)
 }
 
 /** Changes and deletion of an entry, oldest first. Also for deleted entries. */
@@ -176,6 +252,34 @@ export async function loadBalances(tx: Tx, householdId: string): Promise<Map<str
     .from(entries)
     .where(and(eq(entries.householdId, householdId), isNull(entries.deletedAt)))
   return computeBalances(rows.map(toMoneyEntry))
+}
+
+/** Where one member stands. All from one query, so that the balance always matches the entries. */
+export async function loadPosition(tx: Tx, memberId: string) {
+  const all = await selectEntries(tx, isNull(entries.deletedAt)).orderBy(desc(entries.date), desc(entries.seq))
+  const balances = computeBalances(all.map(toMoneyEntry))
+  return {
+    balance: balances.get(memberId) ?? 0,
+    transfers: suggestTransfers(balances).filter(({ fromId, toId }) => fromId === memberId || toId === memberId),
+    entries: all.filter((entry) => participants(entry).includes(memberId)),
+  }
+}
+
+/** Expenses with this member before the first or after the last day, as the API shows entries. */
+export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: string, leftOn: string | null) {
+  const isShared = sql`exists (
+    select from entry_shares s
+    where s.household_id = entries.household_id and s.entry_id = entries.id and s.member_id = ${memberId})`
+  const rows = await selectEntries(
+    tx,
+    and(
+      isNull(entries.deletedAt),
+      eq(entries.kind, 'expense'),
+      or(eq(entries.payerId, memberId), isShared),
+      or(lt(entries.date, joinedOn), leftOn === null ? undefined : gt(entries.date, leftOn)),
+    ),
+  ).orderBy(desc(entries.date), desc(entries.seq))
+  return rows.map(({ householdId: _, seq: __, recurringId: ___, recurringDueOn: ____, ...entry }) => entry)
 }
 
 /** Everybody who lives here or still has an open balance, with the payments that would settle it all. */
@@ -230,10 +334,29 @@ async function assertAllowed(tx: Tx, kind: Draft['kind'], content: EntryContent,
     }
     return
   }
+  if (kind === 'writeOff') return assertWriteOff(tx, content, today)
   if (content.date > nextYear(today)) {
     throw new AppError(400, 'DATE_TOO_FAR_AHEAD', 'Das Datum darf höchstens ein Jahr in der Zukunft liegen.')
   }
   await assertParticipants(tx, content.date, participants(content))
+}
+
+async function assertWriteOff(tx: Tx, content: EntryContent, today: string): Promise<void> {
+  const { payerId, amount, direction, shares } = content
+  const person = (await findMembers(tx, [payerId]))[0]!
+  if (memberStatus(person, today) === 'active') {
+    throw new AppError(409, 'NOT_MOVED_OUT', 'Die Person ist noch nicht ausgezogen.')
+  }
+  const others = await findMembers(tx, shares.map((share) => share.memberId))
+  // Whoever moved back in is still the same person.
+  if (others.some((m) => memberStatus(m, today) !== 'active' || m.userId === person.userId)) {
+    const message = 'Verteilen lässt sich der Betrag nur auf andere, die in der WG wohnen.'
+    throw new AppError(400, 'NOT_ACTIVE_MEMBER', message)
+  }
+  const balance = (await loadBalances(tx, person.householdId)).get(person.id) ?? 0
+  if (amount > (direction === 'debt' ? -balance : balance)) {
+    throw new AppError(400, 'AMOUNT_TOO_HIGH', 'Der Betrag ist höher als der offene Saldo.')
+  }
 }
 
 /** The same day next year. As a mere limit for comparisons, 29 February needs no special treatment. */

@@ -596,6 +596,40 @@ describe('Liste und Salden', () => {
     }
   })
 
+  test('gelöschte Buchungen: zuletzt gelöschte zuerst, mit Person und Zeitpunkt, in Seiten zu 50', async () => {
+    const wg = await setUp()
+    const list = async (query = '') => (await wg.call('GET', `/entries?deleted=true${query}`)).json()
+    const kept = await wg.addExpense()
+    expect(await list()).toEqual({ entries: [], nextCursor: null })
+
+    const created = []
+    for (let i = 0; i < 51; i++) created.push(await wg.addExpense({ date: i % 2 ? TODAY : '2027-01-05' }))
+    // The first 50 at the same moment, the one that was created first a second later by Ben.
+    const [first, ...others] = created
+    for (const { id } of others) await wg.call('DELETE', `/entries/${id}?version=1`, undefined, 'Caro')
+    const later = new Date(START.getTime() + 1000)
+    t.setNow(later)
+    await wg.call('DELETE', `/entries/${first.id}?version=1`, undefined, 'Ben')
+
+    const page = await list()
+    expect(page.entries[0]).toEqual({
+      ...first,
+      version: 2,
+      deletedAt: later.toISOString(),
+      deletedBy: wg.id.Ben,
+      deletedByName: 'Ben',
+    })
+    expect(page.entries[1]).toMatchObject({ deletedBy: wg.id.Caro, deletedByName: 'Caro' })
+    const next = await list(`&cursor=${page.nextCursor}`)
+    const ids = [...page.entries, ...next.entries].map((e: { id: string }) => e.id)
+    expect(ids).toEqual([first.id, ...others.map((e) => e.id).reverse()])
+    expect([page.entries.length, next.nextCursor]).toEqual([50, null])
+
+    expect((await wg.call('GET', '/entries?deleted=false')).json().entries).toEqual([kept])
+    expect(code(await wg.call('GET', '/entries?deleted=x'))).toEqual([400, 'VALIDATION_ERROR'])
+    expect((await (await setUp()).call('GET', '/entries?deleted=true')).json().entries).toEqual([])
+  })
+
   test('Salden mit Status und Vorschlägen; Ausgezogene nur mit offenem Saldo', async () => {
     const wg = await setUp()
     await wg.addExpense({ split: { mode: 'equal', memberIds: [wg.id.Anna, wg.id.Caro] } })
