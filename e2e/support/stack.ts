@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { openSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import pg from 'pg'
 
@@ -56,6 +56,7 @@ export async function startServer(options: { databaseUrl: string; webDir: string
       PUBLIC_URL: url,
       DATABASE_URL: options.databaseUrl,
       WEB_DIR: options.webDir,
+      UPLOAD_DIR: join(dirname(options.logFile), 'uploads'),
       // Nobody listens there, so mails stay in email_outbox, where the tests read them.
       SMTP_URL: 'smtp://127.0.0.1:1',
       MAIL_FROM: 'wg@example.com',
