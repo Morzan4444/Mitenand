@@ -54,6 +54,12 @@ async function setUp<const Name extends string>(names: Name[]) {
     lastActivity: async () => (await t.db.select().from(households).where(ofHousehold))[0]?.lastActivityAt,
     get: (path: string, name: Name) =>
       t.app.inject({ url: `/api/v1/households/${wg.householdId}${path}`, headers: wg.members[name].headers }),
+    /** Only what counts here; the rest is in account.test.ts. */
+    deleteAccount: (name: Name) =>
+      t.db
+        .update(users)
+        .set({ email: null, passwordHash: null, emailVerifiedAt: null, deletedAt: t.now() })
+        .where(eq(users.id, wg.members[name].userId)),
     leave: (name: Name, leftOn: string) =>
       t.db.update(memberships).set({ leftOn }).where(eq(memberships.id, wg.members[name].membershipId)),
   }
@@ -200,6 +206,55 @@ describe('Inaktive WG', () => {
     // Looking at the own settlement also counts.
     await wg.get(`/members/${wg.members.Dora.membershipId}/settlement`, 'Dora')
     expect(await wg.lastActivity()).toEqual(at(FIRST))
+  })
+
+  test('haben die letzten Admins kein Konto mehr, gehen die Warnungen an die übrigen Ausgezogenen', async () => {
+    const wg = await setUp(['Anna', 'Ben', 'Caro', 'Dora'])
+    // An admin who left earlier is one of the others.
+    await t.db.update(memberships).set({ role: 'admin' }).where(eq(memberships.id, wg.members.Dora.membershipId))
+    await wg.leave('Dora', '2027-01-20')
+    for (const name of ['Anna', 'Ben', 'Caro'] as const) await wg.leave(name, '2027-02-01')
+    await wg.deleteAccount('Anna')
+    await wg.deleteAccount('Caro')
+    const others = [await wg.emailOf('Ben'), await wg.emailOf('Dora')].sort()
+    await run(FIRST)
+    expect(sent.map((mail) => mail.to).sort()).toEqual(others)
+
+    // The last warning is late, so its 14 days end after the twelve months.
+    expect(await run('2028-01-05')).toHaveLength(2)
+    await run('2028-01-18')
+    expect(await wg.exists()).toBe(true)
+    await run('2028-01-19')
+    expect(await wg.exists()).toBe(false)
+  })
+
+  test('hat niemand mehr ein Konto, wird nach 12 Monaten ohne Warnung samt Fotos gelöscht', async () => {
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) {
+      await wg.leave(name, '2027-02-01')
+      await wg.deleteAccount(name)
+    }
+    const files = join(t.config.UPLOAD_DIR, wg.householdId)
+    await mkdir(files, { recursive: true })
+    await writeFile(join(files, `${randomUUID()}.webp`), 'x')
+    for (const day of [FIRST, SECOND, THIRD, '2028-01-09']) await run(day)
+    expect(await wg.exists()).toBe(true)
+    await run(END)
+    expect(await wg.exists()).toBe(false)
+    expect(sent).toEqual([])
+    await expect(access(files)).rejects.toThrow()
+  })
+
+  test('mit einem einzigen verbliebenen Konto wird nie ohne zugestellte Warnung gelöscht', async () => {
+    silenceErrors()
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    await wg.deleteAccount('Anna')
+    const broken = async () => {
+      throw new Error('kaputt')
+    }
+    for (const day of [FIRST, SECOND, THIRD, END, '2028-03-01']) await run(day, broken)
+    expect(await wg.exists()).toBe(true)
   })
 
   test('nur an aktive Mitglieder mit bestätigter Adresse', async () => {

@@ -5,7 +5,7 @@ import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
 import { emailOutbox, households, inactivityWarnings, memberships, users } from '../db/schema.js'
 import { loggable } from '../errors.js'
-import { memberStatus, type Household } from '../households/access.js'
+import { memberStatus } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { loadBalances } from '../ledger/service.js'
 import { enqueueMail } from '../mail/outbox.js'
@@ -62,19 +62,26 @@ async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promi
   const { lastActivityAt } = locked
   const due = STAGES.findLast(({ months, days }) => addMonths(lastActivityAt, months, days) <= time)
   if (!due) return false
+  const endOfPeriod = addMonths(lastActivityAt, DELETED_AFTER_MONTHS)
+
+  const people = await listPeople(tx, householdId)
+  if (people.every((person) => person.deletedAt !== null)) {
+    // Nobody can reach the data any more, so there is nobody to warn either.
+    if (endOfPeriod > time) return false
+    await deleteHousehold(tx, householdId)
+    return true
+  }
 
   const [warning] = await tx
     .select()
     .from(inactivityWarnings)
     .where(and(eq(inactivityWarnings.householdId, householdId), eq(inactivityWarnings.stage, due.stage)))
-  const endOfPeriod = addMonths(lastActivityAt, DELETED_AFTER_MONTHS)
   if (warning?.deliveredAt) {
     // Only the last warning counts: after a long failure of the server, an early one may be the only
     // one, and nobody could have reacted to it.
     const isAnnounced = due.stage === FINAL_STAGE && warning.deliveredAt.getTime() + NOTICE_PERIOD <= time.getTime()
     if (!isAnnounced || endOfPeriod > time) return false
-    await dropWarnings(tx, [warning.id])
-    await tx.delete(households).where(eq(households.id, householdId))
+    await deleteHousehold(tx, householdId)
     return true
   }
 
@@ -82,8 +89,8 @@ async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promi
     if (warning.queuedAt.getTime() + REPEATED_AFTER > time.getTime() || (await isWaiting(tx, warning.id))) return false
     await dropWarnings(tx, [warning.id])
   }
-  const recipients = await findRecipients(tx, locked, time)
-  // Without anybody to warn, the household stays.
+  const recipients = findRecipients(people, todayIn(locked.timezone, time))
+  // Somebody has an account but no confirmed address: without a warning, the household stays.
   if (recipients.length === 0) return false
   const [created] = await tx
     .insert(inactivityWarnings)
@@ -101,21 +108,43 @@ async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promi
   return false
 }
 
-/** Whoever lives there; if everybody has moved out, the admins who left last. */
-async function findRecipients(tx: Tx, { id, timezone }: Household, now: Date): Promise<string[]> {
-  const rows = await tx
-    .select({ member: memberships, email: users.email })
+type Person = Awaited<ReturnType<typeof listPeople>>[number]
+
+/** Everybody who ever lived there, also without an account by now. */
+const listPeople = (tx: Tx, householdId: string) =>
+  tx
+    .select({
+      member: memberships,
+      email: users.email,
+      emailVerifiedAt: users.emailVerifiedAt,
+      deletedAt: users.deletedAt,
+    })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(memberships.householdId, id), isNotNull(users.email), isNotNull(users.emailVerifiedAt)))
-  const today = todayIn(timezone, now)
-  let chosen = rows.filter(({ member }) => memberStatus(member, today) === 'active')
-  if (chosen.length === 0) {
-    const admins = rows.filter(({ member }) => member.role === 'admin')
-    const lastDay = admins.map(({ member }) => member.leftOn ?? '').sort().at(-1)
-    chosen = admins.filter(({ member }) => member.leftOn === lastDay)
-  }
-  return [...new Set(chosen.flatMap(({ email }) => email ?? []))]
+    .where(eq(memberships.householdId, householdId))
+
+/** Whoever lives there; if everybody has moved out, the admins who left last, or else all others. */
+function findRecipients(people: Person[], today: string): string[] {
+  const active = people.filter(({ member }) => memberStatus(member, today) === 'active')
+  if (active.length > 0) return addressesOf(active)
+  const admins = people.filter(({ member }) => member.role === 'admin')
+  const lastDay = admins.map(({ member }) => member.leftOn ?? '').sort().at(-1)
+  const lastAdmins = addressesOf(admins.filter(({ member }) => member.leftOn === lastDay))
+  return lastAdmins.length > 0 ? lastAdmins : addressesOf(people)
+}
+
+const addressesOf = (people: Person[]) => [
+  ...new Set(people.flatMap(({ email, emailVerifiedAt }) => (email && emailVerifiedAt ? [email] : []))),
+]
+
+/** Its warnings and their waiting mails go with it. */
+async function deleteHousehold(tx: Tx, householdId: string): Promise<void> {
+  const warnings = await tx
+    .select({ id: inactivityWarnings.id })
+    .from(inactivityWarnings)
+    .where(eq(inactivityWarnings.householdId, householdId))
+  await dropWarnings(tx, warnings.map((warning) => warning.id))
+  await tx.delete(households).where(eq(households.id, householdId))
 }
 
 async function isWaiting(tx: Tx, warningId: string): Promise<boolean> {
