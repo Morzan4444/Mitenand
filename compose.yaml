@@ -3,10 +3,10 @@ name: wg-app
 
 services:
   app:
-    # Without APP_IMAGE, the image is built from this folder.
+    # The published image, or with compose.build.yaml the one built from this folder.
     image: ${APP_IMAGE:-localhost/wg-app:latest}
-    build: .
-    restart: unless-stopped
+    # Not "unless-stopped": after a reboot, common versions of Podman only start "always".
+    restart: always
     depends_on:
       db:
         condition: service_healthy
@@ -20,6 +20,7 @@ services:
       REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-}
       OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
       LIMIT_RECEIPT_MB_PER_HOUSEHOLD: ${LIMIT_RECEIPT_MB_PER_HOUSEHOLD:-}
+      LIMIT_RECEIPT_GB_TOTAL: ${LIMIT_RECEIPT_GB_TOTAL:-}
       LIMIT_MEMBERS: ${LIMIT_MEMBERS:-}
       LIMIT_HOUSEHOLDS_PER_USER: ${LIMIT_HOUSEHOLDS_PER_USER:-}
       LIMIT_HOUSEHOLDS_TOTAL: ${LIMIT_HOUSEHOLDS_TOTAL:-}
@@ -54,7 +55,7 @@ services:
   db:
     # Stay on the same Debian release: another one may sort texts differently and damage indexes.
     image: docker.io/library/postgres:17-trixie
-    restart: unless-stopped
+    restart: always
     environment:
       POSTGRES_USER: wgapp
       POSTGRES_DB: wgapp

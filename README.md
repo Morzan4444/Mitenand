@@ -35,7 +35,7 @@ In `.env` die vier Werte unter «Nötig» ausfüllen, dann starten:
 docker compose up -d --wait
 ```
 
-Das baut das Image aus dem Quellcode. Für ein fertiges Image in `.env` den Wert `APP_IMAGE` setzen, zum Beispiel `ghcr.io/<besitzer>/<repo>:<version>`, und vor dem Start `docker compose pull` ausführen.
+Das baut das Image aus dem Quellcode. Für ein fertiges Image vorher in `.env` die Zeile `COMPOSE_FILE` löschen und `APP_IMAGE` setzen, zum Beispiel auf `ghcr.io/<besitzer>/<repo>:<version>`. Dann wird nie selbst gebaut: Lässt sich das Image nicht laden, bricht der Start ab.
 
 Die App läuft jetzt auf `http://127.0.0.1:3000` und ist nur vom Server selbst erreichbar. Es fehlt noch [HTTPS](#https). Die Datenbank wird beim ersten Start eingerichtet und ist von aussen nie erreichbar.
 
@@ -45,7 +45,11 @@ Startet die App nicht, nennt `docker compose logs app` den Grund, zum Beispiel e
 
 ### Podman
 
-Die App läuft auch mit Podman ohne Root-Rechte. `podman compose` braucht dafür zusätzlich `docker-compose` oder `podman-compose`; dann gelten alle Befehle hier mit `podman` statt `docker`.
+Die App läuft auch mit Podman ohne Root-Rechte. `podman compose` braucht dafür zusätzlich ein aktuelles `docker-compose` und den Dienst `podman.socket`; dann gelten alle Befehle hier mit `podman` statt `docker`. `podman-compose` ist nicht getestet und kennt in älteren Versionen `--wait` nicht.
+
+```sh
+systemctl --user enable --now podman.socket
+```
 
 Damit die Container nach einem Neustart des Servers wieder laufen:
 
@@ -56,11 +60,11 @@ systemctl --user enable podman-restart.service
 
 ## Einstellungen
 
-Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt. Nach einer Änderung `docker compose up -d` ausführen.
+Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur `COMPOSE_FILE` darf nicht leer sein. Nach einer Änderung `docker compose up -d` ausführen.
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `PUBLIC_URL` | **nötig** | Adresse der App im Browser, zum Beispiel `https://wg.example.com`. Weicht sie von der wirklichen Adresse ab, funktionieren Anmeldung und Links nicht. |
+| `PUBLIC_URL` | **nötig** | Adresse der App im Browser, zum Beispiel `https://wg.example.com`. Weicht sie von der wirklichen Adresse ab, funktionieren Anmeldung und Links nicht. Die App braucht eine eigene Domain oder Subdomain: Mit einem Pfad wie `https://example.com/wg` startet sie nicht. |
 | `POSTGRES_PASSWORD` | **nötig** | Passwort der Datenbank, nur Buchstaben und Ziffern. Es gilt ab dem ersten Start; später in `.env` geändert, passt es nicht mehr zur Datenbank. |
 | `SMTP_URL` | **nötig** | `smtps://benutzer:passwort@host:465` oder `smtp://benutzer:passwort@host:587`. Sonderzeichen als `%XX`, zum Beispiel `%40` für `@`. |
 | `MAIL_FROM` | **nötig** | Absender der E-Mails, zum Beispiel `'WG-App <wg@example.com>'` |
@@ -68,13 +72,15 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt. Nach
 | `REGISTRATION_ENABLED` | `true` | `false` schliesst die Registrierung |
 | `OPERATOR_EMAILS` | niemand | Konten, die Kennzahlen des Servers abrufen können und bei 80 Prozent einer Grenze eine E-Mail erhalten, durch Komma getrennt |
 | `LIMIT_RECEIPT_MB_PER_HOUSEHOLD` | `250` | Speicherplatz für Belegfotos pro WG in MB |
+| `LIMIT_RECEIPT_GB_TOTAL` | `20` | Speicherplatz für alle Belegfotos des Servers zusammen in GB |
 | `LIMIT_MEMBERS` | `15` | Aktive Mitglieder pro WG |
 | `LIMIT_HOUSEHOLDS_PER_USER` | `5` | WGs pro Konto |
 | `LIMIT_HOUSEHOLDS_TOTAL` | `500` | WGs auf dem ganzen Server |
 | `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten bis zum nächsten Tag. Unter 25 kann eine einzelne Person einen grossen Teil davon aufbrauchen. |
 | `LIMIT_REQUESTS_PER_MINUTE` | `300` | Anfragen pro Minute und Konto oder IP-Adresse |
-| `APP_IMAGE` | selbst gebaut | Fertiges Image |
-| `APP_BIND` | `127.0.0.1` | Adresse, an der die App auf dem Server lauscht |
+| `COMPOSE_FILE` | `compose.yaml`, in der Vorlage zusätzlich `compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
+| `APP_IMAGE` | keiner | Fertiges Image |
+| `APP_BIND` | `127.0.0.1` | Adresse, an der die App auf dem Server lauscht. Mit `0.0.0.0` ist sie von aussen ohne HTTPS erreichbar, und Passwörter gehen unverschlüsselt durchs Netz. Eine Firewall wie ufw schützt davor nicht unbedingt, weil Docker veröffentlichte Ports an ihr vorbei öffnen kann. |
 | `APP_PORT` | `3000` | Port auf dem Server |
 
 Bei allen `LIMIT_`-Variablen schaltet `0` die Grenze aus.
@@ -141,38 +147,97 @@ Nötig sind dieses Repo in derselben oder einer neueren Version, die Datei `.env
 <!-- restore -->
 ```sh
 backup=backup/2027-01-31-030000    # Ordner des Backups
-docker compose up -d --wait db &&
+test -s "$backup/db.dump" && test -s "$backup/uploads.tar" &&
+  docker compose up -d --wait db &&
   docker compose exec -T db psql -U wgapp -d wgapp -c 'create role wgapp_app nologin' &&
   docker compose exec -T db pg_restore -U wgapp -d wgapp --single-transaction --exit-on-error < "$backup/db.dump" &&
   docker compose run --rm --no-deps -T app tar -C /data/uploads -xf - < "$backup/uploads.tar" &&
-  docker compose up -d --wait
+  docker compose up -d --wait &&
+  echo "Wiederhergestellt: $backup"
 ```
 
-Melde dich danach an und öffne eine Ausgabe mit Belegfoto. Probiere die Wiederherstellung einmal aus, bevor du sie brauchst.
+Nur wenn die Zeile «Wiederhergestellt» erscheint, hat alles geklappt. Passiert gar nichts, stimmt der Ordner in der ersten Zeile nicht. Melde dich danach an und öffne eine Ausgabe mit Belegfoto.
 
-Die Befehle setzen leere Volumes voraus und brechen sonst ab, ohne etwas zu überschreiben. Um auf demselben Server zu einem Backup zurückzukehren, müssen die heutigen Daten zuerst weg: `docker compose down --volumes` **löscht Datenbank und Fotos endgültig**. Mach vorher ein weiteres Backup.
+**«role "wgapp_app" already exists»** heisst: Hier lief die App schon, oder ein früherer Versuch brach ab. Die Befehle hören dann auf, ohne etwas zu überschreiben. Nur auf einem neuen Server, auf dem noch niemand die App benutzt hat, räumst du den abgebrochenen Versuch mit `docker compose down --volumes` weg und beginnst von vorne. Dieser Befehl **löscht Datenbank und Fotos endgültig**.
+
+### Wiederherstellung ausprobieren
+
+Probiere die Wiederherstellung einmal aus, bevor du sie brauchst. Das geht auf demselben Server neben der laufenden App, aber nur mit einem eigenen Projektnamen. **Ein anderer Ordner trennt nichts:** Ohne eigenen Namen meint jeder Befehl die echte App, und `down --volumes` löscht deren Daten.
+
+1. Im Ordner der App ein neues Terminal öffnen und dort die Probe einstellen. Diese Werte gehen denen in `.env` vor, aber nur in diesem Terminal. Der tote Mailserver verhindert, dass die Probe echten Mitgliedern E-Mails schickt.
+
+   <!-- trial -->
+   ```sh
+   export COMPOSE_PROJECT_NAME=wg-app-probe
+   export APP_BIND=127.0.0.1 APP_PORT=3999 PUBLIC_URL=http://localhost:3999
+   export SMTP_URL=smtp://127.0.0.1:1
+   docker compose config | grep -E '^name:|published|SMTP_URL'
+   ```
+
+   Weiter geht es nur, wenn hier `name: wg-app-probe`, der Port `3999` und `smtp://127.0.0.1:1` stehen.
+2. Im selben Terminal die Befehle der [Wiederherstellung](#wiederherstellung-auf-einem-neuen-server) ausführen.
+3. Auf `http://localhost:3999` anmelden und eine Ausgabe mit Belegfoto öffnen. Vom eigenen Rechner aus geht das mit `ssh -L 3999:127.0.0.1:3999 <server>`.
+4. Die Probe löschen. Der Name steht hier ausdrücklich, damit der Befehl auch in einem falschen Terminal nur die Probe trifft:
+
+   <!-- trial-end -->
+   ```sh
+   docker compose --project-name wg-app-probe down --volumes
+   ```
+
+   Danach das Terminal schliessen.
 
 ## Update
 
-1. [Backup](#backup) machen.
-2. Neue Version holen:
-   - **Fertiges Image:** in `.env` die Version in `APP_IMAGE` anpassen, dann `docker compose pull`.
-   - **Selbst gebaut:** `git pull`, dann `docker compose build --pull`.
-3. `docker compose up -d --wait`
+1. [Backup](#backup) machen und auf einen anderen Rechner kopieren.
+2. Das Repo auf die neue Version bringen, auch wenn du das fertige Image nutzt: `compose.yaml` gehört zur Version. Lies nach, ob `.env.example` neue Einstellungen enthält.
 
-Die App passt die Datenbank beim Start selbst an. Zurück zur alten Version geht es nur mit dem Backup von vorher. `docker compose pull db` holt Sicherheitsupdates von PostgreSQL 17. Ein Wechsel auf PostgreSQL 18 oder neuer braucht Backup und Wiederherstellung.
+   ```sh
+   git fetch --tags && git checkout v1.2.3
+   ```
+3. Die App erneuern:
+   - **Selbst gebaut:** `docker compose build --pull && docker compose up -d --wait`
+   - **Fertiges Image:** in `.env` die Version in `APP_IMAGE` anpassen, dann `docker compose pull && docker compose up -d --wait`
+
+Die App passt die Datenbank beim Start selbst an.
+
+**PostgreSQL:** `docker compose pull db && docker compose up -d --wait` holt Sicherheitsupdates von PostgreSQL 17. Eine neue Hauptversion wie 18 kann die vorhandenen Daten nicht lesen. Sie braucht ein Backup, leere Volumes und die Wiederherstellung.
 
 Wer ein Image ganz genau festlegen will, hängt seinen Digest an: `ghcr.io/<besitzer>/<repo>@sha256:...`. Das geht ebenso für das Node-Image im `Dockerfile` und für PostgreSQL in `compose.yaml`. Sicherheitsupdates kommen dann nur noch, wenn du den Digest anpasst.
+
+### Zurück nach einem missglückten Update
+
+1. Grund suchen: `docker compose logs --tail 50 app`. Oft fehlt nur eine Einstellung. Dann genügt es, `.env` zu korrigieren und `docker compose up -d --wait` auszuführen.
+2. Sonst das Repo auf die alte Version zurückstellen, hier `v1.2.2`:
+   - **Selbst gebaut:** `git checkout v1.2.2 && docker compose build`
+   - **Fertiges Image:** `git checkout v1.2.2`, in `.env` die alte Version in `APP_IMAGE` eintragen, dann `docker compose pull app`
+
+   Noch nicht starten: Die neue Version kann die Datenbank schon verändert haben, und die alte kommt damit eventuell nicht zurecht.
+3. Prüfen, ob das Backup von vor dem Update vollständig lesbar ist und ob eine Kopie auf einem anderen Rechner liegt:
+
+   <!-- check -->
+   ```sh
+   backup=backup/2027-01-31-030000    # Ordner des Backups
+   docker compose exec -T db pg_restore --file=/dev/null < "$backup/db.dump" &&
+     tar -tf "$backup/uploads.tar" > /dev/null &&
+     echo "Lesbar: $backup"
+   ```
+4. Nur wenn die Zeile «Lesbar» erscheint: Die heutigen Daten löschen, **endgültig** und mit allem, was seit dem Backup dazukam.
+
+   <!-- wipe -->
+   ```sh
+   docker compose down --volumes
+   ```
+5. Die Befehle der [Wiederherstellung](#wiederherstellung-auf-einem-neuen-server) ausführen. Sie starten am Schluss die alte Version.
 
 ## Kosten im Griff
 
 Die App nutzt keine Dienste, die nach Verbrauch abrechnen, und wächst nicht von selbst auf mehr Server. Auf einem Server zum Fixpreis bleibt der Preis deshalb gleich. Prüfe bei deinem Anbieter, was Datenverkehr über dem Inbegriffenen und E-Mails kosten.
 
-- **Speicherplatz:** Fotos belegen höchstens `LIMIT_HOUSEHOLDS_TOTAL` × `LIMIT_RECEIPT_MB_PER_HOUSEHOLD`. Mit den Standardwerten sind das **125 GB**. Setze die beiden Werte so, dass das Ergebnis samt Datenbank und Backups auf deine Platte passt. Bei 40 GB Platte wären zum Beispiel 100 WGs mit je 100 MB möglich, also 10 GB.
+- **Speicherplatz:** Alle Belegfotos zusammen belegen höchstens `LIMIT_RECEIPT_GB_TOTAL`, mit dem Standardwert **20 GB**. Danach nimmt die App keine neuen Fotos mehr an. Die Platte braucht zusätzlich Platz für Datenbank, Protokolle, Images, laufende Uploads und Backups. Jedes Backup, das auf dem Server bleibt, ist noch einmal so gross wie alle Fotos zusammen. Mit 20 GB Fotos und einem Backup auf dem Server sind 60 GB Platte ein vernünftiger Anfang.
 - **Arbeitsspeicher:** `compose.yaml` begrenzt die App auf 1 GB. Gemessen sind höchstens rund 770 MB, wenn viele Leute gleichzeitig die grössten erlaubten Fotos (51 Megapixel) hochladen, im Leerlauf rund 280 MB. Ein tieferer Wert führt dazu, dass grosse Fotos die App abstürzen lassen; sie startet dann neu. PostgreSQL braucht zusätzlich Platz, daher die 2 GB für den Server.
 - **E-Mails:** Setze `LIMIT_EMAILS_PER_DAY` unter die Grenze deines Mailanbieters.
 - **Protokolle:** `compose.yaml` begrenzt sie auf 10 MB pro Container.
-- **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail.
+- **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail. Ist der Server regelmässig länger als 3 Tage am Stück aus, werden sie nie gelöscht, weil die letzte Frist nach jedem solchen Unterbruch neu beginnt.
 - **Warnung:** Wer in `OPERATOR_EMAILS` steht, erhält bei 80 Prozent einer Grenze eine E-Mail.
 
 Ist eine Grenze erreicht, geht nur das nicht mehr, was sie betrifft. Alles andere läuft weiter.
