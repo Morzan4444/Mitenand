@@ -6,7 +6,7 @@ import { Page } from '../../components/Page'
 import { formatMoment, t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import { EntryRow } from './EntryRow'
-import { MoreButton } from './MoneyPage'
+import { MoreButton, shownPages } from './MoneyPage'
 import { People } from './people'
 
 export function DeletedPage() {
@@ -18,7 +18,7 @@ export function DeletedPage() {
     <Page title={t('bookings.deleted')} lead={t('deleted.lead')} back={money}>
       <Loaded query={members}>
         {(list) => (
-          <Loaded query={query}>
+          <Loaded query={shownPages(query)}>
             {(entries) => {
               if (entries.length === 0) return <p className="empty">{t('deleted.empty')}</p>
               const people = new People(list, household)

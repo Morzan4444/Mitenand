@@ -89,11 +89,12 @@ describe('WGs', () => {
       currency: 'CHF',
       timezone: 'Europe/Zurich',
       me: { id: expect.any(String), role: 'admin', status: 'active' },
+      openSettlements: [],
     })
     expect((await call('GET', '/households', headers)).json()).toEqual([household])
     expect((await call('GET', `/households/${household.id}`, headers)).json()).toEqual(household)
     expect((await call('GET', `/households/${household.id}/members`, headers)).json()).toEqual([
-      { id: household.me.id, name: 'Anna', role: 'admin', joinedOn: '2027-02-01', leftOn: null, status: 'active' },
+      { id: household.me.id, name: 'Anna', role: 'admin', joinedOn: '2027-02-01', leftOn: null, status: 'active', isSelf: true },
     ])
     const [row] = await t.db.select().from(households).where(eq(households.id, household.id))
     expect(row?.lastActivityAt).toEqual(t.now())
@@ -273,8 +274,8 @@ describe('Mitglieder', () => {
     later(DAY)
     const res = await call('GET', `/households/${householdId}/members`, members.Anna.headers)
     expect(res.json()).toEqual([
-      { id: members.Anna.membershipId, name: 'Anna', role: 'admin', joinedOn: '2027-01-10', leftOn: null, status: 'active' },
-      { id: members.Ben.membershipId, name: 'Ben', role: 'member', joinedOn: '2027-01-10', leftOn: '2027-01-10', status: 'movedOut' },
+      { id: members.Anna.membershipId, name: 'Anna', role: 'admin', joinedOn: '2027-01-10', leftOn: null, status: 'active', isSelf: true },
+      { id: members.Ben.membershipId, name: 'Ben', role: 'member', joinedOn: '2027-01-10', leftOn: '2027-01-10', status: 'movedOut', isSelf: false },
     ])
     expect(res.body).not.toContain('@')
   })

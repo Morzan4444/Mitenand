@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router'
-import { call, client, hasCode } from '../../api/client'
-import { entriesChanged, entryQuery, historyQuery, photosChanged, type Change, type Entry } from '../../api/money'
+import { call, client } from '../../api/client'
+import { entryKeys, entryQuery, historyQuery, type Change, type Entry } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -9,11 +9,13 @@ import { Loaded } from '../../components/Loading'
 import { Notice } from '../../components/Notice'
 import { Page } from '../../components/Page'
 import { formatDay, formatMoment, t } from '../../i18n/de'
+import { useJustSaved } from '../../useJustSaved'
 import { useHousehold } from '../household/HouseholdLayout'
 import { entryTitle } from './EntryRow'
 import { describeChange } from './history'
 import { People } from './people'
-import { PhotoList, PhotoPicker, usePhotos } from './photos'
+import { preparePhotos } from './photoQueue'
+import { PhotoList, PhotoPicker, usePhotoQueue } from './photos'
 import { Receipts } from './Receipts'
 
 export function EntryPage() {
@@ -21,24 +23,34 @@ export function EntryPage() {
   const { eid = '' } = useParams()
   const members = useQuery(membersQuery(household.id))
   const entry = useQuery(entryQuery(household.id, eid))
+  // Here, because the details can disappear for a moment while the entry is loaded again.
+  const saved = useJustSaved()
   return (
     <Loaded fullPage query={members}>
       {(list) => (
         <Loaded fullPage query={entry}>
-          {(data) => <EntryDetails key={data.id} household={household} members={list} entry={data} />}
+          {(data) => <EntryDetails key={data.id} household={household} members={list} entry={data} saved={saved} />}
         </Loaded>
       )}
     </Loaded>
   )
 }
 
-function EntryDetails({ household, members, entry }: { household: Household; members: Member[]; entry: Entry }) {
+interface DetailsProps {
+  household: Household
+  members: Member[]
+  entry: Entry
+  saved: boolean
+}
+
+function EntryDetails({ household, members, entry, saved }: DetailsProps) {
   const people = new People(members, household)
   const involved = [entry.payerId, entry.toId, ...entry.shares.map((share) => share.memberId)]
   const closed = members.find(({ id, status }) => status === 'closed' && involved.includes(id))
   const editable = !entry.deletedAt && !closed
   return (
     <Page title={entryTitle(entry, people)} eyebrow={t(`entry.${entry.kind}`)} back={`/h/${household.id}/money`}>
+      {saved && <Saved entryId={entry.id} />}
       <p className="amount-large money">{people.money(entry.amount)}</p>
       {entry.deletedAt && (
         <Notice>
@@ -58,6 +70,17 @@ function EntryDetails({ household, members, entry }: { household: Household; mem
         <History household={household} entry={entry} people={people} />
       </div>
     </Page>
+  )
+}
+
+/** After saving a new expense, while its photos are still on their way. */
+function Saved({ entryId }: { entryId: string }) {
+  const photos = usePhotoQueue().items.filter((item) => item.entryId === entryId)
+  const failed = photos.some(({ status }) => status === 'failed')
+  return (
+    <Notice>
+      {t('expense.saved')} {photos.length > 0 && t(failed ? 'expense.saved.failed' : 'expense.saved.uploading')}
+    </Notice>
   )
 }
 
@@ -105,21 +128,14 @@ function Shares({ entry: { kind, direction, shares, split }, people }: { entry: 
 
 function EntryActions({ household, entry }: { household: Household; entry: Entry }) {
   const hid = household.id
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const remove = useMutation({
     mutationFn: () => {
       const params = { path: { hid, id: entry.id }, query: { version: entry.version } }
       return call(client.DELETE('/api/v1/households/{hid}/entries/{id}', { params }))
     },
-    onSuccess: () => {
-      void entriesChanged(queryClient, hid)
-      return navigate(`/h/${hid}/money`)
-    },
-    onError: (error) => {
-      // Shows what others have done in the meantime, or that an earlier attempt did work.
-      if (hasCode(error, 'ENTRY_CHANGED') || hasCode(error, 'NOT_FOUND')) return entriesChanged(queryClient, hid)
-    },
+    meta: { affects: entryKeys(hid) },
+    onSuccess: () => navigate(`/h/${hid}/money`),
   })
   if (entry.kind === 'writeOff' && household.me.role !== 'admin') return <p>{t('writeOff.adminsDelete')}</p>
   return (
@@ -143,17 +159,16 @@ function EntryActions({ household, entry }: { household: Household; entry: Entry
 }
 
 function EntryPhotos({ hid, entry, editable }: { hid: string; entry: Entry; editable: boolean }) {
-  const queryClient = useQueryClient()
-  const photos = usePhotos(hid, () => photosChanged(queryClient, hid))
-  // Once uploaded, a photo belongs to the receipts above.
-  const open = { ...photos, photos: photos.photos.filter(({ status }) => status !== 'done') }
+  const { queue, items } = usePhotoQueue()
+  // Once it has arrived, a photo is one of the receipts.
+  const open = items.filter(({ id, entryId }) => entryId === entry.id && !entry.receiptIds.includes(id))
   return (
     <section>
       <h2>{t('photos.title')}</h2>
       {entry.receiptIds.length > 0 && <Receipts hid={hid} entry={entry} editable={editable} />}
-      {entry.receiptIds.length === 0 && open.photos.length === 0 && <p>{t('photos.none')}</p>}
-      <PhotoList photos={open} entryId={entry.id} />
-      {editable && <PhotoPicker onPick={(files) => void photos.upload(entry.id, photos.add(files))} />}
+      {entry.receiptIds.length === 0 && open.length === 0 && <p>{t('photos.none')}</p>}
+      <PhotoList photos={open} onRemove={queue.remove} onRetry={queue.retry} />
+      {editable && <PhotoPicker onPick={(files) => queue.send({ hid, entryId: entry.id, title: entry.description }, preparePhotos(files))} />}
     </section>
   )
 }

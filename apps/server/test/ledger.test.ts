@@ -581,6 +581,45 @@ describe('Ändern und Löschen', () => {
   })
 })
 
+describe('Eine einzelne Buchung', () => {
+  test('sieht aus wie in der Liste, auch gelöscht', async () => {
+    const wg = await setUp()
+    const { id } = await wg.addExpense()
+    const get = () => wg.call('GET', `/entries/${id}`)
+    const listed = async (query = '') => (await wg.call('GET', `/entries${query}`)).json().entries[0]
+    expect((await get()).json()).toEqual(await listed())
+    await wg.call('DELETE', `/entries/${id}?version=1`, undefined, 'Ben')
+    expect((await get()).json()).toEqual(await listed('?deleted=true'))
+    expect((await get()).json()).toMatchObject({ deletedBy: wg.id.Ben, deletedByName: 'Ben' })
+  })
+
+  test('404 für unbekannte Buchungen und solche einer anderen WG', async () => {
+    const wg = await setUp()
+    const other = await setUp()
+    const { id } = await other.addExpense()
+    for (const entryId of [id, randomUUID()]) {
+      expect((await wg.call('GET', `/entries/${entryId}`)).statusCode).toBe(404)
+    }
+    const { headers } = wg.members.Anna
+    const res = await t.app.inject({ url: `/api/v1/households/${other.householdId}/entries/${id}`, headers })
+    expect(res.statusCode).toBe(404)
+  })
+
+  test('Ausgezogene sehen nur, was in ihrer offenen Schlussabrechnung steht', async () => {
+    const wg = await setUp()
+    const own = await wg.addExpense()
+    const foreign = await wg.addExpense({ split: { mode: 'equal', memberIds: [wg.id.Anna, wg.id.Ben] } })
+    const deleted = await wg.addExpense()
+    await wg.call('DELETE', `/entries/${deleted.id}?version=1`)
+    await wg.leave('Caro', '2027-01-20')
+    t.setNow(new Date('2027-02-01T12:00:00Z'))
+    const status = async ({ id }: { id: string }) => (await wg.call('GET', `/entries/${id}`, undefined, 'Caro')).statusCode
+    expect([await status(own), await status(foreign), await status(deleted)]).toEqual([200, 404, 404])
+    await wg.leave('Caro', '2027-01-20', t.now())
+    expect(await status(own)).toBe(404)
+  })
+})
+
 describe('Liste und Salden', () => {
   test('neuestes Datum zuerst, dann zuletzt erfasst, in Seiten zu 50 ohne Lücken', async () => {
     const wg = await setUp()

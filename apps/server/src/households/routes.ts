@@ -12,7 +12,7 @@ import {
   getHousehold,
   listHouseholds,
   listInvites,
-  listMembers,
+  listMembersFor,
   revokeInvite,
   showInvite,
   updateHousehold,
@@ -29,6 +29,9 @@ const household = z.object({
   currency,
   timezone: z.string(),
   me: z.object({ id: z.uuid(), role, status }).describe('Eigene Mitgliedschaft'),
+  openSettlements: z
+    .array(z.uuid())
+    .describe('Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist'),
 })
 export const member = z.object({
   id: z.uuid(),
@@ -37,6 +40,9 @@ export const member = z.object({
   joinedOn: z.string(),
   leftOn: z.string().nullable(),
   status,
+})
+const listedMember = member.extend({
+  isSelf: z.boolean().describe('Auch bei früheren eigenen Mitgliedschaften'),
 })
 const invite = z.object({ id: z.uuid(), code: z.string(), expiresAt: z.date() })
 const code = z.object({ code: z.string().regex(/^[\w-]{1,100}$/) })
@@ -104,8 +110,8 @@ export const householdRoutes: FastifyPluginAsyncZod = async (app) => {
       ),
   )
 
-  app.get('/members', { schema: { params: ofHousehold, response: { 200: z.array(member) } } }, async (req) =>
-    withHousehold(deps, req.household, (tx, me) => listMembers(tx, me.householdId, deps.now())),
+  app.get('/members', { schema: { params: ofHousehold, response: { 200: z.array(listedMember) } } }, async (req) =>
+    withHousehold(deps, req.household, (tx, me) => listMembersFor(tx, me, deps.now())),
   )
 
   app.patch(

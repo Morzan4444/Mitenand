@@ -15,6 +15,7 @@ const member = (id: string, name: string, more: Partial<Member> = {}): Member =>
   joinedOn: '2026-01-01',
   leftOn: null,
   status: 'active',
+  isSelf: false,
   ...more,
 })
 const anna = member('a', 'Anna')
@@ -111,6 +112,21 @@ test('der Verlauf nennt jede Änderung mit altem und neuem Wert', () => {
     'Ben ist nicht mehr dabei, vorher CHF\u00a05.00',
     'Caro ist neu dabei mit CHF\u00a06.00',
   ])
+})
+
+test('auch andere Anteile bei gleichen Beträgen stehen im Verlauf', () => {
+  const weights = (a: number, b: number): EntryContent => ({
+    date: '2026-07-01',
+    description: 'Tee',
+    amount: 1000,
+    payerId: 'a',
+    toId: null,
+    direction: null,
+    split: { mode: 'weights', weights: [{ memberId: 'a', weight: a }, { memberId: 'b', weight: b }] },
+    shares: [{ memberId: 'a', amount: 500 }, { memberId: 'b', amount: 500 }],
+  })
+  const people = new People(members, household)
+  expect(describeChange(weights(1, 1), weights(2, 2), people)).toEqual(['Anteile: Anna 2, Ben 2 statt Anna 1, Ben 1'])
 })
 
 test('Salden stehen immer auch in Worten', () => {

@@ -678,3 +678,22 @@ td {
   margin: 0 auto var(--space-1);
   background: var(--control);
 }
+
+.photo-notice > ul {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.photo-notice .photo-row {
+  padding: 0;
+}
+
+/* On a phone, both buttons go below the text. */
+.photo-notice .photo-row > div {
+  flex-basis: 16rem;
+}
+
+.photo-notice a {
+  color: inherit;
+}

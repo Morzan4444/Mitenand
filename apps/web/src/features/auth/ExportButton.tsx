@@ -8,6 +8,7 @@ import { t } from '../../i18n/de'
 export function ExportButton() {
   const load = useMutation({
     mutationFn: () => call(client.GET('/api/v1/me/export', { parseAs: 'blob' })),
+    meta: { affects: [] },
     onSuccess: (file) => save(file as Blob, `wg-app-export-${new Date().toISOString().slice(0, 10)}.json`),
   })
   return (

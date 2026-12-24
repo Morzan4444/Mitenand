@@ -138,7 +138,8 @@ test('wer die Adminrolle inzwischen verloren hat, erfährt den Grund', async ({ 
   const ben = await newPerson()
   await joinAs(ben, 'Ben', invite.code)
   await page.goto(`/h/${id}/household`)
-  await expect(page.getByRole('button', { name: 'Einladungslink erstellen' })).toBeVisible()
+  // The button is there earlier than the list, whose request would be refused as well.
+  await expect(page.getByRole('list', { name: 'Einladungen' })).toBeVisible()
   await db(`update memberships set role = 'member' where household_id = $1`, [id])
   await page.getByRole('button', { name: 'Einladungslink erstellen' }).click()
   await expect(page.getByRole('alert')).toContainText('Das dürfen nur Admins.')

@@ -20,6 +20,12 @@ export function describeChange(before: EntryContent, after: EntryContent, people
     replaced(t('split.title'), t(`split.${after.split.mode}`), t(`split.${before.split.mode}`))
   }
 
+  const weights = (content: EntryContent) =>
+    content.split?.mode === 'weights' && content.split.weights.map((w) => `${name(w.memberId)} ${w.weight}`).join(', ')
+  const [now, old] = [weights(after), weights(before)]
+  // The amounts can stay the same.
+  if (now && old) replaced(t('split.weightsLegend'), now, old)
+
   const shareBefore = new Map(before.shares.map((share) => [share.memberId, share.amount]))
   const shareAfter = new Map(after.shares.map((share) => [share.memberId, share.amount]))
   for (const id of new Set([...shareBefore.keys(), ...shareAfter.keys()])) {

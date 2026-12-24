@@ -23,7 +23,7 @@ export async function listHouseholds({ db, now }: AppDeps, userId: string) {
     const { household } = rows[0]!
     const today = todayIn(household.timezone, now())
     const me = currentMembership(rows.map((row) => row.membership), today)
-    return me ? [view(household, me, today)] : []
+    return me ? [view(household, me, rows.map((row) => row.membership), today)] : []
   })
 }
 
@@ -43,7 +43,8 @@ export async function createHousehold({ config, db, now }: AppDeps, userId: stri
       .values({ ...settings, lastActivityAt: time })
       .returning()
     if (!household) throw new Error('household was not created')
-    return view(household, await join(tx, household.id, userId, 'admin', today), today)
+    const me = await join(tx, household.id, userId, 'admin', today)
+    return view(household, me, [me], today)
   })
 }
 
@@ -93,7 +94,7 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
       const message = 'Alle Admins dieser WG ziehen aus. Bitte sie, vor deiner Einladung jemand anderen zum Admin zu machen.'
       throw new AppError(409, 'HOUSEHOLD_WITHOUT_ADMIN', message)
     }
-    return view(household, me, today)
+    return view(household, me, [...all.filter((m) => m.userId === userId), me], today)
   })
 }
 
@@ -102,7 +103,7 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
 export async function getHousehold(tx: Tx, me: Membership, now: Date) {
   const [household] = await tx.select().from(households).where(eq(households.id, me.householdId))
   if (!household) throw notFound()
-  return view(household, me, todayIn(household.timezone, now))
+  return view(household, me, await ownMemberships(tx, me), todayIn(household.timezone, now))
 }
 
 export async function updateHousehold(tx: Tx, me: Membership, changes: Changes<HouseholdSettings>, now: Date) {
@@ -115,9 +116,10 @@ export async function updateHousehold(tx: Tx, me: Membership, changes: Changes<H
   }
   const [household] = await tx.update(households).set(changes).where(eq(households.id, me.householdId)).returning()
   if (!household) throw notFound()
-  return view(household, me, todayIn(household.timezone, now))
+  return view(household, me, await ownMemberships(tx, me), todayIn(household.timezone, now))
 }
 
+/** For use inside the server only, because of `userId`. */
 export async function listMembers(tx: Tx, householdId: string, now: Date) {
   const rows = await tx
     .select({ membership: memberships, name: users.name, timezone: households.timezone })
@@ -128,6 +130,7 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
     .orderBy(asc(memberships.joinedOn), asc(users.name), asc(memberships.id))
   return rows.map(({ membership: m, name, timezone }) => ({
     id: m.id,
+    userId: m.userId,
     name,
     role: m.role,
     joinedOn: m.joinedOn,
@@ -135,6 +138,18 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
     status: memberStatus(m, todayIn(timezone, now)),
   }))
 }
+
+/** Without the user ids: they would tell which memberships of somebody else belong together. */
+export async function listMembersFor(tx: Tx, me: Membership, now: Date) {
+  const members = await listMembers(tx, me.householdId, now)
+  return members.map(({ userId, ...member }) => ({ ...member, isSelf: userId === me.userId }))
+}
+
+const ownMemberships = (tx: Tx, { householdId, userId }: Membership) =>
+  tx
+    .select()
+    .from(memberships)
+    .where(and(eq(memberships.householdId, householdId), eq(memberships.userId, userId)))
 
 /**
  * Whoever lives here must have an admin among them until the last day of the last one, as far as it
@@ -187,12 +202,13 @@ export async function revokeInvite(tx: Tx, householdId: string, inviteId: string
 const isOpen = (invite: { expiresAt: Date; revokedAt: Date | null }, now: Date) =>
   invite.revokedAt === null && invite.expiresAt > now
 
-const view = ({ id, name, currency, timezone }: Household, me: Membership, today: string) => ({
+const view = ({ id, name, currency, timezone }: Household, me: Membership, own: Membership[], today: string) => ({
   id,
   name,
   currency,
   timezone,
   me: { id: me.id, role: me.role, status: memberStatus(me, today) },
+  openSettlements: own.filter((m) => memberStatus(m, today) === 'movedOut').map((m) => m.id),
 })
 
 const membershipsOf = (db: Pick<Tx, 'select'>, userId: string) =>

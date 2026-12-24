@@ -1,24 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
-import { hasCode } from '../../api/client'
-import { entryQuery, type Change, type Entry } from '../../api/money'
+import { useNavigate, useParams } from 'react-router'
+import { entryQuery, type Entry } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
-import { ErrorNotice } from '../../components/ErrorNotice'
-import { Form, SubmitButton } from '../../components/Form'
+import { Form } from '../../components/Form'
 import { Loaded } from '../../components/Loading'
 import { NotFoundPage } from '../../components/NotFoundPage'
 import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import { todayIn } from './dates'
-import { ChangeItem } from './EntryPage'
-import { addsUp, expenseDraft, peopleFor, readExpense } from './expense'
+import { EntryFormEnd } from './EntryFormEnd'
+import { addsUp, expenseDraft, peopleFor, readExpense, type ExpenseDraft } from './expense'
 import { ExpenseFields } from './ExpenseFields'
-import { FormEnd } from './FormEnd'
 import { paymentDraft, PaymentFields, readPayment } from './PaymentFields'
-import { People } from './people'
-import { useEntryEdit } from './useEntryEdit'
+import { useEntryForm } from './useEntryForm'
 
 export function EditEntryPage() {
   const household = useHousehold()
@@ -50,75 +46,51 @@ function EditEntry({ entry, ...props }: Props) {
 }
 
 function EditExpense({ household, members, entry }: Props) {
-  const edit = useEntryEdit(household.id, entry, expenseDraft)
-  const { people } = peopleFor(edit.draft, members, todayIn(household.timezone))
+  const page = `/h/${household.id}/money/entries/${entry.id}`
+  const navigate = useNavigate()
+  const peopleOf = (draft: ExpenseDraft) => peopleFor(draft, members, todayIn(household.timezone)).people
+  const form = useEntryForm({
+    household,
+    id: entry.id,
+    entry,
+    draft: expenseDraft(entry),
+    toDraft: expenseDraft,
+    read: (draft) => ({ kind: 'expense', ...readExpense(draft, peopleOf(draft)) }),
+    onSaved: () => navigate(page, { replace: true }),
+  })
   return (
-    <Page title={t('expense.edit')} back={`/h/${household.id}/money/entries/${entry.id}`}>
-      <Form onSubmit={() => edit.save.mutate(() => ({ kind: 'expense', ...readExpense(edit.draft, people) }))}>
-        <ExpenseFields household={household} members={members} value={edit.draft} onChange={edit.setDraft} />
-        <EditEnd edit={edit} blocked={!addsUp(edit.draft, people)} household={household} members={members} />
+    <Page title={t('expense.edit')} back={page}>
+      <Form onSubmit={() => form.save.mutate()}>
+        <ExpenseFields household={household} members={members} value={form.draft} onChange={form.setDraft} />
+        <EntryFormEnd
+          form={form}
+          blocked={!addsUp(form.draft, peopleOf(form.draft))}
+          household={household}
+          members={members}
+        />
       </Form>
     </Page>
   )
 }
 
 function EditPayment({ household, members, entry }: Props) {
-  const edit = useEntryEdit(household.id, entry, paymentDraft)
+  const page = `/h/${household.id}/money/entries/${entry.id}`
+  const navigate = useNavigate()
+  const form = useEntryForm({
+    household,
+    id: entry.id,
+    entry,
+    draft: paymentDraft(entry),
+    toDraft: paymentDraft,
+    read: (draft) => ({ kind: 'payment', ...readPayment(draft) }),
+    onSaved: () => navigate(page, { replace: true }),
+  })
   return (
-    <Page title={t('payment.edit')} back={`/h/${household.id}/money/entries/${entry.id}`}>
-      <Form onSubmit={() => edit.save.mutate(() => ({ kind: 'payment', ...readPayment(edit.draft) }))}>
-        <PaymentFields household={household} members={members} value={edit.draft} onChange={edit.setDraft} />
-        <EditEnd edit={edit} blocked={false} household={household} members={members} />
+    <Page title={t('payment.edit')} back={page}>
+      <Form onSubmit={() => form.save.mutate()}>
+        <PaymentFields household={household} members={members} value={form.draft} onChange={form.setDraft} />
+        <EntryFormEnd form={form} household={household} members={members} />
       </Form>
     </Page>
-  )
-}
-
-interface EndProps {
-  edit: Pick<ReturnType<typeof useEntryEdit>, 'save' | 'catchUp' | 'missed'>
-  blocked: boolean
-  household: Household
-  members: Member[]
-}
-
-function EditEnd({ edit: { save, catchUp, missed }, blocked, household, members }: EndProps) {
-  const deleted = hasCode(save.error, 'NOT_FOUND') || hasCode(catchUp.error, 'NOT_FOUND')
-  return (
-    <>
-      {missed.length > 0 && <Missed changes={missed} household={household} members={members} />}
-      <FormEnd>
-        <ErrorNotice
-          error={catchUp.error ?? save.error}
-          texts={{ ENTRY_CHANGED: t('entry.changed'), NOT_FOUND: t('entry.deletedMeanwhile') }}
-        />
-        {hasCode(save.error, 'ENTRY_CHANGED') && !deleted ? (
-          <button type="button" className="button primary" disabled={catchUp.isPending} onClick={() => catchUp.mutate()}>
-            {t('entry.loadCurrent')}
-          </button>
-        ) : (
-          <SubmitButton pending={save.isPending || blocked || deleted}>{t('common.save')}</SubmitButton>
-        )}
-        {deleted && (
-          <Link to={`/h/${household.id}/money/deleted`} className="button">
-            {t('bookings.deleted')}
-          </Link>
-        )}
-      </FormEnd>
-    </>
-  )
-}
-
-/** What others have changed while this form was open. */
-function Missed({ changes, household, members }: { changes: Change[]; household: Household; members: Member[] }) {
-  const people = new People(members, household)
-  return (
-    <div role="status" className="notice">
-      <p>{t('entry.merged')}</p>
-      <ul className="history">
-        {changes.map((change) => (
-          <ChangeItem key={change.at} change={change} household={household} people={people} />
-        ))}
-      </ul>
-    </div>
   )
 }

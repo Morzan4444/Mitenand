@@ -2,8 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { call, client } from '../../api/client'
-import { householdsQuery, membersQuery, type Household, type Member } from '../../api/queries'
-import { changedFields } from '../../changedFields'
+import { Changes } from '../../api/content'
+import { householdsQuery, membersQuery, refreshed, type Household, type Member } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { SelectField, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -88,19 +88,17 @@ function MemberForm({ household, member, onClose }: { household: Household; memb
   const queryClient = useQueryClient()
   // What the fields show, whatever others change meanwhile.
   const [opened] = useState<Values>({ role: member.role, joinedOn: member.joinedOn })
+  const [changes] = useState(() => new Changes(opened))
   const update = useMutation({
     mutationFn: async (values: Values) => {
-      const body = changedFields(opened, values)
+      const body = changes.toSend(values)
       if (Object.keys(body).length === 0) return
       const path = { hid: household.id, mid: member.id }
       await call(client.PATCH('/api/v1/households/{hid}/members/{mid}', { params: { path }, body }))
     },
     onSuccess: async () => {
       // The own role is part of the list of households.
-      await Promise.all([
-        queryClient.invalidateQueries(membersQuery(household.id)),
-        queryClient.invalidateQueries(householdsQuery),
-      ])
+      await refreshed(queryClient, membersQuery(household.id).queryKey, householdsQuery.queryKey)
       onClose()
     },
   })

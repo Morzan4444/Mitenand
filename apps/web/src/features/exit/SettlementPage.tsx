@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
-import { entriesChanged, exitChanged, settlementQuery, type Settlement } from '../../api/money'
+import { exitKeys, settlementQuery, type Settlement } from '../../api/money'
 import { membersQuery, type Household } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -12,7 +12,6 @@ import { useHousehold } from '../household/HouseholdLayout'
 import { EntryRow } from '../money/EntryRow'
 import { People } from '../money/people'
 import { Transfers } from '../money/Transfers'
-import { isSamePerson } from './samePerson'
 
 /** What somebody who moved out still owes or gets. For themselves, the only screen that is left. */
 export function SettlementPage() {
@@ -111,10 +110,8 @@ function ForResidents({ household, mid, settlement: { balance }, people }: Props
   return (
     <Loaded query={members}>
       {(list) => {
-        const target = list.find(({ id }) => id === mid)
-        const me = list.find(({ id }) => id === household.me.id)
         // Whoever moved back in cannot write off their own debt, but the credit is theirs to waive.
-        const isOwn = target !== undefined && me !== undefined && isSamePerson(target, me)
+        const isOwn = list.some(({ id, isSelf }) => id === mid && isSelf)
         return (
           <>
             {balance > 0 && (isOwn ? <Waive to={`${base}/waive`} /> : <p>{t('settlement.credit', { name })}</p>)}
@@ -138,13 +135,10 @@ function ForResidents({ household, mid, settlement: { balance }, people }: Props
 }
 
 function Close({ hid, mid, name }: { hid: string; mid: string; name: string }) {
-  const queryClient = useQueryClient()
   const close = useMutation({
     mutationFn: () =>
       call(client.POST('/api/v1/households/{hid}/members/{mid}/close', { params: { path: { hid, mid } } })),
-    onSuccess: () => exitChanged(queryClient, hid),
-    // Other due expenses may have to be booked first, so the balances shown here can be outdated.
-    onError: () => entriesChanged(queryClient, hid),
+    meta: { affects: exitKeys(hid) },
   })
   const details =
     close.error instanceof ApiError

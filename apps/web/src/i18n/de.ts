@@ -101,6 +101,7 @@ const de = {
   'deleteAccount.open': 'Das ist bei dir noch offen',
   'deleteAccount.noHouseholds': 'Du bist in keiner WG, also ist nichts offen.',
   'deleteAccount.balance': 'Du {balance}',
+  'deleteAccount.earlier': 'Frühere Schlussabrechnung: {balance}',
   'deleteAccount.next': 'Weiter',
   'deleteAccount.ask': 'Konto wirklich löschen?',
   'deleteAccount.askLead': 'Das lässt sich nicht rückgängig machen.',
@@ -228,13 +229,9 @@ const de = {
   'expense.absent.past': '{name} wohnte an diesem Tag nicht hier und ist darum nicht dabei.',
   'expense.absent.future': '{name} wohnt an diesem Tag nicht mehr hier und ist darum nicht dabei.',
   'expense.absent.closed': 'Die Schlussabrechnung mit {name} ist abgeschlossen. {name} kann nicht mehr dabei sein.',
-  'expense.alreadySaved':
-    'Diese Ausgabe ist schon gespeichert, aber mit den Angaben von vorhin. Öffne sie, um sie zu ändern.',
-  'expense.editSaved': 'Gespeicherte Ausgabe bearbeiten',
-  'expense.saved.title': 'Die Ausgabe ist gespeichert',
+  'expense.saved': 'Die Ausgabe ist gespeichert.',
   'expense.saved.uploading': 'Jetzt werden noch die Fotos hochgeladen.',
   'expense.saved.failed': 'Nicht alle Fotos sind angekommen. Du kannst sie auch später noch hinzufügen.',
-  'expense.saved.continue': 'Weiter zur Ausgabe',
 
   'split.title': 'Aufteilung',
   'split.equal': 'Gleichmässig',
@@ -272,6 +269,10 @@ const de = {
   'photos.retryNamed': '{name} nochmals hochladen',
   'photos.remove': 'Entfernen',
   'photos.removeNamed': '{name} entfernen',
+  'photos.running': 'Fotos werden hochgeladen. Lass die App so lange offen.',
+  'photos.lost.one': 'Foto nicht angekommen',
+  'photos.lost': 'Fotos nicht angekommen',
+  'photos.of': 'zu «{title}»',
   'photos.full':
     'Der Speicherplatz für Fotos dieser WG ist voll. Lösche alte Fotos, um Platz zu schaffen. Alles andere geht weiterhin.',
   'photos.tooLarge': 'Das Foto ist grösser als 10 MB. Mach einen Screenshot davon und lade den hoch.',
@@ -310,9 +311,6 @@ const de = {
   'payment.byMe': 'Du an {to}',
   'payment.toMe': '{from} an dich',
   'payment.others': '{from} an {to}',
-  'payment.alreadySaved':
-    'Diese Zahlung ist schon gespeichert, aber mit den Angaben von vorhin. Öffne sie, um sie zu ändern.',
-  'payment.editSaved': 'Gespeicherte Zahlung bearbeiten',
 
   'recurring.title': 'Wiederkehrende Ausgaben',
   'recurring.lead': 'Für Miete, Internet und alles, was regelmässig kommt. Am Stichtag bucht die App die Ausgabe selbst.',
@@ -339,9 +337,10 @@ const de = {
   'recurring.summary': 'Wird {rhythm} gebucht.',
   'recurring.bookedNow.one': 'Beim Speichern wird sofort eine Ausgabe gebucht, weil der erste Termin schon da ist.',
   'recurring.bookedNow': 'Beim Speichern werden sofort {count} Ausgaben gebucht, weil diese Termine schon vorbei sind.',
-  'recurring.alreadySaved':
-    'Diese wiederkehrende Ausgabe ist schon gespeichert, aber mit den Angaben von vorhin. Öffne sie, um sie zu ändern.',
-  'recurring.editSaved': 'Gespeicherte Ausgabe bearbeiten',
+  'recurring.stored.changed':
+    'Diese wiederkehrende Ausgabe war schon gespeichert. Jemand anderes hat sie inzwischen geändert. Der neue Stand ist geladen, und deine Eingaben sind noch da. Prüfe alles und speichere nochmals.',
+  'recurring.stored.booked':
+    'Die Angaben von vorhin waren schon gespeichert, und die fälligen Ausgaben sind damit gebucht. Ändere diese einzeln. Speicherst du nochmals, gilt deine Korrektur ab heute.',
   'recurring.missed.one': 'Ein Termin ist ausgefallen, am {date}. Was soll damit passieren?',
   'recurring.missed': '{count} Termine sind ausgefallen, der erste am {date}. Was soll damit passieren?',
   'recurring.missed.book': 'Nachtragen',
@@ -352,6 +351,8 @@ const de = {
     'An einem ausgefallenen Termin wohnten nicht alle Beteiligten hier. Ändere die Aufteilung, oder lass die ausgefallenen Termine aus.',
   'recurring.editHint':
     'Änderungen gelten ab heute. Was schon gebucht oder fällig ist, bleibt bei den alten Angaben. Ein neuer Rhythmus zählt ab heute und trägt nichts nach.',
+  'recurring.editHintPaused':
+    'Nachgetragene Termine werden mit den neuen Angaben gebucht. Was vor der Pause gebucht wurde, bleibt, wie es ist.',
   'recurring.saveAndResume': 'Speichern und fortsetzen',
   'recurring.deleteHint': 'Nach dem Löschen wird nichts mehr gebucht. Bereits gebuchte Ausgaben bleiben.',
 
@@ -435,6 +436,8 @@ const de = {
   'waive.relief': 'Wird um {amount} entlastet',
 
   'settle.max': 'Offen sind {amount}.',
+  'settle.nothingOpen': 'Hier ist nichts mehr offen.',
+  'settle.toSettlement': 'Zur Schlussabrechnung',
   'settle.preview': 'Vorschau ansehen',
   'settle.change': 'Nochmals ändern',
   'settle.person': 'Person',

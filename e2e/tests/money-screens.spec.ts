@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import { day, flat, photo } from '../support/money.ts'
 import { check } from '../support/screens.ts'
 import { api, db, expect, test } from '../support/test.ts'
@@ -96,7 +96,14 @@ test('Ausgabe erfassen', async ({ page, newPerson }) => {
   await page.route('**/receipts?*', (route) => route.abort())
   await page.getByRole('button', { name: 'Speichern' }).click()
   await expect(page.getByText('Keine Verbindung')).toBeVisible()
+  await expect(page.getByText('Die Ausgabe ist gespeichert.')).toBeVisible()
   await check(page, 'expense-photo-failed')
+  await page.getByRole('navigation').getByRole('link', { name: 'Start' }).click()
+  await expect(page.getByRole('region', { name: 'Fotos nicht angekommen' })).toBeVisible()
+  await check(page, 'photo-notice')
+  await page.getByRole('link', { name: 'Dein Konto' }).click()
+  await expect(page.getByRole('heading', { name: 'Dein Konto' })).toBeVisible()
+  await check(page, 'photo-notice-account')
 })
 
 test('Auszug und Schlussabrechnung', async ({ page, newPerson }) => {
@@ -136,6 +143,9 @@ test('Auszug und Schlussabrechnung', async ({ page, newPerson }) => {
   await page.getByRole('button', { name: 'CHF 45.00 abschreiben' }).click()
   await expect(page.getByRole('button', { name: 'Abrechnung abschliessen' })).toBeVisible()
   await check(page, 'settlement-even')
+  await open(page, url(`/members/${caro.id}/write-off`), 'Schulden abschreiben')
+  await expect(page.getByText('Hier ist nichts mehr offen')).toBeVisible()
+  await check(page, 'write-off-nothing')
 
   await expense({ ...anna, id: caro.id }, 3000, 'Abschiedsessen')
   await caro.page.reload()
@@ -175,6 +185,30 @@ test('Wiederkehrende Ausgaben', async ({ page, newPerson }) => {
   await page.getByRole('button', { name: 'Speichern und fortsetzen' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
   await check(page, 'recurring-paused')
+})
+
+test('nach einer verlorenen Antwort', async ({ page, newPerson }) => {
+  const { hid, url, ben } = await flat(page, newPerson)
+  const loseAnswer = async (route: Route) => {
+    await route.fetch()
+    return route.abort()
+  }
+  for (const reason of ['booked', 'changed']) {
+    await open(page, url('/money/recurring/new'), 'Wiederkehrende Ausgabe anlegen')
+    await page.route(/\/recurring$/, loseAnswer, { times: 1 })
+    await page.getByRole('textbox', { name: 'Betrag' }).fill('50')
+    await page.getByLabel('Wofür?').fill(reason)
+    await page.getByRole('button', { name: 'Speichern' }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    if (reason === 'changed') {
+      const [{ id }] = await db('select id from recurring_expenses where household_id = $1 and description = $2', [hid, reason])
+      await api(ben.context, 'PATCH', `/households/${hid}/recurring/${id}`, { amount: 7000 })
+    }
+    await page.getByLabel('Wofür?').fill('Internet')
+    await page.getByRole('button', { name: 'Speichern' }).click()
+    await expect(page.getByText(reason === 'booked' ? 'sind damit gebucht' : 'Jemand anderes hat sie')).toBeVisible()
+    await check(page, `recurring-${reason}`)
+  }
 })
 
 test('ohne Verbindung sagt jede Seite, was los ist', async ({ page, newPerson }) => {
