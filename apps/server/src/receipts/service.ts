@@ -37,7 +37,7 @@ export async function addReceipt(
   const photo = await limitUploads(actor.userId, () =>
     withTemporaryFile(deps, householdId, async (path) => {
       await receive(path)
-      return convertImage(path)
+      return convertImage(path, actor.userId)
     }),
   )
   const file = await writePhoto(deps, householdId, photo)
