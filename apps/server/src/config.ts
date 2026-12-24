@@ -15,12 +15,23 @@ const emails = z
   .transform((list) => list.toLowerCase().split(',').map((email) => email.trim()).filter(Boolean))
   .pipe(z.array(z.email()))
 
+/** Without a slash at the end, so that a path can follow. The app cannot run below a path. */
+const publicUrl = z.url({ protocol: /^https?$/ }).transform((value, ctx) => {
+  const { origin, pathname, search, hash, username, password } = new URL(value)
+  if (/[^/]/.test(pathname) || search || hash) {
+    const message = 'must not contain a path, because the app only runs at the root of a domain'
+    ctx.addIssue({ code: 'custom', message })
+  }
+  if (username || password) ctx.addIssue({ code: 'custom', message: 'must not contain a user name or password' })
+  return origin
+})
+
 const schema = z
   .object({
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
+    PUBLIC_URL: publicUrl.optional(),
     UPLOAD_DIR: z.string().default('./uploads'),
     // The built web app; must be an absolute path.
     WEB_DIR: z.string().default(join(import.meta.dirname, '../../web/dist')),

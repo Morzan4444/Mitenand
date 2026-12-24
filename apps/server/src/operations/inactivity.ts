@@ -58,6 +58,10 @@ export async function cleanUpInactive(deps: Deps, signal?: AbortSignal): Promise
 
 /** Warns or deletes, whatever is due. Returns whether the household was deleted. */
 async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promise<boolean> {
+  // The users first, like everybody who needs both: a new warning refers to them. From here on, none of
+  // them can delete the account, so no mail goes to an address that was just removed.
+  const members = tx.select({ id: memberships.userId }).from(memberships).where(eq(memberships.householdId, householdId))
+  await tx.select({ id: users.id }).from(users).where(inArray(users.id, members)).orderBy(asc(users.id)).for('key share')
   // Under the lock, so that nobody can use the household between this look and its deletion.
   const [locked] = await tx.select().from(households).where(eq(households.id, householdId)).for('update')
   if (!locked) return false

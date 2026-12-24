@@ -61,6 +61,25 @@ test('OPERATOR_EMAILS ist eine Liste, ohne Unterschied zwischen gross und klein'
   expect(() => loadConfig({ DATABASE_URL, OPERATOR_EMAILS: 'anna' })).toThrow(/OPERATOR_EMAILS/)
 })
 
+test.each([
+  ['https://wg.example.com', 'https://wg.example.com'],
+  ['https://wg.example.com/', 'https://wg.example.com'],
+  ['https://wg.example.com///', 'https://wg.example.com'],
+  ['http://WG.example.com:8080/', 'http://wg.example.com:8080'],
+  ['https://wg.example.com:443', 'https://wg.example.com'],
+])('PUBLIC_URL=%s wird zu %s', (value, expected) => {
+  expect(loadConfig({ DATABASE_URL, PUBLIC_URL: value }).PUBLIC_URL).toBe(expected)
+})
+
+test.each(['/wg', '//wg/', '/?x=1', '/#oben'])('PUBLIC_URL mit %s am Ende wird mit einer Erklärung abgelehnt', (end) => {
+  const load = () => loadConfig({ DATABASE_URL, PUBLIC_URL: `https://wg.example.com${end}` })
+  expect(load).toThrow(/PUBLIC_URL: must not contain a path/)
+})
+
+test('PUBLIC_URL mit Zugangsdaten wird abgelehnt', () => {
+  expect(() => loadConfig({ DATABASE_URL, PUBLIC_URL: 'https://a:b@wg.example.com' })).toThrow(/PUBLIC_URL/)
+})
+
 const production = {
   DATABASE_URL,
   NODE_ENV: 'production',

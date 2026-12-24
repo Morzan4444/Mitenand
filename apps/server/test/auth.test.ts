@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm'
 import { ipKey } from '../src/auth/throttle.js'
 import { deleteExpired } from '../src/auth/service.js'
+import { loadConfig } from '../src/config.js'
 import { emailOutbox, emailTokens, invites, sessions, throttles, users } from '../src/db/schema.js'
 import { createHousehold, createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
 
@@ -356,17 +357,27 @@ describe('Sitzungen', () => {
     expect(res.json().error.code).toBe('UNAUTHENTICATED')
   })
 
-  test('das Cookie ist geschützt, Secure nur bei HTTPS', async () => {
+  test('das Cookie ist geschützt, Secure nur bei HTTPS, und Origin wird mit PUBLIC_URL verglichen', async () => {
     const { user } = await createUser(t.app, 'Anna')
     const plain = sessionCookie(await post('login', { email: user.email, password: TEST_PASSWORD }))
     expect(plain).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/', maxAge: (90 * DAY) / 1000 })
     expect(plain.secure).toBeUndefined()
 
-    const https = await createTestApp({ env: { PUBLIC_URL: 'https://wg.example.com' } })
+    // As loaded, here with a slash at the end.
+    const { PUBLIC_URL } = loadConfig({ ...process.env, PUBLIC_URL: 'https://wg.example.com/' })
+    const https = await createTestApp({ env: { PUBLIC_URL } })
     onTestFinished(() => https.close())
     const { user: ben } = await createUser(https.app, 'Ben')
     const res = await post('login', { email: ben.email, password: TEST_PASSWORD }, {}, https.app)
-    expect(sessionCookie(res).secure).toBe(true)
+    const { secure, value } = sessionCookie(res)
+    expect(secure).toBe(true)
+
+    const rename = async (origin: string) => {
+      const headers = { cookie: `wg_session=${value}`, origin }
+      const payload = { name: 'Ben' }
+      return (await https.app.inject({ method: 'PATCH', url: '/api/v1/me', headers, payload })).statusCode
+    }
+    expect([await rename('https://wg.example.com'), await rename('http://wg.example.com')]).toEqual([200, 403])
   })
 
   test('90 Tage gleitend: Benutzung verlängert Sitzung und Cookie', async () => {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { asc, eq, isNull } from 'drizzle-orm'
+import { asc, eq, isNull, sql } from 'drizzle-orm'
 import {
   emailOutbox,
   entries,
@@ -401,6 +401,29 @@ describe('Inaktive WG', () => {
       tx.update(households).set({ lastActivityAt: at(END) }).where(eq(households.id, wg.householdId)),
     )
     expect(await wg.exists()).toBe(true)
+  })
+
+  test('wartet auf ein Konto, das gerade gelöscht wird, ohne die WG zu sperren', async () => {
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    await upUntil(FIRST)
+    // In the order of DELETE /me: the user first, then the household.
+    const running = await t.db.transaction(async (tx) => {
+      const anna = eq(users.id, wg.members.Anna.userId)
+      await tx.select().from(users).where(anna).for('update')
+      const cleanUp = cleanUpInactive(t)
+      await vi.waitFor(async () => {
+        const waiting = sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+        expect((await t.db.execute(waiting)).rows).toHaveLength(1)
+      }, 10_000)
+      await tx.select().from(households).where(eq(households.id, wg.householdId)).for('update', { noWait: true })
+      const gone = { email: null, passwordHash: null, emailVerifiedAt: null, deletedAt: t.now() }
+      await tx.update(users).set(gone).where(anna)
+      return { cleanUp }
+    })
+    await running.cleanUp
+    const mails = await t.db.select().from(emailOutbox)
+    expect(mails.map((mail) => mail.to)).toEqual([await wg.emailOf('Ben')])
   })
 
   test('parallele Läufe warnen einmal, und ein Fehler in einer WG hält die anderen nicht auf', async () => {
