@@ -19,12 +19,13 @@ export function AccountPage() {
     onSuccess: (user) => {
       // Somebody else may have signed in while the answer was on its way.
       queryClient.setQueryData(meQuery.queryKey, (me) => (me?.id === user.id ? user : me))
-      // The lists of members contain the name as well.
-      return queryClient.invalidateQueries({ queryKey: ['household'] })
     },
+    // The lists of members contain the name as well.
+    meta: { affects: [meQuery.queryKey, ['household']] },
   })
   const logout = useMutation({
     mutationFn: () => call(client.POST('/api/v1/auth/logout')),
+    meta: { affects: [] },
     onSuccess: async () => {
       await signOut(queryClient)
       // A full page load leaves nothing of this person in memory.

@@ -51,14 +51,17 @@ interface Upload {
   id: string
   photo: Blob
   onProgress: (percent: number) => void
+  signal: AbortSignal
 }
 
 /** With XMLHttpRequest, because fetch does not report the progress of an upload. */
-export function uploadPhoto({ hid, entryId, id, photo, onProgress }: Upload): Promise<void> {
+export function uploadPhoto({ hid, entryId, id, photo, onProgress, signal }: Upload): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     request.open('POST', `/api/v1/households/${hid}/entries/${entryId}/receipts?id=${id}`)
     request.upload.onprogress = ({ loaded, total }) => onProgress(Math.round((loaded / total) * 100))
+    signal.addEventListener('abort', () => request.abort())
+    request.onabort = () => reject(new ApiError(0, 'ABORTED'))
     request.onerror = () => reject(new ApiError(0, 'NETWORK_ERROR'))
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) return resolve()

@@ -580,6 +580,8 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active" | "movedOut" | "closed";
                             };
+                            /** @description Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist */
+                            openSettlements: string[];
                         }[];
                     };
                 };
@@ -630,6 +632,8 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active" | "movedOut" | "closed";
                             };
+                            /** @description Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist */
+                            openSettlements: string[];
                         };
                     };
                 };
@@ -723,6 +727,8 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active" | "movedOut" | "closed";
                             };
+                            /** @description Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist */
+                            openSettlements: string[];
                         };
                     };
                 };
@@ -774,6 +780,8 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active" | "movedOut" | "closed";
                             };
+                            /** @description Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist */
+                            openSettlements: string[];
                         };
                     };
                 };
@@ -826,6 +834,8 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active" | "movedOut" | "closed";
                             };
+                            /** @description Eigene Mitgliedschaften nach dem Auszug, deren Schlussabrechnung nicht abgeschlossen ist */
+                            openSettlements: string[];
                         };
                     };
                 };
@@ -867,6 +877,8 @@ export interface paths {
                             leftOn: string | null;
                             /** @enum {string} */
                             status: "active" | "movedOut" | "closed";
+                            /** @description Auch bei früheren eigenen Mitgliedschaften */
+                            isSelf: boolean;
                         }[];
                     };
                 };
@@ -1121,7 +1133,7 @@ export interface paths {
                                 deletedAt: string | null;
                                 /** @description Belegfotos, ältestes zuerst */
                                 receiptIds: string[];
-                                /** @description Nur in der Liste der gelöschten Buchungen */
+                                /** @description Nur bei gelöschten Buchungen */
                                 deletedBy?: string | null;
                                 deletedByName?: string | null;
                             }[];
@@ -1486,7 +1498,81 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            date: string;
+                            description: string;
+                            amount: number;
+                            /**
+                             * Format: uuid
+                             * @description Bei einer Abschreibung die Person, deren Saldo abgeschrieben wird
+                             */
+                            payerId: string;
+                            toId: string | null;
+                            direction: ("debt" | "credit") | null;
+                            split: ({
+                                /** @enum {string} */
+                                mode: "equal";
+                                memberIds: string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            }) | null;
+                            shares: {
+                                /** Format: uuid */
+                                memberId: string;
+                                amount: number;
+                            }[];
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            kind: "expense" | "payment" | "writeOff";
+                            version: number;
+                            /** @description Leer, wenn die Buchung automatisch entstand */
+                            createdBy: string | null;
+                            /** Format: date-time */
+                            createdAt: string;
+                            deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
+                            /** @description Nur bei gelöschten Buchungen */
+                            deletedBy?: string | null;
+                            deletedByName?: string | null;
+                        };
+                    };
+                };
+            };
+        };
         put: {
             parameters: {
                 query?: never;
@@ -2713,6 +2799,14 @@ export interface paths {
                         startOn?: string;
                         /** @description Letzter möglicher Termin */
                         endOn?: string | null;
+                        /** @description Beendet in demselben Schritt auch die Pause: beides oder nichts */
+                        resume?: {
+                            /**
+                             * @description Ausgelassene Termine vor heute nicht nachtragen
+                             * @default false
+                             */
+                            skipMissed?: boolean;
+                        };
                     };
                 };
             };

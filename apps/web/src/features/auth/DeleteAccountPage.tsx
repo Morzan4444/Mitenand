@@ -22,6 +22,8 @@ export function DeleteAccountPage() {
   const [asking, setAsking] = useState(false)
   const remove = useMutation({
     mutationFn: () => call(client.DELETE('/api/v1/me', { body: { password } })),
+    // Loading anything after the end of the session would lead to the login page.
+    meta: { affects: [] },
     onSuccess: async () => {
       lastHousehold.forget()
       await signOut(queryClient)
@@ -97,7 +99,10 @@ function OpenBalances() {
                   <strong>
                     <Link to={`/h/${household.id}`}>{household.name}</Link>
                   </strong>
-                  {household.me.status === 'active' ? <Current household={household} /> : <Settled household={household} />}
+                  {household.me.status === 'active' && <Current household={household} />}
+                  {household.openSettlements.map((mid) => (
+                    <OpenSettlement key={mid} household={household} mid={mid} />
+                  ))}
                 </li>
               ))}
             </ul>
@@ -113,15 +118,31 @@ function Current({ household }: { household: Household }) {
   return <Loaded query={query}>{(balances) => <Balance household={household} cents={ownBalance(balances, household)} />}</Loaded>
 }
 
-/** Whoever moved out sees only their settlement. */
-function Settled({ household }: { household: Household }) {
-  const query = useQuery(settlementQuery(household.id, household.me.id))
-  return <Loaded query={query}>{({ balance }) => <Balance household={household} cents={balance} />}</Loaded>
+/** After moving out, now or in an earlier stay: whoever moved back in can still have one open. */
+function OpenSettlement({ household, mid }: { household: Household; mid: string }) {
+  const query = useQuery(settlementQuery(household.id, mid))
+  return (
+    <Loaded query={query}>
+      {({ balance }) =>
+        mid === household.me.id ? (
+          <Balance household={household} cents={balance} />
+        ) : (
+          <Link to={`/h/${household.id}/members/${mid}/settlement`}>
+            {t('deleteAccount.earlier', { balance: ownBalanceText(household, balance) })}
+          </Link>
+        )
+      }
+    </Loaded>
+  )
 }
 
-function Balance({ household, cents }: { household: Household; cents: number }) {
-  const balance = new People([], household).balance(household.me.id, cents)
-  return <span>{cents === 0 ? t('balance.own.even') : t('deleteAccount.balance', { balance })}</span>
+const Balance = ({ household, cents }: { household: Household; cents: number }) => (
+  <span>{ownBalanceText(household, cents)}</span>
+)
+
+function ownBalanceText(household: Household, cents: number): string {
+  if (cents === 0) return t('balance.own.even')
+  return t('deleteAccount.balance', { balance: new People([], household).balance(household.me.id, cents) })
 }
 
 /** Names the household that stands in the way and leads there. */

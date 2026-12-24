@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { call, client, hasCode } from '../../api/client'
-import { recurringChanged, recurringQuery, type Template } from '../../api/money'
+import { Changes } from '../../api/content'
+import { recurringKeys, recurringQuery, type Template } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -45,31 +46,25 @@ function EditTemplate({ household, members, template }: { household: Household; 
   const hid = household.id
   const list = `/h/${hid}/money/recurring`
   const path = { hid, id: template.id }
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const residents = residentsOf(members)
-  // What the form was opened with, so that only own changes are sent.
-  const [opened] = useState(template)
+  const [changes] = useState(() => new Changes<TemplateContent>(template))
   const [draft, setDraft] = useState(() => templateDraft(template))
   const [missed, setMissed] = useState<'book' | 'skip'>('book')
-  const isPaused = opened.pausedReason !== null
-  const missedOn = isPaused ? missedDates(opened, todayIn(household.timezone)) : []
+  // Not as it was when the form was opened: an attempt whose answer got lost may have ended the pause.
+  const isPaused = template.pausedReason !== null
+  const missedOn = isPaused ? missedDates(template, todayIn(household.timezone)) : []
 
-  const done = () => {
-    void recurringChanged(queryClient, hid)
-    return navigate(list, { replace: true })
-  }
+  const done = () => navigate(list, { replace: true })
   const save = useMutation({
     mutationFn: async () => {
-      const body = changesOf(opened, readTemplate(draft, residents))
-      if (Object.keys(body).length > 0) {
-        await call(client.PATCH('/api/v1/households/{hid}/recurring/{id}', { params: { path }, body }))
-      }
-      if (isPaused) {
-        const body = { skipMissed: missed === 'skip' }
-        await call(client.POST('/api/v1/households/{hid}/recurring/{id}/resume', { params: { path }, body }))
-      }
+      const content = changes.toSend(readTemplate(draft, residents))
+      // In one request, so that nothing is stored if it cannot go on like this.
+      const body = { ...content, ...(isPaused && { resume: { skipMissed: missed === 'skip' } }) }
+      if (Object.keys(body).length === 0) return
+      await call(client.PATCH('/api/v1/households/{hid}/recurring/{id}', { params: { path }, body }))
     },
+    meta: { affects: recurringKeys(hid) },
     onSuccess: done,
   })
   const remove = useMutation({
@@ -81,6 +76,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
         if (!hasCode(error, 'NOT_FOUND')) throw error
       }
     },
+    meta: { affects: recurringKeys(hid) },
     onSuccess: done,
   })
 
@@ -89,7 +85,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
       {isPaused && (
         <section className="notice warning">
           <h2>{t('recurring.isPaused')}</h2>
-          <p>{pauseReason(opened, new People(members, household).name)}</p>
+          <p>{pauseReason(template, new People(members, household).name)}</p>
           <p>{t('recurring.howToResume')}</p>
         </section>
       )}
@@ -110,7 +106,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
             onChange={setMissed}
           />
         )}
-        <p className="field-hint">{t('recurring.editHint')}</p>
+        <p className="field-hint">{t(isPaused ? 'recurring.editHintPaused' : 'recurring.editHint')}</p>
         <FormEnd>
           <ErrorNotice
             error={save.error}
@@ -136,11 +132,4 @@ function EditTemplate({ household, members, template }: { household: Household; 
       </section>
     </Page>
   )
-}
-
-/** Compared by content, because the rhythm and the split are objects. */
-function changesOf(before: Template, after: TemplateContent): Partial<TemplateContent> {
-  const keys = Object.keys(after) as (keyof TemplateContent)[]
-  const changed = keys.filter((key) => JSON.stringify(after[key]) !== JSON.stringify(before[key]))
-  return Object.fromEntries(changed.map((key) => [key, after[key]]))
 }

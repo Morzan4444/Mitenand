@@ -1,4 +1,11 @@
-import { focusManager, QueryCache, QueryClient, MutationCache, queryOptions } from '@tanstack/react-query'
+import {
+  focusManager,
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  queryOptions,
+  type QueryKey,
+} from '@tanstack/react-query'
 import { ApiError, call, client, hasCode } from './client'
 import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
@@ -60,6 +67,41 @@ export const invitesQuery = (hid: string) =>
     queryFn: () => call(client.GET('/api/v1/households/{hid}/invites', { params: { path: { hid } } })),
   })
 
+declare module '@tanstack/react-query' {
+  interface Register {
+    mutationMeta: {
+      /** The keys of the queries that this write can change; everything about the households by default. */
+      affects?: readonly QueryKey[]
+    }
+  }
+}
+const HOUSEHOLDS: readonly QueryKey[] = [['households'], ['household']]
+
+/**
+ * After a refusal by this app, or for lack of permission, all is as it was. Loading again would even
+ * take away the form that shows the reason, for example from somebody who is no longer an admin.
+ */
+const changedNothing = (error: unknown) =>
+  error instanceof ApiError &&
+  (error.status === 0 ? error.code !== 'NETWORK_ERROR' : [401, 403, 429].includes(error.status))
+
+/**
+ * Loads again what is on the screen and forgets the rest, so that no page opens with an old balance.
+ */
+function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEHOLDS): void {
+  for (const queryKey of affects) {
+    // The list of households stays: every page needs it to open.
+    if (queryKey[0] === 'household') queryClient.removeQueries({ queryKey, type: 'inactive' })
+    void queryClient.invalidateQueries({ queryKey })
+  }
+}
+
+/** Waits until what a finished write affects and what is on the screen has been loaded again. */
+export const refreshed = (queryClient: QueryClient, ...keys: QueryKey[]) =>
+  Promise.all(
+    keys.map((queryKey) => queryClient.refetchQueries({ queryKey, type: 'active' }, { cancelRefetch: false })),
+  )
+
 export function createQueryClient(): QueryClient {
   // Any request can reveal that the session has ended. The app then shows the login page.
   const onError = (error: unknown) => {
@@ -67,7 +109,15 @@ export function createQueryClient(): QueryClient {
   }
   const queryClient: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),
-    mutationCache: new MutationCache({ onError }),
+    // The one rule for all writes. It also covers those that failed: the answer may have got lost
+    // after everything was stored, or the server knows a newer state than this window.
+    mutationCache: new MutationCache({
+      onSuccess: (_data, _variables, _result, { meta }) => refresh(queryClient, meta?.affects),
+      onError: (error, _variables, _result, { meta }) => {
+        onError(error)
+        if (!changedNothing(error)) refresh(queryClient, meta?.affects)
+      },
+    }),
     defaultOptions: {
       queries: {
         // Report a missing connection instead of waiting for it silently.
@@ -80,7 +130,7 @@ export function createQueryClient(): QueryClient {
   })
   forgetOnUserChange(queryClient)
   onChangeInOtherWindow(() => {
-    queryClient.removeQueries({ predicate: isNotMe })
+    forget(queryClient)
     // Without `me`, no screen of the previous person stays, and with it no button to press.
     void queryClient.resetQueries(meQuery)
   })
@@ -114,8 +164,19 @@ function forgetOnUserChange(queryClient: QueryClient): void {
     const id = user?.id ?? null
     const changed = userId !== undefined && id !== userId
     userId = id
-    if (changed) queryClient.removeQueries({ predicate: isNotMe })
+    if (changed) forget(queryClient)
   })
+}
+
+const forgetters = new WeakMap<QueryClient, (() => void)[]>()
+
+/** For what belongs to the signed-in person but is not in the cache. */
+export const onUserChange = (queryClient: QueryClient, listener: () => void) =>
+  void forgetters.set(queryClient, [...(forgetters.get(queryClient) ?? []), listener])
+
+function forget(queryClient: QueryClient): void {
+  queryClient.removeQueries({ predicate: isNotMe })
+  forgetters.get(queryClient)?.forEach((listener) => listener())
 }
 
 /** Takes over a new session. */

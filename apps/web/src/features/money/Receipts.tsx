@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { call, client, hasCode } from '../../api/client'
-import { photosChanged, type Entry } from '../../api/money'
+import { photoKeys, type Entry } from '../../api/money'
 import { photoUrl } from '../../api/photos'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -48,7 +48,6 @@ interface DialogProps {
 }
 
 function ReceiptDialog({ hid, id, alt, editable, onClose }: DialogProps) {
-  const queryClient = useQueryClient()
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const element = dialog.current!
@@ -65,10 +64,8 @@ function ReceiptDialog({ hid, id, alt, editable, onClose }: DialogProps) {
         if (!hasCode(error, 'NOT_FOUND')) throw error
       }
     },
-    onSuccess: async () => {
-      onClose()
-      await photosChanged(queryClient, hid)
-    },
+    meta: { affects: photoKeys(hid) },
+    onSuccess: onClose,
   })
   return (
     <dialog ref={dialog} className="receipt" aria-label={alt} onCancel={onClose}>
