@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
-import { exitChanged, type Entry } from '../../api/money'
+import { exitKeys, type Entry } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -59,7 +59,6 @@ interface Props {
 
 function ExitForm({ household, members, member, isMe }: Props) {
   const base = `/h/${household.id}`
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [leftOn, setLeftOn] = useState(member.leftOn ?? todayIn(household.timezone))
   const path = { hid: household.id, mid: member.id }
@@ -67,18 +66,16 @@ function ExitForm({ household, members, member, isMe }: Props) {
   const save = useMutation({
     mutationFn: () =>
       call(client.PUT('/api/v1/households/{hid}/members/{mid}/exit', { params: { path }, body: { leftOn } })),
+    meta: { affects: exitKeys(household.id) },
     onSuccess: ({ status }) => {
-      void exitChanged(queryClient, household.id)
       const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
       return navigate(`${base}/${next}`, { replace: true })
     },
   })
   const withdraw = useMutation({
     mutationFn: () => call(client.DELETE('/api/v1/households/{hid}/members/{mid}/exit', { params: { path } })),
-    onSuccess: () => {
-      void exitChanged(queryClient, household.id)
-      return navigate(`${base}/household`, { replace: true })
-    },
+    meta: { affects: exitKeys(household.id) },
+    onSuccess: () => navigate(`${base}/household`, { replace: true }),
   })
 
   const staying = members.filter(

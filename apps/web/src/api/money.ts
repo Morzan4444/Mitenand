@@ -1,5 +1,5 @@
-import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
-import { ApiError, call, client } from './client'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
+import { call, client } from './client'
 import { householdsQuery, membersQuery, type Json } from './queries'
 
 export type Entry = Json<'/api/v1/households/{hid}/entries'>['entries'][number]
@@ -29,22 +29,11 @@ export const entriesQuery = (hid: string, deleted = false) =>
     select: ({ pages }) => [...new Map(pages.flatMap(({ entries }) => entries).map((entry) => [entry.id, entry])).values()],
   })
 
-/** The server has no route for a single entry, so this looks through the lists. */
+/** One entry, deleted or not. */
 export const entryQuery = (hid: string, id: string) =>
   queryOptions({
     queryKey: key(hid, 'entries', 'one', id),
-    queryFn: async (): Promise<Entry> => {
-      for (const deleted of [false, true]) {
-        let cursor: string | undefined
-        do {
-          const { entries, nextCursor } = await loadPage(hid, deleted, cursor)
-          const entry = entries.find((e) => e.id === id)
-          if (entry) return entry
-          cursor = nextCursor ?? undefined
-        } while (cursor)
-      }
-      throw new ApiError(404, 'NOT_FOUND')
-    },
+    queryFn: () => call(client.GET('/api/v1/households/{hid}/entries/{id}', { params: { path: { hid, id } } })),
   })
 
 export const historyQuery = (hid: string, id: string) =>
@@ -72,39 +61,19 @@ export const recurringQuery = (hid: string) =>
     queryFn: () => call(client.GET('/api/v1/households/{hid}/recurring', { params: { path: { hid } } })),
   })
 
+// What a write affects, for `meta.affects` of its mutation. See createQueryClient for the rule.
+
+/** Every change to an entry. */
+export const entryKeys = (hid: string) => [key(hid, 'entries'), key(hid, 'balances'), key(hid, 'settlement')]
+
+/** Adding or deleting a photo. */
+export const photoKeys = (hid: string) => [key(hid, 'entries'), key(hid, 'settlement')]
+
+/** Every change to a recurring expense, which can book missed dates at once. */
+export const recurringKeys = (hid: string) => [key(hid, 'recurring'), ...entryKeys(hid)]
+
 /**
- * Loads again what is on the screen and forgets the rest, so that no page opens with an old balance.
+ * Setting or withdrawing an exit and closing a settlement. The own status is part of the
+ * households, and a closed settlement can book open dates first.
  */
-async function changed(queryClient: QueryClient, ...keys: (readonly unknown[])[]): Promise<void> {
-  await Promise.all(
-    keys.map((queryKey) => {
-      queryClient.removeQueries({ queryKey, type: 'inactive' })
-      return queryClient.invalidateQueries({ queryKey })
-    }),
-  )
-}
-
-/** After every change to an entry. */
-export const entriesChanged = (queryClient: QueryClient, hid: string) =>
-  changed(queryClient, key(hid, 'entries'), key(hid, 'balances'), key(hid, 'settlement'))
-
-/** After adding or deleting a photo. */
-export const photosChanged = (queryClient: QueryClient, hid: string) =>
-  changed(queryClient, key(hid, 'entries'), key(hid, 'settlement'))
-
-/** After every change to a recurring expense, which can book missed dates at once. */
-export const recurringChanged = (queryClient: QueryClient, hid: string) =>
-  Promise.all([changed(queryClient, key(hid, 'recurring')), entriesChanged(queryClient, hid)])
-
-/** After setting or withdrawing an exit and after closing a settlement. The own status is part of the households. */
-export const exitChanged = (queryClient: QueryClient, hid: string) =>
-  changed(
-    queryClient,
-    membersQuery(hid).queryKey,
-    key(hid, 'balances'),
-    key(hid, 'settlement'),
-    key(hid, 'recurring'),
-    // A closed settlement can book open dates first.
-    key(hid, 'entries'),
-    householdsQuery.queryKey,
-  )
+export const exitKeys = (hid: string) => [membersQuery(hid).queryKey, ...recurringKeys(hid), householdsQuery.queryKey]

@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { call, client, newId } from '../../api/client'
-import { balancesQuery, entriesChanged, settlementQuery, type Transfer } from '../../api/money'
+import { balancesQuery, entryKeys, settlementQuery, type Transfer } from '../../api/money'
+import { refreshed } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { t } from '../../i18n/de'
 import type { People } from './people'
@@ -41,8 +42,9 @@ function TransferRow({ hid, transfer, text, source }: { hid: string; transfer: T
       const body = { id, payerId, toId, amount }
       return call(client.POST('/api/v1/households/{hid}/payments', { params: { path: { hid } }, body }))
     },
+    meta: { affects: entryKeys(hid) },
     onSuccess: async () => {
-      await entriesChanged(queryClient, hid)
+      await refreshed(queryClient, source)
       // Still suggested according to fresh balances: then it is another payment. If they could not
       // be loaded, pressing again must not book the same payment twice.
       if (queryClient.getQueryState(source)?.status === 'success') setId(newId())

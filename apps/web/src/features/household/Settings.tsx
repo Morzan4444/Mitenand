@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { call, client } from '../../api/client'
 import { storeHousehold, type Household } from '../../api/queries'
-import { changedFields } from '../../changedFields'
+import { Changes } from '../../api/content'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { NAME_RULES, SelectField, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -41,14 +41,18 @@ function SettingsForm({ household }: { household: Household }) {
     currency: household.currency,
     timezone: household.timezone,
   })
+  const [changes] = useState(() => new Changes(saved))
   const update = useMutation({
     mutationFn: async (values: Values) => {
-      const body = changedFields(saved, values)
+      const body = changes.toSend(values)
       if (Object.keys(body).length === 0) return
       const path = { hid: household.id }
       storeHousehold(queryClient, await call(client.PATCH('/api/v1/households/{hid}', { params: { path }, body })))
     },
-    onSuccess: (_, values) => setSaved(values),
+    onSuccess: (_, values) => {
+      changes.saved(values)
+      setSaved(values)
+    },
   })
   // The server also accepts older names, which the browser does not list.
   const timezones = new Set([saved.timezone, ...Intl.supportedValuesOf('timeZone')])

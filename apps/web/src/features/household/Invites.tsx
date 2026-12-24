@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import { call, client } from '../../api/client'
-import { invitesQuery, type Household, type Invite } from '../../api/queries'
+import { invitesQuery, refreshed, type Household, type Invite } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Loaded } from '../../components/Loading'
@@ -14,7 +14,7 @@ export function Invites({ household }: { household: Household }) {
   const create = useMutation({
     mutationFn: () =>
       call(client.POST('/api/v1/households/{hid}/invites', { params: { path: { hid: household.id } } })),
-    onSuccess: () => queryClient.invalidateQueries(query),
+    onSuccess: () => refreshed(queryClient, query.queryKey),
   })
   return (
     <section>
@@ -50,7 +50,7 @@ function InvitePlate({ household, invite }: { household: Household; invite: Invi
       const path = { hid: household.id, iid: invite.id }
       return call(client.DELETE('/api/v1/households/{hid}/invites/{iid}', { params: { path } }))
     },
-    onSuccess: () => queryClient.invalidateQueries(invitesQuery(household.id)),
+    onSuccess: () => refreshed(queryClient, invitesQuery(household.id).queryKey),
   })
 
   const copy = async () => {

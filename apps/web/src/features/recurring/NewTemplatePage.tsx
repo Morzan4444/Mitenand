@@ -1,9 +1,10 @@
 import { dueDates } from '@wg-app/money'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
-import { call, client, hasCode, newId } from '../../api/client'
-import { recurringChanged } from '../../api/money'
+import { useNavigate } from 'react-router'
+import { ApiError, call, client, hasCode, newId } from '../../api/client'
+import { Changes, sameContent } from '../../api/content'
+import { recurringKeys, recurringQuery, type Template } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Form, SubmitButton } from '../../components/Form'
@@ -13,10 +14,10 @@ import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import { todayIn } from '../money/dates'
-import { addsUp } from '../money/expense'
+import { addsUp, mergeDraft } from '../money/expense'
 import { FormEnd } from '../money/FormEnd'
 import { emptySplit } from '../money/split'
-import { readTemplate, residentsOf, rhythmOf, type TemplateDraft } from './template'
+import { readTemplate, residentsOf, rhythmOf, templateDraft, type TemplateContent, type TemplateDraft } from './template'
 import { TemplateFields } from './TemplateFields'
 
 export function NewTemplatePage() {
@@ -47,36 +48,75 @@ function NewTemplate({ household, members }: { household: Household; members: Me
   })
   // Stays the same until it is saved, so that trying again never creates it twice.
   const [id] = useState(newId)
-  const create = useMutation({
-    mutationFn: async () => {
-      const body = { id, ...readTemplate(draft, residents) }
-      return call(client.POST('/api/v1/households/{hid}/recurring', { params: { path: { hid } }, body }))
+  /** Everything sent so far. Whether it arrived is not certain. */
+  const [sent, setSent] = useState<{ content: TemplateContent; draft: TemplateDraft }[]>([])
+  /** Set once it is known to be stored already, with other content than what is entered here. */
+  const [stored, setStored] = useState<{ changes: Changes<TemplateContent>; reason: 'changed' | 'booked' }>()
+
+  const update = (body: Partial<TemplateContent>) =>
+    call(client.PATCH('/api/v1/households/{hid}/recurring/{id}', { params: { path: { hid, id } }, body }))
+  /** Continues with what is stored. The person decides whether to save again. */
+  const adopt = (template: Template, reason: 'changed' | 'booked') => {
+    const before = sent.find(({ content }) => sameContent(content, contentOf(template))) ?? sent.at(-1)
+    const now = templateDraft(template)
+    setDraft((mine) => mergeDraft(mine, before?.draft ?? now, now))
+    setStored({ changes: new Changes(contentOf(template)), reason })
+  }
+  const save = useMutation({
+    mutationFn: async (): Promise<'done' | 'adopted'> => {
+      const content = readTemplate(draft, residents)
+      if (stored) {
+        const changes = stored.changes.toSend(content)
+        if (Object.keys(changes).length > 0) await update(changes)
+        return 'done'
+      }
+      setSent([...sent, { content, draft }])
+      try {
+        await call(client.POST('/api/v1/households/{hid}/recurring', { params: { path: { hid } }, body: { id, ...content } }))
+        return 'done'
+      } catch (error) {
+        if (!hasCode(error, 'ID_IN_USE')) throw error
+      }
+      // An earlier attempt has arrived although its answer got lost.
+      const templates = await queryClient.fetchQuery({ ...recurringQuery(hid), staleTime: 0 })
+      const template = templates.find((other) => other.id === id)
+      if (!template) throw new ApiError(404, 'NOT_FOUND')
+      const isOwn = [...sent, { content }].some((attempt) => sameContent(attempt.content, contentOf(template)))
+      if (!isOwn) adopt(template, 'changed')
+      // What it has booked at once stays as it is, so saving silently would hide that.
+      else if (template.startOn <= today) adopt(template, 'booked')
+      else {
+        await update(new Changes(contentOf(template)).toSend(content))
+        return 'done'
+      }
+      return 'adopted'
     },
-    onSuccess: () => {
-      void recurringChanged(queryClient, hid)
-      return navigate(list, { replace: true })
-    },
-    // An earlier attempt may have arrived although its answer got lost.
-    onError: () => recurringChanged(queryClient, hid),
+    meta: { affects: recurringKeys(hid) },
+    onSuccess: (result) => (result === 'done' ? navigate(list, { replace: true }) : undefined),
   })
   return (
     <Page title={t('recurring.new')} back={list}>
-      <Form onSubmit={() => create.mutate()}>
+      <Form onSubmit={() => save.mutate()}>
         <TemplateFields household={household} members={members} value={draft} onChange={setDraft} />
-        <AlreadyDue draft={draft} today={today} />
+        {stored ? <Notice>{t(`recurring.stored.${stored.reason}`)}</Notice> : <AlreadyDue draft={draft} today={today} />}
         <FormEnd>
-          <ErrorNotice error={create.error} texts={{ ID_IN_USE: t('recurring.alreadySaved') }} />
-          {hasCode(create.error, 'ID_IN_USE') && (
-            <Link to={`${list}/${id}`} className="button">
-              {t('recurring.editSaved')}
-            </Link>
-          )}
-          <SubmitButton pending={create.isPending || !addsUp(draft, residents)}>{t('common.save')}</SubmitButton>
+          <ErrorNotice error={save.error} />
+          <SubmitButton pending={save.isPending || !addsUp(draft, residents)}>{t('common.save')}</SubmitButton>
         </FormEnd>
       </Form>
     </Page>
   )
 }
+
+const contentOf = ({ description, amount, payerId, split, rhythm, startOn, endOn }: Template): TemplateContent => ({
+  description,
+  amount,
+  payerId,
+  split,
+  rhythm,
+  startOn,
+  endOn,
+})
 
 /** Tells that a start in the past books at once. */
 function AlreadyDue({ draft, today }: { draft: TemplateDraft; today: string }) {

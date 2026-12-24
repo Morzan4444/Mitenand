@@ -6,6 +6,7 @@ import { Icon, type IconName } from '../../components/Icon'
 import { Loaded, LoadingPage } from '../../components/Loading'
 import { NotFoundPage } from '../../components/NotFoundPage'
 import { t, type TextKey } from '../../i18n/de'
+import { PhotoNotice } from '../money/photos'
 import { lastHousehold } from './lastHousehold'
 
 interface Tab {
@@ -40,41 +41,44 @@ export function HouseholdLayout() {
   }, [id])
 
   return (
-    <Loaded fullPage query={households}>
-      {() => {
-        // Somebody may just have joined on another device.
-        if (!household) return households.isFetching ? <LoadingPage /> : <NotFoundPage />
-        const settlement = household.me.status === 'active' ? undefined : settlementTab(household)
-        return (
-          <div className="household">
-            <header>
-              <Link to="/households" className="switcher">
-                <strong>{household.name}</strong>
-                <Icon name="switch" />
-                <span className="visually-hidden">{t('households.switch')}</span>
-              </Link>
-              <Link to="/account" className="account" aria-label={t('nav.account')}>
-                <Icon name="person" />
-              </Link>
-            </header>
-            <nav aria-label={t('nav.label')}>
-              {(settlement ? [settlement] : tabs).map(({ path, icon, label }) => (
-                <NavLink key={path} to={path} end={path === ''}>
-                  <Icon name={icon} />
-                  {t(label)}
-                </NavLink>
-              ))}
-            </nav>
-            {/* Loading the settlement also tells the server that the household is in use, see HomePage. */}
-            {settlement && !OPEN_AFTER_EXIT.test(pathname) ? (
-              <Navigate to={settlement.path} replace />
-            ) : (
-              <Outlet key={household.id} context={household} />
-            )}
-          </div>
-        )
-      }}
-    </Loaded>
+    <>
+      <PhotoNotice />
+      <Loaded fullPage query={households}>
+        {() => {
+          // Somebody may just have joined on another device.
+          if (!household) return households.isFetching ? <LoadingPage /> : <NotFoundPage />
+          const settlement = household.me.status === 'active' ? undefined : settlementTab(household)
+          return (
+            <div className="household">
+              <header>
+                <Link to="/households" className="switcher">
+                  <strong>{household.name}</strong>
+                  <Icon name="switch" />
+                  <span className="visually-hidden">{t('households.switch')}</span>
+                </Link>
+                <Link to="/account" className="account" aria-label={t('nav.account')}>
+                  <Icon name="person" />
+                </Link>
+              </header>
+              <nav aria-label={t('nav.label')}>
+                {(settlement ? [settlement] : tabs).map(({ path, icon, label }) => (
+                  <NavLink key={path} to={path} end={path === ''}>
+                    <Icon name={icon} />
+                    {t(label)}
+                  </NavLink>
+                ))}
+              </nav>
+              {/* Loading the settlement also tells the server that the household is in use, see HomePage. */}
+              {settlement && !OPEN_AFTER_EXIT.test(pathname) ? (
+                <Navigate to={settlement.path} replace />
+              ) : (
+                <Outlet key={household.id} context={household} />
+              )}
+            </div>
+          )
+        }}
+      </Loaded>
+    </>
   )
 }
 

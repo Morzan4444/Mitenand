@@ -1,9 +1,9 @@
 import type { Share, Split } from '@wg-app/money'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router'
-import { ApiError, call, client, hasCode, newId } from '../../api/client'
-import { balancesQuery, entriesChanged, settlementQuery, type Balances, type Settlement } from '../../api/money'
+import { Link, useNavigate, useParams } from 'react-router'
+import { ApiError, call, client, newId } from '../../api/client'
+import { balancesQuery, entryKeys, settlementQuery, type Balances, type Settlement } from '../../api/money'
 import { membersQuery, type Household, type Member } from '../../api/queries'
 import { AmountInput } from '../../components/AmountInput'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -17,7 +17,6 @@ import { FormEnd } from '../money/FormEnd'
 import { People } from '../money/people'
 import { emptySplit, readSplit, type SplitDraft } from '../money/split'
 import { SplitFields } from '../money/SplitFields'
-import { isSamePerson } from './samePerson'
 
 /** Spreads a debt that will not be paid any more over the people who live there. */
 export function WriteOffPage() {
@@ -50,10 +49,12 @@ interface FormProps {
 function WriteOff({ household, mid, settlement, members, balances }: FormProps & { members: Member[]; balances: Balances }) {
   const debt = -settlement.balance
   const target = members.find(({ id }) => id === mid)
-  const me = members.find(({ id }) => id === household.me.id)
-  if (!target || (me && isSamePerson(target, me)) || debt <= 0) return <NotFoundPage />
+  if (!target) return <NotFoundPage />
+  // Also after an attempt whose answer got lost.
+  if (debt <= 0) return <NothingToSettle household={household} mid={mid} kind="writeOff" text={t('settle.nothingOpen')} />
+  if (target.isSelf) return <NothingToSettle household={household} mid={mid} kind="writeOff" text={t('writeOff.own')} />
   const people = new People(members, household)
-  const others = members.filter((member) => member.status === 'active' && !isSamePerson(member, target))
+  const others = members.filter(({ status }) => status === 'active')
   const before = (id: string) => balances.balances.find(({ memberId }) => memberId === id)?.balance ?? 0
   return (
     <Settle
@@ -99,7 +100,7 @@ export function WaivePage() {
 }
 
 function WaiveCredit({ household, mid, settlement: { balance, members, transfers } }: FormProps) {
-  if (balance <= 0) return <NotFoundPage />
+  if (balance <= 0) return <NothingToSettle household={household} mid={mid} kind="waive" text={t('settle.nothingOpen')} />
   const people = new People(members, household)
   return (
     <Settle
@@ -129,6 +130,26 @@ function WaiveCredit({ household, mid, settlement: { balance, members, transfers
   )
 }
 
+interface NothingProps {
+  household: Household
+  mid: string
+  kind: 'writeOff' | 'waive'
+  text: string
+}
+
+/** Leads back to the settlement, where everything else is explained. */
+function NothingToSettle({ household, mid, kind, text }: NothingProps) {
+  return (
+    <Page title={t(`${kind}.title`)} lead={text}>
+      <div className="actions">
+        <Link to={`/h/${household.id}/members/${mid}/settlement`} replace className="button">
+          {t('settle.toSettlement')}
+        </Link>
+      </div>
+    </Page>
+  )
+}
+
 interface Decision {
   amount: number
   split: Split
@@ -149,7 +170,6 @@ interface SettleProps {
 /** First the amount and who takes part, then what it leads to, and only then the confirmation. */
 function Settle({ household, mid, kind, max, others, chosen, people, preview }: SettleProps) {
   const hid = household.id
-  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [id] = useState(newId)
   const [amount, setAmount] = useState<number | null>(max)
@@ -167,14 +187,8 @@ function Settle({ household, mid, kind, max, others, chosen, people, preview }: 
           : client.POST('/api/v1/households/{hid}/members/{mid}/write-off', options),
       )
     },
-    onSuccess: () => {
-      void entriesChanged(queryClient, hid)
-      return navigate(back, { replace: true })
-    },
-    onError: (error) => {
-      // The balances in the preview are outdated.
-      if (hasCode(error, 'AMOUNT_TOO_HIGH')) return entriesChanged(queryClient, hid)
-    },
+    meta: { affects: entryKeys(hid) },
+    onSuccess: () => navigate(back, { replace: true }),
   })
 
   if (decision) {

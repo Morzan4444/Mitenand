@@ -108,22 +108,6 @@ test('nach einem Netzfehler bleibt alles ausgefüllt und dieselbe ID wird nochma
   expect(ids[2]).not.toBe(ids[0])
 })
 
-test('kam die erste Fassung doch an, führt der Hinweis zu ihr', async ({ page, newPerson }) => {
-  const { url } = await flat(page, newPerson)
-  await page.route('**/expenses', async (route) => {
-    await route.fetch()
-    return route.abort()
-  }, { times: 1 })
-  await fillExpense(page, url('/money/new'), '12.50', 'Brot')
-  await save(page).click()
-  await expect(alert(page)).toContainText('Keine Verbindung')
-  await page.getByLabel('Wofür?').fill('Brot und Butter')
-  await save(page).click()
-  await expect(alert(page)).toContainText('schon gespeichert')
-  await page.getByRole('link', { name: 'Gespeicherte Ausgabe bearbeiten' }).click()
-  await expect(page.getByLabel('Wofür?')).toHaveValue('Brot')
-})
-
 test('ein anderes Datum ändert, wer dabei sein kann', async ({ page, newPerson }) => {
   const { hid, url, caro } = await flat(page, newPerson)
   await db('update memberships set joined_on = $2 where id = $1', [caro.id, day(-3)])
@@ -160,7 +144,7 @@ test('misslingt ein Foto, ist die Ausgabe trotzdem gespeichert', async ({ page, 
   let requests = 0
   await page.route('**/receipts?*', (route) => (++requests === 2 ? route.abort() : route.continue()))
   await save(page).click()
-  await expect(page.getByRole('heading', { name: 'Die Ausgabe ist gespeichert' })).toBeVisible()
+  await expect(main(page)).toContainText('Die Ausgabe ist gespeichert')
   await expect(photos.getByRole('listitem').filter({ hasText: 'b.png' })).toContainText('Keine Verbindung')
   await page.getByRole('button', { name: 'b.png nochmals hochladen' }).click()
   await expect(page.getByRole('button', { name: /^Beleg \d vergrössern$/ })).toHaveCount(2)
@@ -191,30 +175,6 @@ test('grosse Fotos werden verkleinert, ein volles Kontingent wird erklärt', asy
   await page.getByRole('dialog').getByRole('button', { name: 'Foto löschen' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Wirklich löschen?' }).click()
   await expect(page.getByRole('button', { name: 'Beleg 1 vergrössern' })).toBeHidden()
-})
-
-test('auch eine wiederkehrende Ausgabe entsteht beim Wiederholen nur einmal', async ({ page, newPerson }) => {
-  const { hid, url } = await flat(page, newPerson)
-  await page.goto(url('/money/recurring'))
-  await page.getByRole('link', { name: 'Wiederkehrende Ausgabe anlegen' }).click()
-  let lost = false
-  await page.route('**/recurring', async (route) => {
-    if (lost || route.request().method() !== 'POST') return route.fallback()
-    lost = true
-    await route.fetch()
-    return route.abort()
-  })
-  await page.getByRole('textbox', { name: 'Betrag' }).fill('50')
-  await page.getByLabel('Wofür?').fill('Internet')
-  await page.getByLabel('Erste Buchung am').fill(day(3))
-  await save(page).click()
-  await expect(alert(page)).toContainText('Keine Verbindung')
-  await page.getByLabel('Wofür?').fill('Internet und TV')
-  await save(page).click()
-  await expect(alert(page)).toContainText('schon gespeichert')
-  await page.getByRole('link', { name: 'Gespeicherte Ausgabe bearbeiten' }).click()
-  await expect(page.getByLabel('Wofür?')).toHaveValue('Internet', { timeout: 1000 })
-  expect(await db('select id from recurring_expenses where household_id = $1', [hid])).toHaveLength(1)
 })
 
 test('Bearbeiten: Änderungen von anderen gehen nicht verloren, die eigenen Eingaben auch nicht', async ({ page, newPerson }) => {

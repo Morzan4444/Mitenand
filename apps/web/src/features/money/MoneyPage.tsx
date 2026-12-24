@@ -1,12 +1,13 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Link, useLocation } from 'react-router'
-import { balancesQuery, entriesQuery, recurringQuery, type Balances } from '../../api/money'
+import { useInfiniteQuery, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { Link } from 'react-router'
+import { balancesQuery, entriesQuery, recurringQuery, type Balances, type Entry } from '../../api/money'
 import { membersQuery, type Household } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Loaded } from '../../components/Loading'
 import { Notice } from '../../components/Notice'
 import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
+import { useJustSaved } from '../../useJustSaved'
 import { useHousehold } from '../household/HouseholdLayout'
 import { PausedTemplates } from '../recurring/PausedTemplates'
 import { EntryRow } from './EntryRow'
@@ -16,7 +17,7 @@ import { Transfers } from './Transfers'
 
 export function MoneyPage() {
   const household = useHousehold()
-  const saved = (useLocation().state as { saved?: true } | null)?.saved
+  const saved = useJustSaved()
   const members = useQuery(membersQuery(household.id))
   const balances = useQuery(balancesQuery(household.id))
   const recurring = useQuery(recurringQuery(household.id))
@@ -89,7 +90,7 @@ function Bookings({ query, people }: { query: EntriesResult; people: People }) {
   return (
     <section>
       <h2 id="bookings">{t('bookings.title')}</h2>
-      <Loaded query={query}>
+      <Loaded query={shownPages(query)}>
         {(entries) =>
           entries.length === 0 ? (
             <div className="empty">
@@ -113,6 +114,10 @@ function Bookings({ query, people }: { query: EntriesResult; people: People }) {
     </section>
   )
 }
+
+/** The pages that are there; `MoreButton` tells by itself that the next one is missing. */
+export const shownPages = (query: EntriesResult): UseQueryResult<Entry[]> =>
+  (query.isFetchNextPageError ? { ...query, error: null } : query) as UseQueryResult<Entry[]>
 
 /** Loads the next page of entries. */
 export function MoreButton({ query }: { query: EntriesResult }) {
