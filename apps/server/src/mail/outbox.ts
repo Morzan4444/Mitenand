@@ -4,7 +4,7 @@ import type { AppDeps } from '../app.js'
 import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
 import { LOCKS } from '../db/locks.js'
-import { emailOutbox } from '../db/schema.js'
+import { emailOutbox, inactivityWarnings } from '../db/schema.js'
 
 const MINUTE = 60_000
 const KEPT = 30 * 24 * 60 * MINUTE
@@ -43,7 +43,10 @@ export function createMailer(config: Config): Mailer {
 }
 
 /** Call it in the transaction of the change that causes the mail. */
-export async function enqueueMail(tx: Tx, mail: Mail & { priority: 'account' | 'notice' }): Promise<void> {
+export async function enqueueMail(
+  tx: Tx,
+  mail: Mail & { priority: 'account' | 'notice'; inactivityWarningId?: string },
+): Promise<void> {
   await tx.insert(emailOutbox).values(mail)
 }
 
@@ -57,7 +60,7 @@ export async function sendPendingMails(deps: MailDeps, signal?: AbortSignal): Pr
   while (!signal?.aborted) {
     const next = await reserveNext(deps)
     if (!next) break
-    const { id, attempts, to, subject, text } = next
+    const { id, attempts, to, subject, text, inactivityWarningId } = next
     const thisMail = eq(emailOutbox.id, id)
     try {
       await mailer({ to, subject, text })
@@ -75,7 +78,13 @@ export async function sendPendingMails(deps: MailDeps, signal?: AbortSignal): Pr
         .where(thisMail)
       continue
     }
-    await db.update(emailOutbox).set({ sentAt: now(), lockedUntil: null, text: null }).where(thisMail)
+    await db.transaction(async (tx) => {
+      await tx.update(emailOutbox).set({ sentAt: now(), lockedUntil: null, text: null }).where(thisMail)
+      if (!inactivityWarningId) return
+      // The first delivery counts, also after this row is gone.
+      const undelivered = and(eq(inactivityWarnings.id, inactivityWarningId), isNull(inactivityWarnings.deliveredAt))
+      await tx.update(inactivityWarnings).set({ deliveredAt: now() }).where(undelivered)
+    })
     sent++
   }
   return sent
@@ -93,6 +102,10 @@ export async function countMailsToday(db: Db | Tx, now: Date): Promise<{ total: 
     )
   return today!
 }
+
+/** Mails that are still to be sent, now or later. */
+export const countWaitingMails = (db: Db): Promise<number> =>
+  db.$count(emailOutbox, and(isNull(emailOutbox.sentAt), isNotNull(emailOutbox.text)))
 
 /** Forgets the text of mails that were given up during a crash, and after 30 days who received what. */
 export async function cleanUpOutbox({ db, now }: Pick<AppDeps, 'db' | 'now'>): Promise<void> {

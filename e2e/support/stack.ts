@@ -55,6 +55,9 @@ export async function startServer(options: { databaseUrl: string; webDir: string
       PORT: String(port),
       PUBLIC_URL: url,
       DATABASE_URL: options.databaseUrl,
+      // All tests share one address, so limits per address would stop them. The server tests cover these limits.
+      LIMIT_REQUESTS_PER_MINUTE: '0',
+      LIMIT_EMAILS_PER_DAY: '0',
       WEB_DIR: options.webDir,
       UPLOAD_DIR: join(dirname(options.logFile), 'uploads'),
       // Nobody listens there, so mails stay in email_outbox, where the tests read them.

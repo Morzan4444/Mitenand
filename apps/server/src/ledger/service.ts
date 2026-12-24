@@ -276,20 +276,28 @@ export async function loadPosition(tx: Tx, memberId: string) {
 
 /** Expenses with this member before the first or after the last day, as the API shows entries. */
 export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: string, leftOn: string | null) {
-  const isShared = sql`exists (
-    select from entry_shares s
-    where s.household_id = entries.household_id and s.entry_id = entries.id and s.member_id = ${memberId})`
   const rows = await selectEntries(
     tx,
     and(
       isNull(entries.deletedAt),
       eq(entries.kind, 'expense'),
-      or(eq(entries.payerId, memberId), isShared),
+      or(eq(entries.payerId, memberId), isSharedBy([memberId])),
       or(lt(entries.date, joinedOn), leftOn === null ? undefined : gt(entries.date, leftOn)),
     ),
   ).orderBy(desc(entries.date), desc(entries.seq))
   return rows.map(entryView)
 }
+
+/** Valid entries in which one of these members takes part, newest first. */
+export const listEntriesWith = (tx: Tx, memberIds: string[]): Promise<StoredEntry[]> => {
+  const { payerId, toId, date, seq, deletedAt } = entries
+  const takesPart = or(inArray(payerId, memberIds), inArray(toId, memberIds), isSharedBy(memberIds))
+  return selectEntries(tx, and(isNull(deletedAt), takesPart)).orderBy(desc(date), desc(seq))
+}
+
+const isSharedBy = (memberIds: string[]) => sql`exists (
+  select from entry_shares s
+  where s.household_id = entries.household_id and s.entry_id = entries.id and s.member_id in ${memberIds})`
 
 /** Everybody who lives here or still has an open balance, with the payments that would settle it all. */
 export async function getBalances(tx: Tx, householdId: string, now: Date) {

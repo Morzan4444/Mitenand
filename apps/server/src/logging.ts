@@ -1,11 +1,13 @@
 import type { FastifyRequest } from 'fastify'
 
+// Letters, digits, "-" and "_" may be escaped, for example in "/%69nvites/". Everything that
+// separates the parts of an address stays as it is.
+const ESCAPED = /%(?:[46][1-9a-f]|[57][0-9a]|3\d|2d|5f)/gi
+const INVITE_CODE = /(\/(?:api\/v1\/invites|invite)\/|[?&]invite=)[^/?&#]+/gi
+
 /** Whoever knows the code of an invite can join, so it must not end up in a log file. */
-function withoutInviteCode(url: string): string {
-  // The router accepts escaped letters as well, for example "/%69nvites/".
-  const path = /%(?!2f)[0-7][0-9a-f]/i.test(url) ? url.replace(/%(?!2f)[0-7][0-9a-f]/gi, decodeURIComponent) : url
-  return path.replace(/(\/(?:api\/v1\/invites|invite)\/)[^/?#]+/gi, '$1***')
-}
+const withoutInviteCode = (url: string) =>
+  url.replace(ESCAPED, (escaped) => decodeURIComponent(escaped)).replace(INVITE_CODE, '$1***')
 
 export const loggerOptions = {
   serializers: {

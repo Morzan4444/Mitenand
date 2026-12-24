@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
-import { memberships } from '../db/schema.js'
+import { memberships, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { listExpensesOutside } from '../ledger/service.js'
 import { currentHousehold, lockHousehold, type Membership } from './access.js'
@@ -51,6 +51,7 @@ async function assertDates(tx: Tx, target: Membership, joinedOn: string, leftOn:
   if (leftOn !== null && joinedOn > leftOn) {
     throw new AppError(400, 'JOINED_AFTER_LEFT', 'Das Eintrittsdatum liegt nach dem Austrittsdatum.')
   }
+  if (target.leftOn !== null && (leftOn === null || leftOn > target.leftOn)) await assertAccountExists(tx, target)
   const others = (await listMemberships(tx)).filter((m) => m.userId === target.userId && m.id !== target.id)
   if (others.some((m) => (leftOn === null || m.joinedOn <= leftOn) && (m.leftOn === null || joinedOn <= m.leftOn))) {
     const message = 'Die Person hat in diesem Zeitraum bereits eine andere Mitgliedschaft in dieser WG.'
@@ -60,6 +61,14 @@ async function assertDates(tx: Tx, target: Membership, joinedOn: string, leftOn:
   if (entries.length > 0) {
     const message = 'Es gibt Ausgaben mit dieser Person ausserhalb der Zeit, in der sie in der WG wohnt.'
     throw new AppError(409, 'EXPENSES_AFTER_EXIT', message, undefined, { entries })
+  }
+}
+
+/** Nobody could act for this member any more, not even as an admin. */
+async function assertAccountExists(tx: Tx, { userId }: Membership): Promise<void> {
+  const [user] = await tx.select({ deletedAt: users.deletedAt }).from(users).where(eq(users.id, userId))
+  if (user?.deletedAt) {
+    throw new AppError(409, 'ACCOUNT_DELETED', 'Die Person hat ihr Konto gelöscht und kann nicht zurückkehren.')
   }
 }
 

@@ -37,7 +37,8 @@ function silenceErrors() {
   return logged
 }
 
-test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () => {
+/** A household with a monthly expense that is due from this day on. */
+async function addTemplateFor(startOn: string) {
   const { householdId, members } = await createHousehold(t.app, ['Anna'])
   const payload = {
     id: randomUUID(),
@@ -46,11 +47,16 @@ test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () =>
     payerId: members.Anna.membershipId,
     split: { mode: 'equal', memberIds: 'all' },
     rhythm: { unit: 'month', interval: 1 },
-    startOn: '2027-01-11',
+    startOn,
   }
   const url = `/api/v1/households/${householdId}/recurring`
   const res = await t.app.inject({ method: 'POST', url, headers: members.Anna.headers, payload })
   expect(res.statusCode).toBe(201)
+  return { bookings: () => t.db.$count(entries, eq(entries.householdId, householdId)) }
+}
+
+test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () => {
+  const wg = await addTemplateFor('2027-01-11')
   await t.db.transaction((tx) => enqueueMail(tx, { to: 'anna@example.com', subject: 'x', text: 'x', priority: 'account' }))
   await t.db.insert(throttles).values({ key: 'alt', attempts: [], expiresAt: START })
 
@@ -58,31 +64,40 @@ test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () =>
   onTestFinished(() => t.setNow(START))
   startAll()
   await vi.waitFor(async () => {
-    expect(await t.db.$count(entries, eq(entries.householdId, householdId))).toBe(1)
+    expect(await wg.bookings()).toBe(1)
     expect((await t.db.select().from(emailOutbox).orderBy(asc(emailOutbox.id)))[0]?.sentAt).not.toBeNull()
     expect(await t.db.$count(throttles)).toBe(0)
   })
 })
 
-test('eine langsame Zustellung hält die Buchungen nicht auf, und Mails warten höchstens 5 Sekunden', async () => {
+test('während eine Zustellung hängt, wird weiter gebucht', async () => {
+  onTestFinished(() => t.setNow(START))
   await t.db.delete(emailOutbox)
+  const wg = await addTemplateFor('2027-01-11')
   let release = () => {}
   const delivered = new Promise<void>((resolve) => (release = resolve))
+  onTestFinished(() => release())
   const mailer = vi.fn(() => delivered)
   await t.db.transaction((tx) => enqueueMail(tx, { to: 'anna@example.com', subject: 'x', text: 'x', priority: 'account' }))
-  await t.db.insert(throttles).values({ key: 'alt', attempts: [], expiresAt: new Date(0) })
-  const stop = startAll(undefined, mailer)
+  const stop = startAll(RUNNERS.map((runner) => ({ ...runner, tickMs: 5 })), mailer)
   await vi.waitFor(() => expect(mailer).toHaveBeenCalledOnce())
-  await vi.waitFor(async () => expect(await t.db.$count(throttles)).toBe(0))
+  expect(await wg.bookings()).toBe(0)
+  // Only a later tick can book this.
+  t.setNow(new Date(START.getTime() + 24 * 60 * MINUTE))
+  await vi.waitFor(async () => expect(await wg.bookings()).toBe(1))
+  expect((await t.db.select().from(emailOutbox))[0]?.sentAt).toBeNull()
   release()
   await stop()
+})
+
+test('Mails warten höchstens 5 Sekunden', () => {
   const mails = RUNNERS.find((runner) => runner.jobs.some((j) => j.name === 'sendPendingMails'))
   expect(mails).toMatchObject({ tickMs: 5000, jobs: [{ everyMs: 0 }] })
 })
 
-test('verwaiste Fotos werden täglich aufgeräumt', () => {
+test.each(['removeOrphanedFiles', 'cleanUpInactive'])('%s läuft täglich', (name) => {
   const all = RUNNERS.flatMap((runner) => runner.jobs)
-  expect(all).toContainEqual(expect.objectContaining({ name: 'removeOrphanedFiles', everyMs: 24 * 60 * MINUTE }))
+  expect(all).toContainEqual(expect.objectContaining({ name, everyMs: 24 * 60 * MINUTE }))
 })
 
 test('jede Sperre hat ihre eigene Nummer', () => {

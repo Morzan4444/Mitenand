@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { and, eq, gt } from 'drizzle-orm'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
@@ -10,7 +10,15 @@ const DAY = 24 * 60 * 60 * 1000
 const LIFETIME = 90 * DAY
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-export type User = Pick<typeof users.$inferSelect, 'id' | 'email' | 'name'>
+export interface User {
+  id: string
+  email: string
+  name: string
+}
+/** The columns of a `User`. Only deleted accounts have no address, and these have no sessions either. */
+export const publicUser = { id: users.id, email: sql<string>`${users.email}`, name: users.name }
+
+export const unauthenticated = () => new AppError(401, 'UNAUTHENTICATED', 'Bitte melde dich an.')
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -51,14 +59,15 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
   const time = now()
   const [found] = credentials
     ? await db
-        .select({ id: users.id, email: users.email, name: users.name, expiresAt: sessions.expiresAt })
+        .select({ ...publicUser, expiresAt: sessions.expiresAt })
         .from(sessions)
         .innerJoin(users, eq(users.id, sessions.userId))
         .where(and(eq(sessions.tokenHash, credentials.tokenHash), gt(sessions.expiresAt, time)))
     : []
-  if (!credentials || !found) throw new AppError(401, 'UNAUTHENTICATED', 'Bitte melde dich an.')
+  if (!credentials || !found) throw unauthenticated()
 
   const { expiresAt, ...user } = found
+  req.server.rememberAccount(credentials.tokenHash, user.id)
   // Once a day is enough and saves a write per request.
   if (expiresAt.getTime() - time.getTime() < LIFETIME - DAY) {
     await db
@@ -81,13 +90,19 @@ export async function endSession(req: FastifyRequest): Promise<void> {
   req.setSessionCookie(null)
 }
 
-function readCredentials(req: FastifyRequest) {
+/** The token as sent, without knowing whether it is valid. */
+export function readToken(req: FastifyRequest) {
   const bearer = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
   const token = bearer ?? req.cookies[COOKIE]
   if (!token) return null
-  // Browsers attach cookies to requests from foreign pages too, but never an Authorization header.
-  if (!bearer) assertOwnOrigin(req)
   return { token, tokenHash: hashToken(token), fromCookie: !bearer }
+}
+
+function readCredentials(req: FastifyRequest) {
+  const credentials = readToken(req)
+  // Browsers attach cookies to requests from foreign pages too, but never an Authorization header.
+  if (credentials?.fromCookie) assertOwnOrigin(req)
+  return credentials
 }
 
 function assertOwnOrigin(req: FastifyRequest): void {

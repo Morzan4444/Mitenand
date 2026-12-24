@@ -9,6 +9,12 @@ const proxies = z.preprocess(
   z.coerce.number().int().min(0).max(10).default(0),
 )
 
+const emails = z
+  .string()
+  .default('')
+  .transform((list) => list.toLowerCase().split(',').map((email) => email.trim()).filter(Boolean))
+  .pipe(z.array(z.email()))
+
 const schema = z
   .object({
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -30,6 +36,9 @@ const schema = z
     LIMIT_HOUSEHOLDS_PER_USER: limit(5),
     LIMIT_HOUSEHOLDS_TOTAL: limit(500),
     LIMIT_EMAILS_PER_DAY: limit(200),
+    LIMIT_REQUESTS_PER_MINUTE: limit(300),
+    // Separated by commas: who sees the numbers of the server and is warned about its limits.
+    OPERATOR_EMAILS: emails,
   })
   .transform(({ PUBLIC_URL, ...config }, ctx) => {
     const need = (name: string, value: unknown, when: string) => {
