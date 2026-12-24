@@ -81,6 +81,56 @@ const de = {
   'account.email': 'E-Mail',
   'account.logout': 'Abmelden',
 
+  'export.title': 'Deine Daten',
+  'export.lead':
+    'Lade alles herunter, was die App über dich weiss: dein Profil, deine WGs und alle Buchungen, an denen du beteiligt bist.',
+  'export.submit': 'Daten herunterladen',
+  'export.done': 'Die Datei ist bei deinen Downloads.',
+  'export.tooMany': 'Du hast deine Daten gerade mehrmals heruntergeladen. In einer Stunde geht es wieder.',
+
+  'deleteAccount.title': 'Konto löschen',
+  'deleteAccount.hint': 'Zuerst siehst du, was dabei passiert.',
+  'deleteAccount.link': 'Konto löschen …',
+  'deleteAccount.memberships': 'Du ziehst heute aus allen WGs aus, in denen du noch wohnst.',
+  'deleteAccount.name': 'Dein Name und deine E-Mail-Adresse werden gelöscht. Die anderen sehen nur noch «Ehemaliges Mitglied».',
+  'deleteAccount.balances': 'Deine Salden bleiben für die anderen bestehen. Schulden sind damit nicht bezahlt.',
+  'deleteAccount.access': 'Du kommst nicht mehr an offene Schlussabrechnungen heran. Kläre vorher, was noch offen ist.',
+  'deleteAccount.content':
+    'Beschreibungen, die du geschrieben hast, und deine Fotos von Belegen bleiben in der WG, weil die anderen sie für die Abrechnung brauchen.',
+  'deleteAccount.exportFirst': 'Lade deine Daten am besten zuerst herunter. Nach dem Löschen geht das nicht mehr.',
+  'deleteAccount.open': 'Das ist bei dir noch offen',
+  'deleteAccount.noHouseholds': 'Du bist in keiner WG, also ist nichts offen.',
+  'deleteAccount.balance': 'Du {balance}',
+  'deleteAccount.next': 'Weiter',
+  'deleteAccount.ask': 'Konto wirklich löschen?',
+  'deleteAccount.askLead': 'Das lässt sich nicht rückgängig machen.',
+  'deleteAccount.confirm': 'Konto endgültig löschen',
+  'deleteAccount.wrongPassword': 'Das Passwort stimmt nicht. Es wurde nichts gelöscht.',
+  'deleteAccount.lastAdmin':
+    'Es wurde nichts gelöscht: In «{name}» bist du die letzte Admin-Person. Mach zuerst jemand anderen zum Admin.',
+  'deleteAccount.expensesAfter':
+    'Es wurde nichts gelöscht: In «{name}» gibt es Ausgaben mit dir, die nach dem heutigen Tag liegen. Ändere oder lösche sie zuerst.',
+  'deleteAccount.toMembers': 'Zu den Mitgliedern von «{name}»',
+  'accountDeleted.title': 'Dein Konto ist gelöscht',
+  'accountDeleted.lead': 'Du bist abgemeldet, und dein Name und deine E-Mail-Adresse sind weg. Mach es gut!',
+  'accountDeleted.toLogin': 'Zur Anmeldung',
+
+  'operator.title': 'Betrieb',
+  'operator.link': 'Auslastung ansehen',
+  'operator.lead': 'Nur Zahlen, nichts aus den WGs.',
+  'operator.households': 'WGs',
+  'operator.photos': 'Fotos der grössten WG',
+  'operator.photosTotal': 'Alle Fotos zusammen: {size}',
+  'operator.photosNear': 'WGs ab 80 Prozent ihrer Grenze: {count}',
+  'operator.emails': 'E-Mails heute',
+  'operator.emailsWaiting': 'Noch nicht verschickt: {count}',
+  'operator.accounts': 'Konten',
+  'operator.accountsCount': '{count} mit bestätigter Adresse',
+  'operator.ofLimit': '{used} von {limit} ({percent} Prozent)',
+  'operator.noLimit': '{used}, ohne Grenze',
+  'operator.nearlyReached': 'Achtung: Mindestens 80 Prozent sind erreicht.',
+  'operator.reached': 'Achtung: Die Grenze ist erreicht.',
+
   'invite.invitedTo': 'Du bist eingeladen',
   'invite.lead': 'Mach mit und teile dir mit den anderen, was in der WG anfällt.',
   'invite.join': 'Beitreten',
@@ -449,7 +499,7 @@ const de = {
   'error.INVALID_CREDENTIALS':
     'E-Mail oder Passwort stimmt nicht. Hast du dein Konto neu erstellt? Dann öffne zuerst den Link in der E-Mail.',
   'error.INVALID_TOKEN': 'Dieser Link ist abgelaufen oder wurde schon benutzt.',
-  'error.TOO_MANY_REQUESTS': 'Das waren zu viele Versuche. Bitte warte eine Weile.',
+  'error.TOO_MANY_REQUESTS': 'Das war zu viel auf einmal. Bitte warte eine Weile und versuche es dann nochmals.',
   'error.REGISTRATION_DISABLED': 'Hier kannst du nur mit einer gültigen Einladung ein Konto erstellen.',
   'error.UNAUTHENTICATED': 'Bitte melde dich neu an.',
   'error.FOREIGN_ORIGIN':
@@ -475,6 +525,8 @@ const de = {
   'error.BALANCE_NOT_ZERO': 'Abschliessen geht erst, wenn alles ausgeglichen ist. Du siehst jetzt den neuen Stand.',
   'error.RECURRING_OPEN':
     'Es gibt pausierte wiederkehrende Ausgaben mit Terminen, an denen diese Person noch hier wohnte. Trag sie zuerst nach oder lass sie aus.',
+  'error.ACCOUNT_DELETED':
+    'Diese Person hat ihr Konto gelöscht. Ihr Auszug lässt sich nicht zurücknehmen oder verschieben, nur vorverlegen.',
   'error.OWN_DEBT': 'Die eigenen Schulden kannst du nicht abschreiben. Das muss eine andere Admin-Person tun.',
   'error.NOT_YOUR_CREDIT': 'Auf ein Guthaben kann nur die Person selbst verzichten.',
   'error.NOT_ACTIVE_MEMBER': 'Jemand davon wohnt nicht mehr hier. Nimm die Person heraus und versuche es nochmals.',
@@ -527,6 +579,10 @@ export function t(key: TextKey, values: Record<string, string> = {}): string {
 
 /** "CHF 1’234.50", never broken after the currency. */
 export const formatMoney = (cents: number, currency: string) => formatAmount(cents, currency).replace(' ', '\u00a0')
+
+const number = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 1 })
+export const formatNumber = (value: number) => number.format(value).replaceAll("'", '’')
+export const formatBytes = (bytes: number) => `${formatNumber(bytes / 1024 / 1024)}\u00a0MB`
 
 export const hasErrorText = (code: string) => Object.hasOwn(de, `error.${code}`)
 

@@ -34,6 +34,12 @@ export const householdsQuery = queryOptions({
   queryFn: () => call(client.GET('/api/v1/households')),
 })
 
+/** Only the people who run the server get an answer; for everybody else the page does not exist. */
+export const operatorQuery = queryOptions({
+  queryKey: ['operator'],
+  queryFn: () => call(client.GET('/api/v1/operator/stats')),
+})
+
 export const inviteQuery = (code: string) =>
   queryOptions({
     queryKey: ['invite', code],

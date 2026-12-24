@@ -1,9 +1,11 @@
 import { Route, Routes } from 'react-router'
 import { PlainLayout } from './components/PlainLayout'
 import { AccountPage } from './features/auth/AccountPage'
+import { AccountDeletedPage, DeleteAccountPage } from './features/auth/DeleteAccountPage'
 import { ForgotPage } from './features/auth/ForgotPage'
 import { GuestsOnly, SignedInOnly } from './features/auth/guards'
 import { LoginPage } from './features/auth/LoginPage'
+import { OperatorPage } from './features/auth/OperatorPage'
 import { RegisterPage } from './features/auth/RegisterPage'
 import { ResetPage } from './features/auth/ResetPage'
 import { VerifyPage } from './features/auth/VerifyPage'
@@ -41,12 +43,15 @@ export function App() {
         <Route path="/forgot" element={<ForgotPage />} />
         <Route path="/verify" element={<VerifyPage />} />
         <Route path="/reset" element={<ResetPage />} />
+        <Route path="/account/deleted" element={<AccountDeletedPage />} />
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route element={<SignedInOnly />}>
           <Route path="/" element={<StartPage />} />
           <Route path="/households" element={<HouseholdsPage />} />
           <Route path="/households/new" element={<CreateHouseholdPage />} />
           <Route path="/account" element={<AccountPage />} />
+          <Route path="/account/delete" element={<DeleteAccountPage />} />
+          <Route path="/operator" element={<OperatorPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

@@ -4,4 +4,5 @@ const KEY = 'household'
 export const lastHousehold = {
   get: () => localStorage.getItem(KEY),
   set: (id: string) => localStorage.setItem(KEY, id),
+  forget: () => localStorage.removeItem(KEY),
 }

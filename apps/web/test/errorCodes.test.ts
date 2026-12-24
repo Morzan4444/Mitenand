@@ -16,7 +16,7 @@ const NO_CODES = [
 const WITHOUT_TEXT = [
   'BAD_REQUEST', // Only for requests that this app does not make.
   'INTERNAL_ERROR',
-  'WRONG_PASSWORD', // Only the page for confirming an account gets it and has its own text.
+  'WRONG_PASSWORD', // Only two pages get it, and both have their own text.
   'UNBALANCED', // Logged and sent as INTERNAL_ERROR.
 ]
 

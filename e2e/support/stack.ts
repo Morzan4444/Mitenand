@@ -11,6 +11,9 @@ const ROOT = join(import.meta.dirname, '../..')
 const PORT = 3000
 export const BASE_URL = `http://localhost:${PORT}`
 
+/** One for each project in playwright.config.ts, because an address can only have one account. */
+export const OPERATORS = ['phone', 'desktop'].map((project) => `operator-${project}@example.com`)
+
 /** A fresh database next to the development one. */
 export async function createDatabase() {
   const adminUrl = process.env.DATABASE_URL
@@ -58,6 +61,7 @@ export async function startServer(options: { databaseUrl: string; webDir: string
       // All tests share one address, so limits per address would stop them. The server tests cover these limits.
       LIMIT_REQUESTS_PER_MINUTE: '0',
       LIMIT_EMAILS_PER_DAY: '0',
+      OPERATOR_EMAILS: OPERATORS.join(),
       WEB_DIR: options.webDir,
       UPLOAD_DIR: join(dirname(options.logFile), 'uploads'),
       // Nobody listens there, so mails stay in email_outbox, where the tests read them.

@@ -302,7 +302,7 @@ test('Caro zieht mit Schulden aus, bezahlt beide und die Abrechnung wird abgesch
   await expect(caro.page.getByRole('heading', { name: 'Deine Schlussabrechnung' })).toBeVisible()
   await expect(caro.page.getByRole('navigation').getByRole('link')).toHaveCount(1)
   await caro.page.getByRole('button', { name: 'Du zahlst Ben CHF 30.00: als bezahlt markieren' }).click()
-  await expect(main(caro.page)).toContainText('CHF -15.00')
+  await expect(main(caro.page)).toContainText('Du schuldest der WG noch GeldCHF 15.00')
 
   await page.reload()
   await page.getByRole('button', { name: 'Caro zahlt dir CHF 15.00: als bezahlt markieren' }).click()
