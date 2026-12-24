@@ -10,6 +10,7 @@ import type { Db } from './db/client.js'
 import { AppError, errorHandler, sendNotFound } from './errors.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
+import { registerOpenApi } from './openapi.js'
 
 export interface AppDeps {
   config: Config
@@ -53,6 +54,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
     },
   )
 
+  await registerOpenApi(app)
   await app.register(cookie)
   registerSessionCookie(app)
   await app.register(authRoutes, { prefix: '/api/v1' })

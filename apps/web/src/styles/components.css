@@ -1,0 +1,361 @@
+.stack {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Buttons, also for links that lead on to the next step */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch);
+  padding: var(--space-2) var(--space-5);
+  border: 1.5px solid var(--shutter);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--shutter);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.button:hover {
+  background: var(--shutter-soft);
+}
+
+.button.primary {
+  background: var(--shutter);
+  color: var(--on-shutter);
+}
+
+.button.primary:hover {
+  background: color-mix(in srgb, var(--shutter) 88%, var(--ink));
+}
+
+.button.quiet {
+  border-color: transparent;
+  padding-inline: var(--space-3);
+}
+
+.button.danger {
+  border-color: var(--brick);
+  background: var(--brick-soft);
+  color: var(--brick);
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* Fields */
+
+.field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.field label,
+.picker legend {
+  font-weight: 600;
+}
+
+input:not([type='radio'], [type='checkbox']),
+select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--touch);
+  padding: var(--space-2) var(--space-3);
+  border: 1.5px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+input[aria-invalid] {
+  border-color: var(--brick);
+}
+
+.field-row {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.field-hint,
+.field-error {
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+
+.field-error {
+  color: var(--brick);
+  font-weight: 600;
+}
+
+.amount {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.amount input {
+  font-family: var(--font-title);
+  font-size: var(--text-l);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.picker legend {
+  margin-bottom: var(--space-2);
+}
+
+.picker-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.picker-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--touch);
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.picker-option:has(:checked) {
+  border-color: var(--shutter);
+  background: var(--shutter-soft);
+}
+
+.picker-option input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--shutter);
+}
+
+/* Messages */
+
+.notice {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--shutter-soft);
+}
+
+.notice.error {
+  background: var(--brick-soft);
+  color: var(--brick);
+}
+
+.notice.error .button {
+  border-color: currentcolor;
+  color: inherit;
+}
+
+.loading {
+  padding: var(--space-5) 0;
+  color: var(--ink-soft);
+  /* Short waits show nothing instead of flickering. */
+  animation: appear 0.2s 0.4s backwards;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.empty {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-5);
+  border: 1.5px dashed var(--control);
+  border-radius: var(--radius);
+}
+
+/* Name plates, like next to the doorbells: one panel, one row for each */
+
+.plates {
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.plates > li + li {
+  border-top: 1.5px solid var(--line);
+}
+
+.plate {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.plate > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.plate > strong {
+  grid-column: 1;
+  font-family: var(--font-title);
+  font-size: 1.1875rem;
+  font-weight: 650;
+}
+
+.plate > span {
+  grid-column: 1;
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+
+.plate > .button.quiet {
+  grid-area: 1 / 2 / span 2;
+}
+
+.plate > form {
+  padding: var(--space-4) 0 var(--space-2);
+}
+
+.plate > input {
+  margin-bottom: var(--space-1);
+}
+
+.plate > .actions {
+  margin-top: var(--space-3);
+}
+
+.plate > .notice {
+  margin-top: var(--space-2);
+}
+
+a.plate {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.plate:hover strong {
+  color: var(--shutter);
+  text-decoration: underline;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-5);
+}
+
+.facts dt {
+  color: var(--ink-soft);
+}
+
+.icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The house on the start screen */
+
+.facade {
+  --shutter-width: 0.875rem;
+  max-width: 34rem;
+}
+
+.roof {
+  height: 3.5rem;
+  background: var(--roof);
+  clip-path: polygon(0 100%, 9% 22%, 74% 22%, 74% 0, 82% 0, 82% 22%, 91% 22%, 100% 100%);
+}
+
+.facade ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-5) var(--space-2);
+  margin: 0 4%;
+  padding: var(--space-5) var(--space-3) var(--space-6);
+  border: 1.5px solid var(--line);
+  border-top: 0;
+  border-bottom: 0.5rem solid var(--control);
+  background: var(--paper);
+}
+
+.facade li,
+.facade a {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: var(--space-2);
+}
+
+.facade li {
+  width: 7.5rem;
+}
+
+.facade a {
+  border-radius: var(--radius);
+}
+
+.window {
+  position: relative;
+  width: calc(2.75rem + 2 * var(--shutter-width));
+  height: 4rem;
+  border: solid var(--wing);
+  border-width: 0;
+  /* Closed shutters: two wings with slats. */
+  background:
+    linear-gradient(var(--paper), var(--paper)) center / 2px 100% no-repeat,
+    repeating-linear-gradient(transparent 0 5px, rgb(0 0 0 / 0.22) 5px 6px),
+    var(--wing);
+}
+
+.window.lit {
+  border-width: 0 var(--shutter-width);
+  /* A cross of glazing bars in front of the light. */
+  background:
+    linear-gradient(var(--paper), var(--paper)) center / 3px 100% no-repeat,
+    linear-gradient(var(--paper), var(--paper)) center 38% / 100% 3px no-repeat,
+    var(--lamp);
+  background-clip: padding-box;
+  box-shadow: 0 0 1.75rem var(--glow);
+}
+
+.sill {
+  max-width: 100%;
+  text-align: center;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.sill::before {
+  content: '';
+  display: block;
+  width: 5.5rem;
+  height: 3px;
+  margin: 0 auto var(--space-1);
+  background: var(--control);
+}

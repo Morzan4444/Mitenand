@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
-# Development wrapper: runs commands in a Node container next to a PostgreSQL container.
-#   ./dev <command> [args...]   e.g. ./dev npm test
-#   ./dev stop                  stops the containers started by this script
+# Development wrapper: runs commands in a container next to a PostgreSQL container.
 set -euo pipefail
+
+USAGE='usage:
+  ./dev <command> [args...]   runs a command with Node, e.g. ./dev npm test
+  ./dev serve [port]          runs the app for your browser on http://localhost:5173 (or port);
+                              only reachable from this computer, changes appear at once.
+                              Mails, with their links, are printed to the terminal.
+  ./dev e2e [args...]         runs the browser tests, with arguments for "playwright test",
+                              e.g. ./dev e2e household --project phone
+  ./dev stop                  stops the containers started by this script, also those of others
+                              working on this computer'
 
 NODE_IMAGE=docker.io/library/node:24-bookworm-slim
 DB_IMAGE=docker.io/library/postgres:17
@@ -17,7 +25,7 @@ SELINUX_LEVEL=s0:c417,c902
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [ $# -eq 0 ]; then
-  echo "usage: ./dev <command> [args...] | ./dev stop" >&2
+  echo "$USAGE" >&2
   exit 2
 fi
 
@@ -28,6 +36,30 @@ if [ "$1" = stop ]; then
   fi
   exit 0
 fi
+
+image="$NODE_IMAGE"
+options=()
+case "$1" in
+  serve)
+    port="${2:-5173}"
+    if ! [[ $port =~ ^[0-9]+$ ]]; then
+      echo "$USAGE" >&2
+      exit 2
+    fi
+    options=(--publish "127.0.0.1:$port:$port" --env "WEB_PORT=$port" --env "PUBLIC_URL=http://localhost:$port")
+    # Both run until one of them ends.
+    set -- bash -c 'npm run dev -w @wg-app/server & npm run dev -w @wg-app/web & wait -n'
+    ;;
+  e2e)
+    shift
+    # The image contains the browsers for exactly this version.
+    version="$(sed -n 's/.*"@playwright\/test": "\([0-9.]*\)".*/\1/p' "$ROOT/e2e/package.json")"
+    image="mcr.microsoft.com/playwright:v$version-noble"
+    # Chromium needs more shared memory than the default of 64 MB.
+    options=(--shm-size 1g)
+    set -- npm run e2e -w @wg-app/e2e -- "$@"
+    ;;
+esac
 
 podman network create --ignore "$NETWORK" >/dev/null
 
@@ -67,4 +99,5 @@ exec podman run --rm --init --interactive "${tty[@]}" \
   --volume "$ROOT:/app:Z" --workdir /app \
   --env HOME=/tmp --env npm_config_update_notifier=false --env CI \
   --env "DATABASE_URL=postgres://postgres@$DB_NAME:5432/wgapp" \
-  "$NODE_IMAGE" "$@"
+  "${options[@]}" \
+  "$image" "$@"

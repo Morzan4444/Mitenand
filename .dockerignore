@@ -6,3 +6,5 @@
 **/node_modules
 **/dist
 **/uploads
+**/screens
+**/test-results

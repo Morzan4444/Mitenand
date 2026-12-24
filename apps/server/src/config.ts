@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { z } from 'zod'
 
 const limit = (fallback: number) => z.coerce.number().int().min(0).default(fallback)
@@ -9,6 +10,8 @@ const schema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
     UPLOAD_DIR: z.string().default('./uploads'),
+    // The built web app; must be an absolute path.
+    WEB_DIR: z.string().default(join(import.meta.dirname, '../../web/dist')),
     REGISTRATION_ENABLED: z.stringbool().default(true),
     SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
     MAIL_FROM: z.string().optional(),

@@ -1,0 +1,17 @@
+{
+  "name": "WG-App",
+  "short_name": "WG",
+  "description": "Für das Zusammenleben in der WG",
+  "lang": "de-CH",
+  "id": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e6ece3",
+  "theme_color": "#e6ece3",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
