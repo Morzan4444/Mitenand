@@ -11,6 +11,7 @@ import {
   listDeletedEntries,
   listEntries,
   listHistory,
+  showEntry,
   reportPayment,
   updateEntry,
   type Cursor,
@@ -62,7 +63,7 @@ export const entry = content.extend({
   receiptIds: z.array(z.uuid()).describe('Belegfotos, ältestes zuerst'),
 })
 const listedEntry = entry.extend({
-  deletedBy: z.uuid().nullable().optional().describe('Nur in der Liste der gelöschten Buchungen'),
+  deletedBy: z.uuid().nullable().optional().describe('Nur bei gelöschten Buchungen'),
   deletedByName: z.string().nullable().optional(),
 })
 export const transfer = z.object({ fromId: z.uuid(), toId: z.uuid(), amount: z.int() })
@@ -186,6 +187,10 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       await removePhotos(deps, photos)
       return reply.status(204).send()
     },
+  )
+
+  app.get('/entries/:id', { schema: { params: ofEntry, response: { 200: listedEntry } } }, async (req) =>
+    withHousehold(deps, { ...req.household, allow: 'any' }, (tx, me, status) => showEntry(tx, me, status, req.params.id)),
   )
 
   app.get(

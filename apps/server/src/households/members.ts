@@ -40,7 +40,8 @@ export const listMemberships = (tx: Tx) =>
 export async function getMember(tx: Tx, householdId: string, membershipId: string, now: Date) {
   const member = (await listMembers(tx, householdId, now)).find((m) => m.id === membershipId)
   if (!member) throw notFound()
-  return member
+  const { userId: _, ...shown } = member
+  return shown
 }
 
 export const membershipClosed = () =>

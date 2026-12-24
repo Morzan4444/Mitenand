@@ -26,6 +26,9 @@ const content = z.object({
   startOn: calendarDay,
   endOn: calendarDay.nullable().describe('Letzter möglicher Termin'),
 })
+const resume = z.object({
+  skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen'),
+})
 const template = z.object({
   id: z.uuid(),
   description: z.string(),
@@ -76,12 +79,20 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofTemplate,
-        body: content.partial().refine((changes) => Object.values(changes).some((value) => value !== undefined)),
+        body: content
+          .partial()
+          .extend({ resume: resume.optional().describe('Beendet in demselben Schritt auch die Pause: beides oder nichts') })
+          .refine((changes) => Object.values(changes).some((value) => value !== undefined)),
         response: { 200: template },
       },
     },
-    async (req) =>
-      withHousehold(deps, { ...req.household, lock: true }, (tx, me) => updateTemplate(tx, me, req.params.id, req.body, deps.now())),
+    async (req) => {
+      const { resume, ...changes } = req.body
+      return withHousehold(deps, { ...req.household, lock: true }, async (tx, me) => {
+        const updated = await updateTemplate(tx, me, req.params.id, changes, deps.now())
+        return resume ? resumeTemplate(tx, me, req.params.id, resume.skipMissed, deps.now()) : updated
+      })
+    },
   )
 
   app.delete(
@@ -98,9 +109,7 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofTemplate,
-        body: z
-          .object({ skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen') })
-          .nullish(),
+        body: resume.nullish(),
         response: { 200: template },
       },
     },

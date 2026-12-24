@@ -75,7 +75,7 @@ describe('Routen unter /households/:hid', () => {
     expect((await t.app.inject({ url: '/api/v1/households', headers })).json()).toEqual([])
   })
 
-  test('Ausgezogene erhalten überall 403, ausser für die eigene Schlussabrechnung', async () => {
+  test('Ausgezogene erhalten überall 403, ausser für die eigene Schlussabrechnung und ihre Buchungen', async () => {
     const own = await newHousehold()
     const { membershipId, headers } = own.members.Ben
     await t.db
@@ -107,6 +107,8 @@ describe('Routen unter /households/:hid', () => {
     const open: Record<string, number> = {
       'GET /members/:mid/settlement': 404,
       'HEAD /members/:mid/settlement': 404,
+      'GET /entries/:id': 404,
+      'HEAD /entries/:id': 404,
       'POST /members/:mid/waive': 404,
       'POST /payments': 400,
     }

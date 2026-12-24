@@ -416,6 +416,38 @@ describe('Schlussabrechnung', () => {
   })
 })
 
+describe('Eigene Mitgliedschaften', () => {
+  test('isSelf gilt für alle eigenen und verrät nichts über andere, die wieder eingezogen sind', async () => {
+    const wg = await withDebtor()
+    const again = await wg.rejoin('Caro')
+    const self = async (as: Name) =>
+      (await wg.ok('GET', '/members', undefined, as)).filter((m: { isSelf: boolean }) => m.isSelf).map((m: { id: string }) => m.id)
+    expect((await self('Caro')).sort()).toEqual([wg.id.Caro, again].sort())
+    expect(await self('Anna')).toEqual([wg.id.Anna])
+    const members = await wg.ok('GET', '/members')
+    for (const member of members) {
+      expect(Object.keys(member).sort()).toEqual(['id', 'isSelf', 'joinedOn', 'leftOn', 'name', 'role', 'status'])
+    }
+  })
+
+  test('die Liste der WGs nennt alle eigenen offenen Schlussabrechnungen, auch nach zwei Auszügen', async () => {
+    const wg = await withDebtor()
+    const open = async (as: Name) => {
+      const res = await t.app.inject({ url: '/api/v1/households', headers: wg.members[as].headers })
+      return res.json()[0].openSettlements
+    }
+    expect(await open('Caro')).toEqual([wg.id.Caro])
+    const again = await wg.rejoin('Caro')
+    expect(await open('Caro')).toEqual([wg.id.Caro])
+    expect(await open('Anna')).toEqual([])
+    await wg.call('PUT', `/members/${again}/exit`, { leftOn: '2027-02-05' }, 'Caro')
+    t.setNow(new Date('2027-02-06T12:00:00Z'))
+    expect((await open('Caro')).sort()).toEqual([wg.id.Caro, again].sort())
+    await t.db.update(memberships).set({ closedAt: t.now() }).where(eq(memberships.id, wg.id.Caro))
+    expect(await open('Caro')).toEqual([again])
+  })
+})
+
 describe('Abschreibung und Verzicht', () => {
   test('ein Admin verteilt die Schuld auf Anna und Ben', async () => {
     const wg = await withDebtor()

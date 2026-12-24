@@ -210,7 +210,14 @@ export async function listDeletedEntries(tx: Tx, after: Cursor | undefined): Pro
     after &&
     sql`(${entries.deletedAt}, ${entries.seq}) <
       (select c.deleted_at, c.seq from entries c where c.household_id = ${currentHousehold} and c.id = ${after.id})`
-  const rows = await tx
+  const rows = await selectDeletedEntries(tx, older)
+    .orderBy(desc(entries.deletedAt), desc(entries.seq))
+    .limit(PAGE_SIZE + 1)
+  return toPage(rows)
+}
+
+const selectDeletedEntries = (tx: Tx, condition: SQL | undefined) =>
+  tx
     .select({
       ...getTableColumns(entries),
       shares: sharesOfEntry,
@@ -229,10 +236,31 @@ export async function listDeletedEntries(tx: Tx, after: Cursor | undefined): Pro
     )
     .leftJoin(memberships, eq(memberships.id, entryHistory.actorId))
     .leftJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(entries.householdId, currentHousehold), isNotNull(entries.deletedAt), older))
-    .orderBy(desc(entries.deletedAt), desc(entries.seq))
-    .limit(PAGE_SIZE + 1)
-  return toPage(rows)
+    .where(and(eq(entries.householdId, currentHousehold), isNotNull(entries.deletedAt), condition))
+
+/**
+ * One entry as the lists show it. Whoever moved out only finds what is part of their own open
+ * settlements. `status` is the one of `me`.
+ */
+export async function showEntry(
+  tx: Tx,
+  me: Membership,
+  status: MemberStatus,
+  id: string,
+): Promise<StoredEntry | DeletedEntry> {
+  if (status !== 'active') {
+    const own = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(eq(memberships.householdId, currentHousehold), eq(memberships.userId, me.userId), isNull(memberships.closedAt)),
+      )
+    const entry = await getEntry(tx, id)
+    if (entry.deletedAt || !own.some((membership) => participants(entry).includes(membership.id))) throw notFound()
+    return entry
+  }
+  const [deleted] = await selectDeletedEntries(tx, eq(entries.id, id))
+  return deleted ?? getEntry(tx, id)
 }
 
 /** Changes and deletion of an entry, oldest first. Also for deleted entries. */

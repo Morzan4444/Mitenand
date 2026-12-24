@@ -299,6 +299,32 @@ describe('Pausieren und fortsetzen', () => {
     expect(await wg.dates()).toEqual(['2027-01-31'])
   })
 
+  test('Ändern und Fortsetzen in einem Aufruf: neuer Inhalt für die ausgelassenen Termine', async () => {
+    const wg = await pausedSinceJanuary()
+    const changed = await wg.ok('PATCH', wg.path, { payerId: wg.id.Caro, amount: 6000, resume: {} })
+    expect(changed).toMatchObject({ amount: 6000, pausedReason: null, nextDueOn: '2027-03-31' })
+    expect((await wg.rows()).map(({ date, amount }) => [date, amount])).toEqual([['2027-01-31', 6000], ['2027-02-28', 6000]])
+    // Repeating it, because the answer got lost, books nothing twice.
+    expect(await wg.ok('PATCH', wg.path, { payerId: wg.id.Caro, amount: 6000, resume: {} })).toEqual(changed)
+    expect(await wg.rows()).toHaveLength(2)
+  })
+
+  test('geht das Fortsetzen nicht, bleibt auch der Inhalt unverändert', async () => {
+    const wg = await pausedSinceJanuary()
+    const before = await wg.list()
+    const split = { mode: 'equal', memberIds: [wg.id.Ben] }
+    for (const changes of [{ amount: 6000 }, { amount: 6000, payerId: wg.id.Caro, split }]) {
+      expect((await wg.call('PATCH', wg.path, { ...changes, resume: {} })).statusCode).toBe(409)
+      expect(await wg.list()).toEqual(before)
+    }
+    expect(await wg.dates()).toEqual([])
+    // With the old amount and without the missed dates.
+    t.setNow(noon('2027-03-31'))
+    const resumed = await wg.ok('PATCH', wg.path, { amount: 9000, payerId: wg.id.Caro, resume: { skipMissed: true } })
+    expect(resumed).toMatchObject({ amount: 9000, pausedReason: null })
+    expect((await wg.rows()).map(({ date, amount }) => [date, amount])).toEqual([['2027-03-31', 9000]])
+  })
+
   test('resume ohne Pause ändert nichts, auch gleichzeitig', async () => {
     const wg = await pausedSinceJanuary()
     await wg.ok('PATCH', wg.path, { payerId: wg.id.Caro })
