@@ -15,7 +15,8 @@ export function AccountPage() {
   const rename = useMutation({
     mutationFn: (name: string) => call(client.PATCH('/api/v1/me', { body: { name } })),
     onSuccess: (user) => {
-      queryClient.setQueryData(meQuery.queryKey, user)
+      // Somebody else may have signed in while the answer was on its way.
+      queryClient.setQueryData(meQuery.queryKey, (me) => (me?.id === user.id ? user : me))
       // The lists of members contain the name as well.
       return queryClient.invalidateQueries({ queryKey: ['household'] })
     },
