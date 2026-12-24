@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
 import { call, client, hasCode } from '../../api/client'
-import { meQuery } from '../../api/queries'
+import { signOut } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Form, SubmitButton } from '../../components/Form'
 import { Page } from '../../components/Page'
@@ -11,13 +11,18 @@ import { useLinkParams } from './useLinkParams'
 
 export function ResetPage() {
   const token = useLinkParams().get('token')
+  // Another link in the same tab starts from the beginning.
+  return <Reset key={token} token={token} />
+}
+
+function Reset({ token }: { token: string | null }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const reset = useMutation({
     mutationFn: (body: { token: string; password: string }) => call(client.POST('/api/v1/auth/reset', { body })),
-    onSuccess: () => {
+    onSuccess: async () => {
       // The server has ended all sessions, including one in this browser.
-      queryClient.setQueryData(meQuery.queryKey, null)
+      await signOut(queryClient)
       return navigate('/login', { replace: true, state: { passwordReset: true } })
     },
   })
@@ -32,7 +37,7 @@ export function ResetPage() {
   }
   return (
     <Page title={t('reset.title')} lead={t('reset.lead')}>
-      <Form key={token} onSubmit={({ password = '' }) => reset.mutate({ token, password })}>
+      <Form onSubmit={({ password = '' }) => reset.mutate({ token, password })}>
         <NewPasswordField label={t('field.newPassword')} />
         <ErrorNotice error={reset.error} />
         <SubmitButton pending={reset.isPending}>{t('reset.submit')}</SubmitButton>

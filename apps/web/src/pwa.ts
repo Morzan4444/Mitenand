@@ -7,9 +7,11 @@ export function registerServiceWorker(): void {
   // Missing without HTTPS, for example on a home server in the local network.
   const { serviceWorker } = navigator
   if (!serviceWorker) return
-  const updating = serviceWorker.controller !== null
+  // The very first service worker belongs to the version that is already running.
+  let hadController = serviceWorker.controller !== null
   serviceWorker.addEventListener('controllerchange', () => {
-    newVersionReady = updating
+    newVersionReady = hadController
+    hadController = true
   })
   void serviceWorker.register('/sw.js').then((registration) => {
     // An installed app can stay open for weeks, so look for a new version whenever it comes back.

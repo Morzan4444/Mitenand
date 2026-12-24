@@ -12,6 +12,11 @@ import './styles/layout.css'
 
 if (import.meta.env.PROD) registerServiceWorker()
 
+// "Back" can bring a page back as it was when it was left, perhaps by another person.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) window.location.reload()
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={createQueryClient()}>

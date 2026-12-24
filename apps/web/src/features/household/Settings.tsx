@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { call, client } from '../../api/client'
 import { storeHousehold, type Household } from '../../api/queries'
+import { changedFields } from '../../changedFields'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { NAME_RULES, SelectField, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -29,15 +31,27 @@ export function Settings({ household }: { household: Household }) {
   )
 }
 
+type Values = Pick<Household, 'name' | 'currency' | 'timezone'>
+
 function SettingsForm({ household }: { household: Household }) {
   const queryClient = useQueryClient()
+  // What the fields showed at first or after the last save, whatever others change meanwhile.
+  const [saved, setSaved] = useState<Values>({
+    name: household.name,
+    currency: household.currency,
+    timezone: household.timezone,
+  })
   const update = useMutation({
-    mutationFn: (body: Pick<Household, 'name' | 'currency' | 'timezone'>) =>
-      call(client.PATCH('/api/v1/households/{hid}', { params: { path: { hid: household.id } }, body })),
-    onSuccess: (changed) => storeHousehold(queryClient, changed),
+    mutationFn: async (values: Values) => {
+      const body = changedFields(saved, values)
+      if (Object.keys(body).length === 0) return
+      const path = { hid: household.id }
+      storeHousehold(queryClient, await call(client.PATCH('/api/v1/households/{hid}', { params: { path }, body })))
+    },
+    onSuccess: (_, values) => setSaved(values),
   })
   // The server also accepts older names, which the browser does not list.
-  const timezones = new Set([household.timezone, ...Intl.supportedValuesOf('timeZone')])
+  const timezones = new Set([saved.timezone, ...Intl.supportedValuesOf('timeZone')])
   return (
     <Form
       onSubmit={({ name = '', currency, timezone = '' }) =>
@@ -48,14 +62,14 @@ function SettingsForm({ household }: { household: Household }) {
         label={t('settings.name')}
         name="name"
         autoComplete="off"
-        defaultValue={household.name}
+        defaultValue={saved.name}
         onChange={update.reset}
         {...NAME_RULES}
       />
       <SelectField
         label={t('settings.currency')}
         name="currency"
-        defaultValue={household.currency}
+        defaultValue={saved.currency}
         onChange={update.reset}
       >
         {CURRENCIES.map((currency) => (
@@ -65,7 +79,7 @@ function SettingsForm({ household }: { household: Household }) {
       <SelectField
         label={t('settings.timezone')}
         name="timezone"
-        defaultValue={household.timezone}
+        defaultValue={saved.timezone}
         onChange={update.reset}
       >
         {[...timezones].sort().map((timezone) => (
