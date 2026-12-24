@@ -1,0 +1,587 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile, mkdir } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
+import sharp from 'sharp'
+import { createSession } from '../src/auth/sessions.js'
+import { households, memberships, receipts } from '../src/db/schema.js'
+import { removeOrphanedFiles } from '../src/receipts/store.js'
+import { createHousehold, createTestApp, createUser } from './helpers.js'
+
+const MB = 1024 * 1024
+const START = new Date('2027-01-10T12:00:00Z')
+const TODAY = '2027-01-10'
+
+let t: Awaited<ReturnType<typeof createTestApp>>
+let uploadDir: string
+
+beforeAll(async () => {
+  uploadDir = await mkdtemp(join(tmpdir(), 'receipts-'))
+  t = await createTestApp({ now: START, env: { UPLOAD_DIR: uploadDir } })
+})
+afterAll(async () => {
+  await t?.close()
+  await rm(uploadDir, { recursive: true })
+})
+beforeEach(() => {
+  t.setNow(START)
+  t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 250
+})
+
+type Name = 'Anna' | 'Ben' | 'Caro'
+
+/** Left half red, right half blue. */
+const picture = (width = 60, height = 40) =>
+  sharp({ create: { width, height, channels: 3, background: 'red' } }).composite([
+    { input: { create: { width: width / 2, height, channels: 3, background: 'blue' } }, left: width / 2, top: 0 },
+  ])
+
+/** Hardly compressible, so that the stored file has a noticeable size. */
+const noise = () =>
+  sharp(randomBytes(300 * 300 * 3), { raw: { width: 300, height: 300, channels: 3 } })
+    .png()
+    .toBuffer()
+
+async function multipart(file: Buffer, { name = 'beleg.jpg', type = 'image/jpeg' } = {}) {
+  const form = new FormData()
+  form.append('file', new Blob([new Uint8Array(file)], { type }), name)
+  const encoded = new Response(form)
+  return {
+    headers: { 'content-type': encoded.headers.get('content-type')! },
+    payload: Buffer.from(await encoded.arrayBuffer()),
+  }
+}
+
+async function setUp() {
+  const { householdId, members } = await createHousehold(t.app, ['Anna', 'Ben', 'Caro'])
+  await t.db.update(memberships).set({ joinedOn: '2027-01-01' }).where(eq(memberships.householdId, householdId))
+  const base = `/api/v1/households/${householdId}`
+  const call = (method: 'GET' | 'POST' | 'DELETE', path: string, as: Name = 'Anna', payload?: object) =>
+    t.app.inject({ method, url: base + path, headers: members[as].headers, ...(payload && { payload }) })
+  const add = async (path: string, payload: object) => {
+    const id = randomUUID()
+    const res = await call('POST', path, 'Anna', { id, date: TODAY, amount: 100, ...payload })
+    expect(res.statusCode).toBe(201)
+    return id
+  }
+  const payerId = members.Anna.membershipId
+  const memberIds = [payerId, members.Ben.membershipId]
+  const addExpense = () => add('/expenses', { description: 'Einkauf', payerId, split: { mode: 'equal', memberIds } })
+  const upload = async (
+    entryId: string,
+    file: Buffer,
+    { as = 'Anna', id = randomUUID(), ...part }: { as?: Name; id?: string; name?: string; type?: string } = {},
+  ) => {
+    const { headers, payload } = await multipart(file, part)
+    return t.app.inject({
+      method: 'POST',
+      url: `${base}/entries/${entryId}/receipts?id=${id}`,
+      headers: { ...members[as].headers, ...headers },
+      payload,
+    })
+  }
+  return {
+    householdId,
+    members,
+    base,
+    call,
+    addExpense,
+    addPayment: () => add('/payments', { payerId, toId: members.Ben.membershipId }),
+    upload,
+    async uploaded(entryId: string, as: Name = 'Anna') {
+      const res = await upload(entryId, await picture().jpeg().toBuffer(), { as })
+      expect([res.statusCode, res.body]).toEqual([201, expect.any(String)])
+      return res.json().id as string
+    },
+    /** Pretends that so many bytes are in use already. */
+    async occupy(entryId: string, bytes: number) {
+      const createdBy = members.Anna.membershipId
+      const row = { id: randomUUID(), householdId, entryId, fileId: randomUUID(), bytes, createdBy, createdAt: START }
+      await t.db.insert(receipts).values(row)
+    },
+    rows: () => t.db.select().from(receipts).where(eq(receipts.householdId, householdId)),
+    files: () => readdir(join(uploadDir, householdId)).catch(() => []),
+    leave: (name: Name, closedAt: Date | null) =>
+      t.db
+        .update(memberships)
+        .set({ leftOn: '2027-01-09', closedAt })
+        .where(eq(memberships.id, members[name].membershipId)),
+  }
+}
+
+type Household = Awaited<ReturnType<typeof setUp>>
+type Response_ = Awaited<ReturnType<Household['call']>>
+const code = (res: Response_) => [res.statusCode, res.json().error?.code]
+
+async function expectNothingStored(wg: Household) {
+  expect(await wg.rows()).toEqual([])
+  expect(await wg.files()).toEqual([])
+}
+
+describe('Hochladen', () => {
+  test('JPEG mit Standort und Drehung: verkleinertes, gedrehtes WebP ohne Metadaten', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const original = await picture(3000, 1000)
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .withExifMerge({ IFD0: { Make: 'Testkamera' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '47/1 22/1 0/1' } })
+      .toBuffer()
+    const before = await sharp(original).metadata()
+    expect(before).toMatchObject({ format: 'jpeg', width: 3000, height: 1000, orientation: 6 })
+    expect(before.exif?.includes('Testkamera')).toBe(true)
+
+    const id = randomUUID()
+    const res = await wg.upload(entryId, original, { id })
+    expect([res.statusCode, res.json()]).toEqual([
+      201,
+      { id, entryId, createdBy: wg.members.Anna.membershipId, createdAt: START.toISOString() },
+    ])
+
+    const photo = await wg.call('GET', `/receipts/${id}`, 'Ben')
+    expect(photo.statusCode).toBe(200)
+    expect(photo.headers).toMatchObject({
+      'content-type': 'image/webp',
+      'content-length': String(photo.rawPayload.length),
+      'x-content-type-options': 'nosniff',
+      'content-disposition': 'inline',
+    })
+    expect(photo.headers['cache-control']).toMatch(/^private, max-age=\d+, immutable$/)
+    const after = await sharp(photo.rawPayload).metadata()
+    expect(after).toMatchObject({ format: 'webp', width: 667, height: 2000 })
+    for (const key of ['exif', 'xmp', 'iptc', 'icc', 'orientation'] as const) expect(after[key]).toBeUndefined()
+    // Turned clockwise, the left side is on top.
+    const { data } = await sharp(photo.rawPayload).raw().toBuffer({ resolveWithObject: true })
+    expect(data[0]).toBeGreaterThan(200)
+    expect(data.at(-1)).toBeGreaterThan(200)
+
+    const [row] = await wg.rows()
+    expect(row?.bytes).toBe(photo.rawPayload.length)
+    // The name on disk is not the id that the client chose.
+    expect(row?.fileId).not.toBe(id)
+    expect(await wg.files()).toEqual([`${row?.fileId}.webp`])
+  })
+
+  test.each([
+    ['PNG', () => picture().png().toBuffer()],
+    ['WebP', () => picture().webp().toBuffer()],
+  ])('%s unter falschem Namen und Typ wird am Inhalt erkannt; Kleines wird nicht vergrössert', async (_, create) => {
+    const wg = await setUp()
+    const id = randomUUID()
+    const res = await wg.upload(await wg.addExpense(), await create(), { id, name: '../../a.txt', type: 'text/html' })
+    expect(res.statusCode).toBe(201)
+    const photo = await wg.call('GET', `/receipts/${id}`)
+    expect(photo.headers['content-type']).toBe('image/webp')
+    expect(await sharp(photo.rawPayload).metadata()).toMatchObject({ format: 'webp', width: 60, height: 40 })
+  })
+
+  test('von einem bewegten Bild bleibt das erste', async () => {
+    const wg = await setUp()
+    const frames = await Promise.all(['red', 'blue'].map((background) =>
+      sharp({ create: { width: 20, height: 20, channels: 3, background } }).png().toBuffer()))
+    const animated = await sharp(frames, { join: { animated: true } }).webp().toBuffer()
+    expect((await sharp(animated).metadata()).pages).toBe(2)
+    const id = randomUUID()
+    expect((await wg.upload(await wg.addExpense(), animated, { id })).statusCode).toBe(201)
+    const photo = (await wg.call('GET', `/receipts/${id}`)).rawPayload
+    const meta = await sharp(photo).metadata()
+    expect([meta.width, meta.height, meta.pages ?? 1]).toEqual([20, 20, 1])
+    expect((await sharp(photo).raw().toBuffer())[0]).toBeGreaterThan(200)
+  })
+
+  const heic = Buffer.concat([
+    Buffer.from([0, 0, 0, 24]),
+    Buffer.from('ftypheic\0\0\0\0mif1heic'),
+    randomBytes(200),
+  ])
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>')
+  test.each<[string, () => Promise<Buffer> | Buffer]>([
+    ['Textdatei mit Endung .jpg', () => Buffer.from('kein Bild')],
+    ['leere Datei', () => Buffer.alloc(0)],
+    ['HEIC', () => heic],
+    ['AVIF', () => picture().avif().toBuffer()],
+    ['SVG', () => svg],
+    ['GIF', () => picture().gif().toBuffer()],
+    ['TIFF', () => picture().tiff().toBuffer()],
+    ['abgeschnittenes JPEG', async () => (await picture(800, 800).jpeg().toBuffer()).subarray(0, 1500)],
+    ['genau 10 MB, aber kein Bild', () => Buffer.alloc(10 * MB, 'x')],
+  ])('%s: 415', async (_, create) => {
+    const wg = await setUp()
+    expect(code(await wg.upload(await wg.addExpense(), await create()))).toEqual([415, 'UNSUPPORTED_IMAGE'])
+    await expectNothingStored(wg)
+  })
+
+  test.each([
+    ['ein Byte über 10 MB', 10 * MB + 1],
+    ['weit über 10 MB', 12 * MB],
+  ])('%s: 413', async (_, size) => {
+    const wg = await setUp()
+    expect(code(await wg.upload(await wg.addExpense(), Buffer.alloc(size)))).toEqual([413, 'PAYLOAD_TOO_LARGE'])
+    await expectNothingStored(wg)
+  })
+
+  test('über 50 Megapixel: 400', async () => {
+    const wg = await setUp()
+    const huge = await sharp({ create: { width: 10_000, height: 5_001, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    expect(huge.length).toBeLessThan(MB)
+    expect(code(await wg.upload(await wg.addExpense(), huge))).toEqual([400, 'IMAGE_TOO_LARGE'])
+    await expectNothingStored(wg)
+  })
+
+  test('ohne Datei: 400; ohne Formular: 415; ohne ID: 400', async () => {
+    const wg = await setUp()
+    const url = `${wg.base}/entries/${await wg.addExpense()}/receipts`
+    const { headers } = wg.members.Anna
+    const form = new FormData()
+    form.append('note', 'x')
+    const encoded = new Response(form)
+    const fieldOnly = await t.app.inject({
+      method: 'POST',
+      url: `${url}?id=${randomUUID()}`,
+      headers: { ...headers, 'content-type': encoded.headers.get('content-type')! },
+      payload: Buffer.from(await encoded.arrayBuffer()),
+    })
+    expect(code(fieldOnly)).toEqual([400, 'FILE_MISSING'])
+    const json = await t.app.inject({ method: 'POST', url: `${url}?id=${randomUUID()}`, headers, payload: {} })
+    expect(code(json)).toEqual([415, 'UNSUPPORTED_MEDIA_TYPE'])
+    const part = await multipart(await picture().png().toBuffer())
+    const withoutId = await t.app.inject({
+      method: 'POST',
+      url,
+      headers: { ...headers, ...part.headers },
+      payload: part.payload,
+    })
+    expect(code(withoutId)).toEqual([400, 'VALIDATION_ERROR'])
+    await expectNothingStored(wg)
+  })
+
+  test('eine endlose Anfrage wird abgebrochen und hinterlässt nichts', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    if (!t.app.server.listening) await t.app.listen({ port: 0, host: '127.0.0.1' })
+    const req = httpRequest({
+      port: (t.app.server.address() as AddressInfo).port,
+      method: 'POST',
+      path: `${wg.base}/entries/${entryId}/receipts?id=${randomUUID()}`,
+      headers: { ...wg.members.Anna.headers, 'content-type': 'multipart/form-data; boundary=x' },
+    })
+    let sent = 0
+    const closed = new Promise<void>((resolve) => req.on('close', resolve))
+    req.on('error', () => {})
+    req.write('--x\r\ncontent-disposition: form-data; name="file"; filename="a.jpg"\r\n\r\n')
+    const chunk = Buffer.alloc(256 * 1024)
+    while (!req.destroyed && sent < 200 * MB) {
+      sent += chunk.length
+      if (!req.write(chunk)) await Promise.race([once(req, 'drain').catch(() => {}), closed])
+    }
+    expect(req.destroyed).toBe(true)
+    await closed
+    await vi.waitFor(() => expectNothingStored(wg))
+  })
+
+  test('eine Wiederholung legt kein zweites Foto an, auch nicht gleichzeitig', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const id = randomUUID()
+    const image = await picture().jpeg().toBuffer()
+    const both = await Promise.all([wg.upload(entryId, image, { id }), wg.upload(entryId, image, { id })])
+    expect(both.map((res) => res.statusCode).sort()).toEqual([200, 201])
+    const again = await wg.upload(entryId, image, { id: id.toUpperCase() })
+    expect([again.statusCode, again.json()]).toEqual([200, both[0].json()])
+    expect(await wg.rows()).toHaveLength(1)
+    expect(await wg.files()).toHaveLength(1)
+
+    expect(code(await wg.upload(await wg.addExpense(), image, { id }))).toEqual([409, 'ID_IN_USE'])
+    expect(code(await wg.upload(entryId, image, { id, as: 'Ben' }))).toEqual([409, 'ID_IN_USE'])
+    expect(await wg.files()).toHaveLength(1)
+  })
+
+  test('Hochladen und Löschen gelten als Aktivität', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const activity = async () =>
+      (await t.db.select().from(households).where(eq(households.id, wg.householdId)))[0]?.lastActivityAt
+    const at = (hour: number) => new Date(`2027-01-10T${hour}:00:00Z`)
+    t.setNow(at(13))
+    const id = await wg.uploaded(entryId)
+    expect(await activity()).toEqual(at(13))
+    t.setNow(at(14))
+    await wg.call('DELETE', `/receipts/${id}`)
+    expect(await activity()).toEqual(at(14))
+  })
+
+  test('scheitert die Datenbank, bleibt keine Datei zurück', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    await t.db.$client.query(`
+      create function fail_receipt() returns trigger language plpgsql as $$ begin raise exception 'kaputt'; end $$;
+      create constraint trigger fail_receipt after insert on receipts
+        deferrable initially deferred for each row execute function fail_receipt()`)
+    try {
+      expect((await wg.upload(entryId, await picture().jpeg().toBuffer())).statusCode).toBe(500)
+    } finally {
+      await t.db.$client.query('drop trigger fail_receipt on receipts; drop function fail_receipt()')
+    }
+    await expectNothingStored(wg)
+  })
+})
+
+describe('Grenzen', () => {
+  test('ist das Kontingent aufgebraucht: 409, aber Ausgaben ohne Foto gehen weiterhin', async () => {
+    t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 1
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    await wg.occupy(entryId, MB - 10)
+    expect(code(await wg.upload(entryId, await noise()))).toEqual([409, 'LIMIT_REACHED'])
+    expect(await wg.files()).toEqual([])
+    await wg.addExpense()
+
+    // Another household has its own quota, and 0 turns it off.
+    const other = await setUp()
+    await other.uploaded(await other.addExpense())
+    t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 0
+    expect((await wg.upload(entryId, await noise())).statusCode).toBe(201)
+  })
+
+  test('zwei gleichzeitige Uploads überschreiten das Kontingent nicht', async () => {
+    t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 1
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const image = await noise()
+    expect((await wg.upload(entryId, image)).statusCode).toBe(201)
+    const { bytes } = (await wg.rows())[0]!
+    await wg.occupy(entryId, MB - bytes - Math.floor(bytes * 1.5))
+    // Holds both back until each has its photo ready, so that they really meet at the end.
+    const results = await t.db.transaction(async (tx) => {
+      await tx.select().from(households).where(eq(households.id, wg.householdId)).for('update')
+      const both = [wg.upload(entryId, image), wg.upload(entryId, image)]
+      await vi.waitFor(async () => {
+        expect((await wg.files()).filter((name) => name.endsWith('.webp'))).toHaveLength(3)
+      })
+      return both
+    })
+    const codes = (await Promise.all(results)).map(code)
+    expect(codes).toEqual(expect.arrayContaining([[409, 'LIMIT_REACHED'], [201, undefined]]))
+    expect((await wg.rows()).reduce((sum, row) => sum + row.bytes, 0)).toBeLessThanOrEqual(MB)
+    expect(await wg.files()).toHaveLength(2)
+  })
+
+  test('höchstens zehn Fotos pro Ausgabe, auch gleichzeitig', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    for (let i = 0; i < 9; i++) await wg.occupy(entryId, 1)
+    const image = await picture().jpeg().toBuffer()
+    const results = await Promise.all([wg.upload(entryId, image), wg.upload(entryId, image)])
+    expect(results.map(code)).toEqual(expect.arrayContaining([[409, 'TOO_MANY_RECEIPTS'], [201, undefined]]))
+    expect(await wg.files()).toHaveLength(1)
+    await wg.uploaded(await wg.addExpense())
+  })
+
+  test('mehr als zehn gleichzeitige Uploads einer Person: 429, danach geht es wieder', async () => {
+    const wg = await setUp()
+    const image = await picture().jpeg().toBuffer()
+    const entries = await Promise.all(Array.from({ length: 20 }, () => wg.addExpense()))
+    const results = await Promise.all(entries.map((entryId) => wg.upload(entryId, image)))
+    const statuses = results.map((res) => res.statusCode)
+    expect(new Set(statuses)).toEqual(new Set([201, 429]))
+    expect(await wg.files()).toHaveLength(statuses.filter((status) => status === 201).length)
+    await wg.uploaded(entries[0]!)
+  })
+})
+
+describe('Berechtigungen', () => {
+  test('Fremde: 404, und nichts wird gespeichert', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const { headers } = await createUser(t.app, 'Fremde')
+    const part = await multipart(await picture().jpeg().toBuffer())
+    const url = `${wg.base}/entries/${entryId}/receipts?id=${randomUUID()}`
+    const upload = await t.app.inject({ method: 'POST', url, headers: { ...headers, ...part.headers }, payload: part.payload })
+    expect(code(upload)).toEqual([404, 'NOT_FOUND'])
+    await expectNothingStored(wg)
+
+    const id = await wg.uploaded(entryId)
+    for (const method of ['GET', 'DELETE'] as const) {
+      const res = await t.app.inject({ method, url: `${wg.base}/receipts/${id}`, headers })
+      expect(code(res)).toEqual([404, 'NOT_FOUND'])
+      expect(res.headers['cache-control']).toBeUndefined()
+    }
+    expect(await wg.files()).toHaveLength(1)
+  })
+
+  test('über die eigene WG ist nichts aus einer anderen erreichbar', async () => {
+    const [own, other] = [await setUp(), await setUp()]
+    const entryId = await other.addExpense()
+    const id = await other.uploaded(entryId)
+    expect(code(await own.call('GET', `/receipts/${id}`))).toEqual([404, 'NOT_FOUND'])
+    expect(code(await own.call('DELETE', `/receipts/${id}`))).toEqual([404, 'NOT_FOUND'])
+    expect(code(await own.upload(entryId, await noise()))).toEqual([404, 'NOT_FOUND'])
+    await expectNothingStored(own)
+    // The same id may exist in both, and nothing gives that away.
+    expect((await own.upload(await own.addExpense(), await noise(), { id })).statusCode).toBe(201)
+    expect(await other.files()).toHaveLength(1)
+  })
+
+  test.each<[string, Record<string, string>, number]>([
+    ['eigenem', { origin: 'http://localhost:3000' }, 201],
+    ['fremdem', { origin: 'https://evil.example' }, 403],
+    ['fehlendem', {}, 403],
+  ])('Hochladen mit Cookie und %s Origin', async (_, origin, status) => {
+    const wg = await setUp()
+    const token = await createSession(t.db, wg.members.Anna.userId, START)
+    const part = await multipart(await picture().jpeg().toBuffer())
+    const res = await t.app.inject({
+      method: 'POST',
+      url: `${wg.base}/entries/${await wg.addExpense()}/receipts?id=${randomUUID()}`,
+      headers: { cookie: `wg_session=${token}`, ...origin, ...part.headers },
+      payload: part.payload,
+    })
+    expect(res.statusCode).toBe(status)
+    expect(await wg.files()).toHaveLength(status === 201 ? 1 : 0)
+  })
+
+  test('Ausgezogene dürfen weder ansehen noch hochladen', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const id = await wg.uploaded(entryId, 'Ben')
+    await wg.leave('Ben', null)
+    expect(code(await wg.call('GET', `/receipts/${id}`, 'Ben'))).toEqual([403, 'MOVED_OUT'])
+    expect(code(await wg.call('DELETE', `/receipts/${id}`, 'Ben'))).toEqual([403, 'MOVED_OUT'])
+    expect(code(await wg.upload(entryId, await noise(), { as: 'Ben' }))).toEqual([403, 'MOVED_OUT'])
+    expect(await wg.files()).toHaveLength(1)
+  })
+
+  test('löschen dürfen Admins und wer das Foto hochgeladen hat', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const [first, second] = [await wg.uploaded(entryId, 'Ben'), await wg.uploaded(entryId, 'Ben')]
+    expect(code(await wg.call('DELETE', `/receipts/${first}`, 'Caro'))).toEqual([403, 'NOT_ALLOWED'])
+    expect(await wg.files()).toHaveLength(2)
+    expect((await wg.call('DELETE', `/receipts/${first}`, 'Ben')).statusCode).toBe(204)
+    expect(await wg.files()).toHaveLength(1)
+    expect((await wg.call('DELETE', `/receipts/${second}`, 'Anna')).statusCode).toBe(204)
+    await expectNothingStored(wg)
+    expect(code(await wg.call('DELETE', `/receipts/${second}`))).toEqual([404, 'NOT_FOUND'])
+    expect(code(await wg.call('GET', `/receipts/${second}`))).toEqual([404, 'NOT_FOUND'])
+  })
+
+  test('mit einer abgeschlossenen Person ist nur noch Ansehen möglich', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const id = await wg.uploaded(entryId)
+    await wg.leave('Ben', START)
+    expect(code(await wg.upload(entryId, await noise()))).toEqual([409, 'ENTRY_LOCKED'])
+    expect(code(await wg.call('DELETE', `/receipts/${id}`))).toEqual([409, 'ENTRY_LOCKED'])
+    expect((await wg.call('GET', `/receipts/${id}`)).statusCode).toBe(200)
+    expect(await wg.files()).toHaveLength(1)
+  })
+})
+
+describe('Zusammenspiel mit Buchungen', () => {
+  test('nur bestehende Ausgaben nehmen Fotos an', async () => {
+    const wg = await setUp()
+    const image = await noise()
+    expect(code(await wg.upload(await wg.addPayment(), image))).toEqual([409, 'NOT_AN_EXPENSE'])
+    expect(code(await wg.upload(randomUUID(), image))).toEqual([404, 'NOT_FOUND'])
+    const deleted = await wg.addExpense()
+    await wg.call('DELETE', `/entries/${deleted}?version=1`)
+    expect(code(await wg.upload(deleted, image))).toEqual([404, 'NOT_FOUND'])
+    await expectNothingStored(wg)
+  })
+
+  test('die Liste der Buchungen nennt die Fotos in der Reihenfolge des Hochladens', async () => {
+    const wg = await setUp()
+    const [withPhotos, without] = [await wg.addExpense(), await wg.addExpense()]
+    const first = await wg.uploaded(withPhotos)
+    t.setNow(new Date(START.getTime() + 1000))
+    const second = await wg.uploaded(withPhotos)
+    const { entries } = (await wg.call('GET', '/entries')).json()
+    const ids = Object.fromEntries(entries.map((e: { id: string; receiptIds: string[] }) => [e.id, e.receiptIds]))
+    expect(ids).toEqual({ [withPhotos]: [first, second], [without]: [] })
+  })
+
+  test('eine Ausgabe löschen entfernt Dateien und Zeilen, eine abgelehnte Löschung nichts', async () => {
+    const wg = await setUp()
+    const [entryId, other] = [await wg.addExpense(), await wg.addExpense()]
+    await wg.uploaded(entryId)
+    await wg.uploaded(entryId)
+    const kept = await wg.uploaded(other)
+    expect((await wg.call('DELETE', `/entries/${entryId}?version=2`)).statusCode).toBe(409)
+    expect(await wg.files()).toHaveLength(3)
+    expect((await wg.call('DELETE', `/entries/${entryId}?version=1`)).statusCode).toBe(204)
+    const rows = await wg.rows()
+    expect(rows.map((row) => row.id)).toEqual([kept])
+    expect(await wg.files()).toEqual([`${rows[0]?.fileId}.webp`])
+  })
+
+  test('fehlt die Datei, antwortet der Abruf mit 404 und ohne Zwischenspeichern', async () => {
+    const wg = await setUp()
+    const id = await wg.uploaded(await wg.addExpense())
+    await rm(join(uploadDir, wg.householdId), { recursive: true })
+    const res = await wg.call('GET', `/receipts/${id}`)
+    expect(code(res)).toEqual([404, 'NOT_FOUND'])
+    expect(res.headers['cache-control']).toBeUndefined()
+    // Deleting still works.
+    expect((await wg.call('DELETE', `/receipts/${id}`)).statusCode).toBe(204)
+  })
+
+  test('mit der WG verschwinden die Zeilen', async () => {
+    const wg = await setUp()
+    await wg.uploaded(await wg.addExpense())
+    await t.db.delete(households).where(eq(households.id, wg.householdId))
+    expect(await wg.rows()).toEqual([])
+  })
+})
+
+describe('removeOrphanedFiles', () => {
+  test('entfernt nur eigene, über eine Stunde alte Dateien ohne Zeile', async () => {
+    await removeOrphanedFiles(t) // What earlier tests left behind.
+    const wg = await setUp()
+    await wg.uploaded(await wg.addExpense())
+    const dir = join(uploadDir, wg.householdId)
+    const put = async (path: string, minutes: number) => {
+      await writeFile(path, 'x')
+      const time = new Date(START.getTime() - minutes * 60_000)
+      await utimes(path, time, time)
+    }
+    const age = async (name: string) => {
+      const time = new Date(START.getTime() - 61 * 60_000)
+      await utimes(join(dir, name), time, time)
+    }
+    const [used] = await wg.files()
+    await age(used!)
+    const [oldPhoto, oldUpload, fresh] = [`${randomUUID()}.webp`, `${randomUUID()}.tmp`, `${randomUUID()}.webp`]
+    await put(join(dir, oldPhoto), 61)
+    await put(join(dir, oldUpload), 61)
+    await put(join(dir, fresh), 59)
+    await put(join(dir, 'notizen.webp'), 61)
+    await put(join(dir, `${randomUUID()}.jpg`), 61)
+    await mkdir(join(uploadDir, 'lost+found'), { recursive: true })
+    await put(join(uploadDir, 'lost+found', oldPhoto), 61)
+    await put(join(uploadDir, oldPhoto), 61)
+    // A link to a directory outside is not followed.
+    const outside = await mkdtemp(join(tmpdir(), 'outside-'))
+    onTestFinished(() => rm(outside, { recursive: true }))
+    await put(join(outside, oldPhoto), 61)
+    await symlink(outside, join(uploadDir, randomUUID()))
+
+    const before = await wg.files()
+    expect(await removeOrphanedFiles(t)).toBe(2)
+    expect(new Set(await wg.files())).toEqual(new Set(before.filter((name) => name !== oldPhoto && name !== oldUpload)))
+    expect(await readdir(join(uploadDir, 'lost+found'))).toEqual([oldPhoto])
+    expect(await readFile(join(uploadDir, oldPhoto), 'utf8')).toBe('x')
+    expect(await readdir(outside)).toEqual([oldPhoto])
+    expect(await removeOrphanedFiles(t)).toBe(0)
+  })
+
+  test('ohne Verzeichnis gibt es nichts zu tun', async () => {
+    const config = { ...t.config, UPLOAD_DIR: join(uploadDir, 'fehlt') }
+    expect(await removeOrphanedFiles({ ...t, config })).toBe(0)
+  })
+})

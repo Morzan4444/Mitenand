@@ -7,13 +7,14 @@ import { AppError, notFound } from '../errors.js'
 import { currentHousehold, isMemberOn, lockHousehold, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { listMembers } from '../households/service.js'
+import { deleteReceiptsOf, type StoredFile } from '../receipts/store.js'
 
 // Everything here runs inside of withHousehold.
 
 const PAGE_SIZE = 50
 
 type EntryRow = typeof entries.$inferSelect
-type StoredEntry = EntryRow & { shares: Share[] }
+type StoredEntry = EntryRow & { shares: Share[]; receiptIds: string[] }
 
 export interface ExpenseContent {
   date: string
@@ -115,7 +116,14 @@ export async function updateEntry(
   return getEntry(tx, entry.id)
 }
 
-export async function deleteEntry(tx: Tx, me: Membership, entryId: string, version: number, now: Date): Promise<void> {
+/** Returns the photos of the entry, whose files must be removed after the commit. */
+export async function deleteEntry(
+  tx: Tx,
+  me: Membership,
+  entryId: string,
+  version: number,
+  now: Date,
+): Promise<StoredFile[]> {
   const household = await lockForWriting(tx, me.id, now)
   const entry = await findForChange(tx, entryId, version)
   if (entry.kind === 'writeOff' && me.role !== 'admin') {
@@ -127,6 +135,7 @@ export async function deleteEntry(tx: Tx, me: Membership, entryId: string, versi
   await tx
     .insert(entryHistory)
     .values({ householdId: household.id, entryId: entry.id, actorId: me.id, at: now, before })
+  return deleteReceiptsOf(tx, entry.id)
 }
 
 /** The position after an entry in the list, as it was when the page was read. */
@@ -240,7 +249,7 @@ async function assertAllowed(tx: Tx, kind: Draft['kind'], content: EntryContent,
 const nextYear = (day: string) => `${Number(day.slice(0, 4)) + 1}${day.slice(4)}`
 
 /** Makes all writing in a household happen one after the other. */
-async function lockForWriting(tx: Tx, actorId: string | null, now: Date): Promise<Household> {
+export async function lockForWriting(tx: Tx, actorId: string | null, now: Date): Promise<Household> {
   const household = await lockHousehold(tx, currentHousehold)
   if (actorId !== null) {
     await tx.update(households).set({ lastActivityAt: now }).where(eq(households.id, household.id))
@@ -257,9 +266,13 @@ const sharesOfEntry = sql<Share[]>`(
   select coalesce(json_agg(json_build_object('memberId', s.member_id, 'amount', s.amount) order by s.member_id), '[]')
   from entry_shares s where s.household_id = entries.household_id and s.entry_id = entries.id)`
 
+const receiptIdsOfEntry = sql<string[]>`(
+  select coalesce(json_agg(r.id order by r.created_at, r.id), '[]')
+  from receipts r where r.household_id = entries.household_id and r.entry_id = entries.id)`
+
 const selectEntries = (tx: Tx, condition: SQL | undefined) =>
   tx
-    .select({ ...getTableColumns(entries), shares: sharesOfEntry })
+    .select({ ...getTableColumns(entries), shares: sharesOfEntry, receiptIds: receiptIdsOfEntry })
     .from(entries)
     .where(and(eq(entries.householdId, currentHousehold), condition))
 
@@ -268,7 +281,7 @@ async function findEntry(tx: Tx, id: string): Promise<StoredEntry | undefined> {
   return entry
 }
 
-async function getEntry(tx: Tx, id: string): Promise<StoredEntry> {
+export async function getEntry(tx: Tx, id: string): Promise<StoredEntry> {
   const entry = await findEntry(tx, id)
   if (!entry) throw notFound()
   return entry
@@ -310,7 +323,7 @@ const contentOf = ({ date, description, amount, payerId, toId, direction, split,
   shares,
 })
 
-const participants = ({ payerId, toId, shares }: Pick<EntryContent, 'payerId' | 'toId' | 'shares'>) => [
+export const participants = ({ payerId, toId, shares }: Pick<EntryContent, 'payerId' | 'toId' | 'shares'>) => [
   payerId,
   ...(toId === null ? [] : [toId]),
   ...shares.map((share) => share.memberId),
