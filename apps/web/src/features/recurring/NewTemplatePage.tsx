@@ -56,6 +56,8 @@ function NewTemplate({ household, members }: { household: Household; members: Me
       void recurringChanged(queryClient, hid)
       return navigate(list, { replace: true })
     },
+    // An earlier attempt may have arrived although its answer got lost.
+    onError: () => recurringChanged(queryClient, hid),
   })
   return (
     <Page title={t('recurring.new')} back={list}>

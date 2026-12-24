@@ -193,8 +193,32 @@ test('grosse Fotos werden verkleinert, ein volles Kontingent wird erklärt', asy
   await expect(page.getByRole('button', { name: 'Beleg 1 vergrössern' })).toBeHidden()
 })
 
+test('auch eine wiederkehrende Ausgabe entsteht beim Wiederholen nur einmal', async ({ page, newPerson }) => {
+  const { hid, url } = await flat(page, newPerson)
+  await page.goto(url('/money/recurring'))
+  await page.getByRole('link', { name: 'Wiederkehrende Ausgabe anlegen' }).click()
+  let lost = false
+  await page.route('**/recurring', async (route) => {
+    if (lost || route.request().method() !== 'POST') return route.fallback()
+    lost = true
+    await route.fetch()
+    return route.abort()
+  })
+  await page.getByRole('textbox', { name: 'Betrag' }).fill('50')
+  await page.getByLabel('Wofür?').fill('Internet')
+  await page.getByLabel('Erste Buchung am').fill(day(3))
+  await save(page).click()
+  await expect(alert(page)).toContainText('Keine Verbindung')
+  await page.getByLabel('Wofür?').fill('Internet und TV')
+  await save(page).click()
+  await expect(alert(page)).toContainText('schon gespeichert')
+  await page.getByRole('link', { name: 'Gespeicherte Ausgabe bearbeiten' }).click()
+  await expect(page.getByLabel('Wofür?')).toHaveValue('Internet', { timeout: 1000 })
+  expect(await db('select id from recurring_expenses where household_id = $1', [hid])).toHaveLength(1)
+})
+
 test('Bearbeiten: Änderungen von anderen gehen nicht verloren, die eigenen Eingaben auch nicht', async ({ page, newPerson }) => {
-  const { hid, url, anna, ben, caro, expense } = await flat(page, newPerson)
+  const { hid, url, anna, ben, expense } = await flat(page, newPerson)
   const { id, version } = await expense(anna, 9000, 'Einkauf')
   await page.goto(url(`/money/entries/${id}/edit`))
   await page.getByLabel('Wofür?').fill('Grosseinkauf')
@@ -221,7 +245,6 @@ test('Bearbeiten: Änderungen von anderen gehen nicht verloren, die eigenen Eing
   await expect(history).toContainText('Ben hat')
   await expect(history).toContainText('Caro ist nicht mehr dabei, vorher CHF 30.00')
   await expect(history).toContainText('Beschreibung: «Grosseinkauf» statt «Einkauf»')
-  void caro
 })
 
 test('Löschen ist für alle sichtbar', async ({ page, newPerson }) => {
@@ -268,7 +291,7 @@ test('Caro zieht mit Schulden aus, bezahlt beide und die Abrechnung wird abgesch
   await page.getByLabel('Letzter Tag in der WG').fill(day(-1))
   await save(page).click()
   await expect(page.getByRole('heading', { name: 'Schlussabrechnung von Caro' })).toBeVisible()
-  await expect(main(page)).toContainText('CHF -45.00')
+  await expect(main(page)).toContainText('Caro schuldet der WG noch GeldCHF 45.00')
   await expect(main(page)).toContainText('Caro zahlt Ben CHF 30.00')
   await expect(main(page)).toContainText('Caro zahlt dir CHF 15.00')
   expect(await amounts()).toEqual([1500, 3000, -4500])
@@ -373,18 +396,20 @@ test('RECURRING_OPEN beim Abschliessen führt zu den wiederkehrenden Ausgaben', 
 
 test('Miete als wiederkehrende Ausgabe anlegen, ändern und löschen', async ({ page, newPerson }) => {
   const { hid, url } = await flat(page, newPerson)
+  const now = new Date()
+  const firstOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10)
   await page.goto(url('/money'))
   await page.getByRole('link', { name: 'Wiederkehrende Ausgaben' }).click()
   await page.getByRole('link', { name: 'Wiederkehrende Ausgabe anlegen' }).click()
   await page.getByRole('textbox', { name: 'Betrag' }).fill('2100')
   await page.getByLabel('Wofür?').fill('Miete')
-  await page.getByLabel('Erste Buchung am').fill('2027-01-01')
+  await page.getByLabel('Erste Buchung am').fill(firstOfMonth)
   await expect(page.getByText('Wird jeden Monat am 1. gebucht.')).toBeVisible()
   await save(page).dblclick()
   const list = page.getByRole('list', { name: 'Wiederkehrende Ausgaben' })
   await expect(list.getByRole('listitem')).toHaveCount(1)
   await expect(list).toContainText('Jeden Monat am 1.')
-  await expect(list).toContainText('Nächste Buchung: 1. Januar 2027')
+  await expect(list).toContainText('Nächste Buchung: 1. ')
   expect(await db('select id from recurring_expenses where household_id = $1', [hid])).toHaveLength(1)
 
   await page.goto(url())

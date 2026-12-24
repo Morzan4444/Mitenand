@@ -1,9 +1,8 @@
-import { formatAmount } from '@wg-app/money'
 import { useId } from 'react'
 import { AmountInput } from '../../components/AmountInput'
 import { Field } from '../../components/Field'
 import { MemberPicker } from '../../components/MemberPicker'
-import { t } from '../../i18n/de'
+import { formatMoney, t } from '../../i18n/de'
 import { isIncluded, readSplit, WEIGHT_PATTERN, weightOf, type SplitDraft, type SplitMode } from './split'
 
 interface Props {
@@ -21,7 +20,7 @@ const modes: SplitMode[] = ['equal', 'weights', 'exact']
 
 export function SplitFields({ people, amount, currency, value, onChange, dynamic }: Props) {
   const { split, shares, rest } = readSplit(value, amount, people)
-  const money = (cents: number) => formatAmount(cents, currency)
+  const money = (cents: number) => formatMoney(cents, currency)
   const shareOf = (id: string) => shares.find(({ memberId }) => memberId === id)?.amount
   const forAll = dynamic && value.chosen === null
 

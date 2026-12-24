@@ -107,16 +107,16 @@ test('der Verlauf nennt jede Änderung mit altem und neuem Wert', () => {
     'Datum: 2. Juli 2026 statt 1. Juli 2026',
     'Bezahlt von: Ben statt Anna',
     'Aufteilung: Feste Beträge statt Gleichmässig',
-    'Anteil von Anna: CHF 4.00 statt CHF 5.00',
-    'Ben ist nicht mehr dabei, vorher CHF 5.00',
-    'Caro ist neu dabei mit CHF 6.00',
+    'Anteil von Anna: CHF\u00a04.00 statt CHF\u00a05.00',
+    'Ben ist nicht mehr dabei, vorher CHF\u00a05.00',
+    'Caro ist neu dabei mit CHF\u00a06.00',
   ])
 })
 
 test('Salden stehen immer auch in Worten', () => {
   const people = new People(members, household)
-  expect(people.balance('a', 500)).toBe('bekommst CHF 5.00')
-  expect(people.balance('b', -500)).toBe('schuldet CHF 5.00')
+  expect(people.balance('a', 500)).toBe('bekommst CHF\u00a05.00')
+  expect(people.balance('b', -500)).toBe('schuldet CHF\u00a05.00')
   expect(people.balance('b', 0)).toBe('ausgeglichen')
 })
 

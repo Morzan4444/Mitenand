@@ -4,7 +4,7 @@ import source from '../src/i18n/de.ts?raw'
 
 test('kein «ß» in den Texten', () => {
   // The comment at the top names the character.
-  expect(source.split('\n').slice(1).join()).not.toContain('ß')
+  expect(source.replace(/^\/\*\*.*$/m, '')).not.toContain('ß')
 })
 
 test('setzt Werte ein und formatiert Tage', () => {

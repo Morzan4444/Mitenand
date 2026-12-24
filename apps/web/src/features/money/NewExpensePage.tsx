@@ -48,6 +48,8 @@ function NewExpense({ household, members }: { household: Household; members: Mem
       setSaved(true)
       void photos.upload(id)
     },
+    // An earlier attempt may have arrived although its answer got lost.
+    onError: () => entriesChanged(queryClient, hid),
   })
 
   const complete = saved && photos.photos.every(({ status }) => status === 'done')

@@ -1,7 +1,6 @@
-import { formatAmount } from '@wg-app/money'
 import type { Balances, Transfer } from '../../api/money'
 import type { Household } from '../../api/queries'
-import { t, type TextKey } from '../../i18n/de'
+import { formatMoney, t, type TextKey } from '../../i18n/de'
 
 /** Texts that exist twice: "….you" for the person themselves and "….other" with a {name}. */
 type PersonalText = {
@@ -25,7 +24,7 @@ export class People {
 
   isMe = (id: string) => id === this.#me
   name = (id: string) => this.#names.get(id) ?? t('people.unknown')
-  money = (cents: number) => formatAmount(cents, this.#currency)
+  money = (cents: number) => formatMoney(cents, this.#currency)
 
   /** For example "Du hast bezahlt" or "Ben hat bezahlt". */
   say(text: PersonalText, id: string, values: Record<string, string> = {}): string {

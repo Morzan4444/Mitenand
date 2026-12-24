@@ -46,7 +46,7 @@ function Details({ household, mid, settlement }: Props) {
     >
       <section className={`own-balance ${direction}`} aria-label={t('settlement.balance')}>
         <p>{direction === 'even' ? t('balance.own.even') : people.say(`settlement.${direction}`, mid)}</p>
-        {balance !== 0 && <p className="money">{people.money(balance)}</p>}
+        {balance !== 0 && <p className="money">{people.money(Math.abs(balance))}</p>}
       </section>
       {status === 'closed' && <p>{t('settlement.closed')}</p>}
       <div className="sections">

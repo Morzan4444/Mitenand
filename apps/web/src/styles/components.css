@@ -335,6 +335,14 @@ a.plate:hover strong {
 
 /* Entries: what on the left, how much on the right, details below */
 
+.plate.entry {
+  align-items: baseline;
+}
+
+.plate.entry > span {
+  grid-column: 1 / -1;
+}
+
 .plate.entry > .money,
 .plate.balance > span {
   grid-area: 1 / 2;
@@ -454,6 +462,12 @@ a.plate:hover strong {
 }
 
 /* Photos */
+
+.button > input[type='file'] {
+  width: 1px;
+  min-height: 0;
+  padding: 0;
+}
 
 .button:has(> input[type='file']:focus-visible) {
   outline: 3px solid var(--shutter);

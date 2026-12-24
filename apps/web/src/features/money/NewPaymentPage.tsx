@@ -30,6 +30,8 @@ export function NewPaymentPage() {
       void entriesChanged(queryClient, hid)
       return navigate(money, { replace: true, state: { saved: true } })
     },
+    // An earlier attempt may have arrived although its answer got lost.
+    onError: () => entriesChanged(queryClient, hid),
   })
   return (
     <Page title={t('payment.new')} lead={t('payment.lead')} back={money}>

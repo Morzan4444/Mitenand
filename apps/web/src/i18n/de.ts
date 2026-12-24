@@ -1,3 +1,5 @@
+import { formatAmount } from '@wg-app/money'
+
 /** All texts of the app. Swiss spelling: never "ß". Placeholders are written as {name}. */
 const de = {
   'app.name': 'WG-App',
@@ -522,6 +524,9 @@ export type TextKey = keyof typeof de
 export function t(key: TextKey, values: Record<string, string> = {}): string {
   return de[key].replace(/\{(\w+)\}/g, (placeholder, name: string) => values[name] ?? placeholder)
 }
+
+/** "CHF 1’234.50", never broken after the currency. */
+export const formatMoney = (cents: number, currency: string) => formatAmount(cents, currency).replace(' ', '\u00a0')
 
 export const hasErrorText = (code: string) => Object.hasOwn(de, `error.${code}`)
 
