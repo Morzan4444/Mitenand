@@ -64,7 +64,7 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const created = await withHousehold(deps, req.household, (tx, me) => createTemplate(tx, me, req.body, deps.now()))
+      const created = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) => createTemplate(tx, me, req.body, deps.now()))
       return reply.status(201).send(created)
     },
   )
@@ -79,14 +79,14 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) =>
-      withHousehold(deps, req.household, (tx, me) => updateTemplate(tx, me, req.params.id, req.body, deps.now())),
+      withHousehold(deps, { ...req.household, lock: true }, (tx, me) => updateTemplate(tx, me, req.params.id, req.body, deps.now())),
   )
 
   app.delete(
     '/recurring/:id',
     { schema: { params: ofTemplate, response: { 204: z.undefined().describe('Vorlage löschen') } } },
     async (req, reply) => {
-      await withHousehold(deps, req.household, (tx, me) => deleteTemplate(tx, me, req.params.id, deps.now()))
+      await withHousehold(deps, { ...req.household, lock: true }, (tx, me) => deleteTemplate(tx, me, req.params.id, deps.now()))
       return reply.status(204).send()
     },
   )
@@ -103,7 +103,7 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req) =>
-      withHousehold(deps, req.household, (tx, me) =>
+      withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
         resumeTemplate(tx, me, req.params.id, req.body?.skipMissed ?? false, deps.now()),
       ),
   )

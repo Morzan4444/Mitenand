@@ -144,3 +144,17 @@ export const recurringExpenses = pgTable('recurring_expenses', {
   pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
   createdBy: uuid('created_by').notNull(),
 })
+
+export const receipts = pgTable(
+  'receipts',
+  {
+    id: uuid('id').notNull(),
+    householdId: uuid('household_id').notNull(),
+    entryId: uuid('entry_id').notNull(),
+    fileId: uuid('file_id').notNull(),
+    bytes: integer('bytes').notNull(),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: instant('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)

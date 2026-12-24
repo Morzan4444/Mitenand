@@ -896,6 +896,8 @@ export interface paths {
                                 /** Format: date-time */
                                 createdAt: string;
                                 deletedAt: string | null;
+                                /** @description Belegfotos, ältestes zuerst */
+                                receiptIds: string[];
                                 /** @description Nur in der Liste der gelöschten Buchungen */
                                 deletedBy?: string | null;
                                 deletedByName?: string | null;
@@ -1022,6 +1024,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1078,6 +1082,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1179,6 +1185,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1235,6 +1243,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1370,6 +1380,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1740,6 +1752,8 @@ export interface paths {
                                 /** Format: date-time */
                                 createdAt: string;
                                 deletedAt: string | null;
+                                /** @description Belegfotos, ältestes zuerst */
+                                receiptIds: string[];
                             }[];
                             /** @description Alle, die darin vorkommen */
                             members: {
@@ -1864,6 +1878,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -1920,6 +1936,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -2035,6 +2053,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -2091,6 +2111,8 @@ export interface paths {
                             /** Format: date-time */
                             createdAt: string;
                             deletedAt: string | null;
+                            /** @description Belegfotos, ältestes zuerst */
+                            receiptIds: string[];
                         };
                     };
                 };
@@ -2145,6 +2167,546 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/households/{hid}/recurring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            description: string;
+                            amount: number;
+                            /** Format: uuid */
+                            payerId: string;
+                            split: {
+                                /** @enum {string} */
+                                mode: "equal";
+                                /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                                memberIds: "all" | string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            };
+                            rhythm: {
+                                /** @enum {string} */
+                                unit: "week" | "month" | "year";
+                                interval: number;
+                            };
+                            startOn: string;
+                            endOn: string | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
+                            nextDueOn: string | null;
+                        }[];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        description: string;
+                        /** @description Betrag in Rappen */
+                        amount: number;
+                        /** Format: uuid */
+                        payerId: string;
+                        split: {
+                            /** @enum {string} */
+                            mode: "equal";
+                            /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                            memberIds: "all" | string[];
+                        } | {
+                            /** @enum {string} */
+                            mode: "weights";
+                            weights: {
+                                /** Format: uuid */
+                                memberId: string;
+                                weight: number;
+                            }[];
+                        } | {
+                            /** @enum {string} */
+                            mode: "exact";
+                            shares: {
+                                /** Format: uuid */
+                                memberId: string;
+                                amount: number;
+                            }[];
+                        };
+                        rhythm: {
+                            /** @enum {string} */
+                            unit: "week" | "month" | "year";
+                            interval: number;
+                        };
+                        /** Format: date */
+                        startOn: string;
+                        /**
+                         * @description Letzter möglicher Termin
+                         * @default null
+                         */
+                        endOn?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            description: string;
+                            amount: number;
+                            /** Format: uuid */
+                            payerId: string;
+                            split: {
+                                /** @enum {string} */
+                                mode: "equal";
+                                /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                                memberIds: "all" | string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            };
+                            rhythm: {
+                                /** @enum {string} */
+                                unit: "week" | "month" | "year";
+                                interval: number;
+                            };
+                            startOn: string;
+                            endOn: string | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
+                            nextDueOn: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/households/{hid}/recurring/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Vorlage löschen */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        description?: string;
+                        /** @description Betrag in Rappen */
+                        amount?: number;
+                        /** Format: uuid */
+                        payerId?: string;
+                        split?: {
+                            /** @enum {string} */
+                            mode: "equal";
+                            /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                            memberIds: "all" | string[];
+                        } | {
+                            /** @enum {string} */
+                            mode: "weights";
+                            weights: {
+                                /** Format: uuid */
+                                memberId: string;
+                                weight: number;
+                            }[];
+                        } | {
+                            /** @enum {string} */
+                            mode: "exact";
+                            shares: {
+                                /** Format: uuid */
+                                memberId: string;
+                                amount: number;
+                            }[];
+                        };
+                        rhythm?: {
+                            /** @enum {string} */
+                            unit: "week" | "month" | "year";
+                            interval: number;
+                        };
+                        /** Format: date */
+                        startOn?: string;
+                        /** @description Letzter möglicher Termin */
+                        endOn?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            description: string;
+                            amount: number;
+                            /** Format: uuid */
+                            payerId: string;
+                            split: {
+                                /** @enum {string} */
+                                mode: "equal";
+                                /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                                memberIds: "all" | string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            };
+                            rhythm: {
+                                /** @enum {string} */
+                                unit: "week" | "month" | "year";
+                                interval: number;
+                            };
+                            startOn: string;
+                            endOn: string | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
+                            nextDueOn: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/households/{hid}/recurring/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Ausgelassene Termine vor heute nicht nachtragen
+                         * @default false
+                         */
+                        skipMissed?: boolean;
+                    } | null;
+                };
+            };
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            description: string;
+                            amount: number;
+                            /** Format: uuid */
+                            payerId: string;
+                            split: {
+                                /** @enum {string} */
+                                mode: "equal";
+                                /** @description «all»: alle, die am Fälligkeitstag in der WG wohnen */
+                                memberIds: "all" | string[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "weights";
+                                weights: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    weight: number;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                mode: "exact";
+                                shares: {
+                                    /** Format: uuid */
+                                    memberId: string;
+                                    amount: number;
+                                }[];
+                            };
+                            rhythm: {
+                                /** @enum {string} */
+                                unit: "week" | "month" | "year";
+                                interval: number;
+                            };
+                            startOn: string;
+                            endOn: string | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
+                            nextDueOn: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/households/{hid}/entries/{id}/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Formular (multipart/form-data) mit einer Datei: JPEG, PNG oder WebP, höchstens 10 MB */
+        post: {
+            parameters: {
+                query: {
+                    /** @description Vom Client gewählt; eine Wiederholung legt kein zweites Foto an */
+                    id: string;
+                };
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bereits vorhanden */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            entryId: string;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Default Response */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            entryId: string;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/households/{hid}/receipts/{rid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    rid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Das Foto als WebP */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    rid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Foto löschen */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;

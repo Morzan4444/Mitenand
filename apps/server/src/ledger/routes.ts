@@ -2,6 +2,7 @@ import { MAX_AMOUNT } from '@wg-app/money'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
+import { removePhotos } from '../receipts/store.js'
 import { calendarDay } from '../validation.js'
 import {
   createExpense,
@@ -58,6 +59,7 @@ export const entry = content.extend({
   createdBy: z.uuid().nullable().describe('Leer, wenn die Buchung automatisch entstand'),
   createdAt: z.date(),
   deletedAt: z.date().nullable(),
+  receiptIds: z.array(z.uuid()).describe('Belegfotos, ältestes zuerst'),
 })
 const listedEntry = entry.extend({
   deletedBy: z.uuid().nullable().optional().describe('Nur in der Liste der gelöschten Buchungen'),
@@ -178,9 +180,10 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+      const photos = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
         deleteEntry(tx, me, req.params.id, req.query.version, deps.now()),
       )
+      await removePhotos(deps, photos)
       return reply.status(204).send()
     },
   )

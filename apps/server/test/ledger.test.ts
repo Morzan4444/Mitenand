@@ -124,6 +124,7 @@ describe('Ausgaben und Zahlungen', () => {
       createdBy: wg.id.Anna,
       createdAt: START.toISOString(),
       deletedAt: null,
+      receiptIds: [],
     })
     expect(await wg.balances()).toEqual({ Anna: 6000, Ben: -3000, Caro: -3000 })
 
