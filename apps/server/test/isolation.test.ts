@@ -75,6 +75,56 @@ describe('Routen unter /households/:hid', () => {
     expect((await t.app.inject({ url: '/api/v1/households', headers })).json()).toEqual([])
   })
 
+  test('Ausgezogene erhalten überall 403, ausser für die eigene Schlussabrechnung', async () => {
+    const own = await newHousehold()
+    const { membershipId, headers } = own.members.Ben
+    await t.db
+      .update(memberships)
+      .set({ joinedOn: '2027-01-01', leftOn: '2027-01-05' })
+      .where(eq(memberships.id, membershipId))
+
+    const id = randomUUID()
+    const split = { mode: 'equal', memberIds: [membershipId] }
+    const expense = { date: '2027-01-02', description: 'x', amount: 1, payerId: membershipId, split }
+    // Valid input for every route that needs some: a new route without it fails with 400 here.
+    const payloads: Record<string, object> = {
+      'PATCH ': { name: 'x' },
+      'PATCH /members/:mid': { role: 'admin' },
+      'PUT /members/:mid/exit': { leftOn: '2027-01-05' },
+      'POST /members/:mid/write-off': { id, amount: 1, split },
+      'POST /members/:mid/waive': { id, amount: 1, split },
+      'POST /expenses': { id, ...expense },
+      'POST /payments': { id, amount: 1, payerId: randomUUID(), toId: randomUUID() },
+      'PUT /entries/:id': { kind: 'expense', version: 1, ...expense },
+      'POST /recurring': { ...expense, id, rhythm: { unit: 'month', interval: 1 }, startOn: '2027-01-10' },
+      'PATCH /recurring/:id': { amount: 1 },
+    }
+    const queries: Record<string, string> = {
+      'DELETE /entries/:id': '?version=1',
+      'POST /entries/:id/receipts': `?id=${id}`,
+    }
+    // Admitted, and only then refused because of the unknown people in the request.
+    const open: Record<string, number> = {
+      'GET /members/:mid/settlement': 404,
+      'HEAD /members/:mid/settlement': 404,
+      'POST /members/:mid/waive': 404,
+      'POST /payments': 400,
+    }
+    const seen = []
+    for (const route of householdRoutes()) {
+      const name = `${route.method} ${route.url.slice(SCOPE.length)}`
+      const res = await t.app.inject({
+        method: route.method,
+        url: route.url.replace(':hid', own.householdId).replace(/:\w+/g, () => randomUUID()) + (queries[name] ?? ''),
+        headers,
+        ...(payloads[name] && { payload: payloads[name] }),
+      })
+      expect([name, res.statusCode]).toEqual([name, open[name] ?? 403])
+      seen.push(name)
+    }
+    expect(seen).toEqual(expect.arrayContaining([open, payloads, queries].flatMap(Object.keys)))
+  })
+
   test('auch eine ungültige oder kaputte Eingabe verrät Fremden nichts', async () => {
     const { headers } = await createUser(t.app, 'Fremde')
     for (const payload of ['{}', '{']) {
@@ -211,6 +261,22 @@ describe('Row-Level Security', () => {
     expect(rows).toEqual([])
   })
 
+  test('Namen sind nur von Personen aus der eigenen WG lesbar, auch von ausgezogenen', async () => {
+    const own = await newHousehold()
+    await t.db
+      .update(memberships)
+      .set({ joinedOn: '2027-01-01', leftOn: '2027-01-05', closedAt: t.now() })
+      .where(eq(memberships.id, own.members.Ben.membershipId))
+    const ctx = { userId: own.members.Anna.userId, householdId: own.householdId }
+    const seen = await withHousehold(t, ctx, (tx) => tx.select({ id: users.id }).from(users))
+    expect(seen.map((u) => u.id).sort()).toEqual([own.members.Anna.userId, own.members.Ben.userId].sort())
+    const outside = await t.db.transaction(async (tx) => {
+      await tx.execute(sql`set local role wgapp_app`)
+      return tx.select({ id: users.id }).from(users)
+    })
+    expect(outside).toEqual([])
+  })
+
   test('E-Mail-Adressen und Sitzungen sind innerhalb einer WG nicht lesbar', async () => {
     expect(await inA((tx) => tx.select({ name: users.name }).from(users).limit(1))).toHaveLength(1)
     for (const query of [sql`select email from users`, sql`select * from sessions`]) {
@@ -218,9 +284,9 @@ describe('Row-Level Security', () => {
     }
   })
 
-  test('jede Tabelle ist geschützt oder ausdrücklich ohne WG-Bezug', async () => {
+  test('jede Tabelle und jede Sicht ist geschützt oder ausdrücklich ohne WG-Bezug', async () => {
     // Add a table here only if its rows belong to no household.
-    const global = ['email_outbox', 'email_tokens', 'schema_migrations', 'sessions', 'throttles', 'users']
+    const global = ['email_outbox', 'email_tokens', 'schema_migrations', 'sessions', 'throttles']
     const condition = (column: string) =>
       `(${column} = (NULLIF(current_setting('app.household_id'::text, true), ''::text))::uuid)`
 
@@ -232,12 +298,15 @@ describe('Row-Level Security', () => {
              array(select concat_ws(' ', p.polcmd, pg_get_expr(p.polqual, c.oid), pg_get_expr(p.polwithcheck, c.oid))
                    from pg_policy p where p.polrelid = c.oid) as policies
       from pg_class c
-      where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+      where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
       order by c.relname`)
 
     const isGlobal = (row: (typeof rows)[number]) => global.includes(row.name) && !row.scoped
     expect(rows.filter(isGlobal).map((row) => row.name)).toEqual(global)
-    const scoped = rows.filter((row) => !isGlobal(row))
+    // Has no household of its own, but is only visible through memberships.
+    const people = rows.find((row) => row.name === 'users')
+    expect(people).toMatchObject({ protected: true, policies: [expect.stringMatching(/^r .*memberships/s)] })
+    const scoped = rows.filter((row) => !isGlobal(row) && row !== people)
     expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['entries', 'entry_history', 'entry_shares', 'households', 'invites', 'memberships', 'receipts']))
     for (const { name, protected: isProtected, policies } of scoped) {
       const column = name === 'households' ? 'id' : 'household_id'

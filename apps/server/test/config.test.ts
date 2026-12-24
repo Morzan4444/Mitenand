@@ -11,6 +11,7 @@ test('setzt die Standardwerte', () => {
     UPLOAD_DIR: './uploads',
     WEB_DIR: expect.stringMatching(/\/apps\/web\/dist$/),
     REGISTRATION_ENABLED: true,
+    TRUST_PROXY: 0,
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 250,
     LIMIT_MEMBERS: 15,
     LIMIT_HOUSEHOLDS_PER_USER: 5,
@@ -37,6 +38,8 @@ test.each([
   ['LIMIT_EMAILS_PER_DAY', '1.5'],
   ['LIMIT_HOUSEHOLDS_TOTAL', 'viele'],
   ['REGISTRATION_ENABLED', 'vielleicht'],
+  ['TRUST_PROXY', 'vielleicht'],
+  ['TRUST_PROXY', '-1'],
   ['SMTP_URL', 'https://mail.example.com'],
 ])('%s=%s wird abgelehnt', (name, value) => {
   expect(() => loadConfig({ DATABASE_URL, [name]: value })).toThrow(new RegExp(name))
@@ -44,6 +47,10 @@ test.each([
 
 test('REGISTRATION_ENABLED=false schaltet die Registrierung aus', () => {
   expect(loadConfig({ DATABASE_URL, REGISTRATION_ENABLED: 'false' }).REGISTRATION_ENABLED).toBe(false)
+})
+
+test.each([['true', 1], ['false', 0], ['2', 2]])('TRUST_PROXY=%s vertraut %i Proxys', (value, hops) => {
+  expect(loadConfig({ DATABASE_URL, TRUST_PROXY: value }).TRUST_PROXY).toBe(hops)
 })
 
 const production = {

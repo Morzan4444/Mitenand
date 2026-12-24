@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { asc, eq } from 'drizzle-orm'
 import { emailOutbox, entries, throttles } from '../src/db/schema.js'
+import { LOCKS } from '../src/db/locks.js'
 import { enqueueMail, type Mail } from '../src/mail/outbox.js'
-import { startJobs, type Job } from '../src/operations/jobs.js'
+import { RUNNERS, startJobs, type Job, type Runner } from '../src/operations/jobs.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -21,8 +23,10 @@ const deps = (mailer = async (_mail: Mail) => {}) => ({ db: t.db, now: t.now, co
 const job = (run: Job['run'], everyMs = 0): Job => ({ name: 'Test', everyMs, run })
 
 /** Starts the jobs and makes sure that they end with the test. */
-function start(jobs?: Job[], tickMs?: number) {
-  const stop = startJobs(deps(), jobs, tickMs)
+const start = (jobs: Job[], tickMs = MINUTE) => startAll([{ lock: 1, tickMs, jobs }])
+
+function startAll(runners?: Runner[], mailer?: (mail: Mail) => Promise<void>) {
+  const stop = startJobs(deps(mailer), runners)
   onTestFinished(() => stop())
   return stop
 }
@@ -36,6 +40,7 @@ function silenceErrors() {
 test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () => {
   const { householdId, members } = await createHousehold(t.app, ['Anna'])
   const payload = {
+    id: randomUUID(),
     description: 'Miete',
     amount: 100,
     payerId: members.Anna.membershipId,
@@ -51,12 +56,37 @@ test('bucht Ausgaben, verschickt Mails und räumt Abgelaufenes auf', async () =>
 
   t.setNow(new Date(START.getTime() + 24 * 60 * MINUTE))
   onTestFinished(() => t.setNow(START))
-  start()
+  startAll()
   await vi.waitFor(async () => {
     expect(await t.db.$count(entries, eq(entries.householdId, householdId))).toBe(1)
     expect((await t.db.select().from(emailOutbox).orderBy(asc(emailOutbox.id)))[0]?.sentAt).not.toBeNull()
     expect(await t.db.$count(throttles)).toBe(0)
   })
+})
+
+test('eine langsame Zustellung hält die Buchungen nicht auf, und Mails warten höchstens 5 Sekunden', async () => {
+  await t.db.delete(emailOutbox)
+  let release = () => {}
+  const delivered = new Promise<void>((resolve) => (release = resolve))
+  const mailer = vi.fn(() => delivered)
+  await t.db.transaction((tx) => enqueueMail(tx, { to: 'anna@example.com', subject: 'x', text: 'x', priority: 'account' }))
+  await t.db.insert(throttles).values({ key: 'alt', attempts: [], expiresAt: new Date(0) })
+  const stop = startAll(undefined, mailer)
+  await vi.waitFor(() => expect(mailer).toHaveBeenCalledOnce())
+  await vi.waitFor(async () => expect(await t.db.$count(throttles)).toBe(0))
+  release()
+  await stop()
+  const mails = RUNNERS.find((runner) => runner.jobs.some((j) => j.name === 'sendPendingMails'))
+  expect(mails).toMatchObject({ tickMs: 5000, jobs: [{ everyMs: 0 }] })
+})
+
+test('verwaiste Fotos werden täglich aufgeräumt', () => {
+  const all = RUNNERS.flatMap((runner) => runner.jobs)
+  expect(all).toContainEqual(expect.objectContaining({ name: 'removeOrphanedFiles', everyMs: 24 * 60 * MINUTE }))
+})
+
+test('jede Sperre hat ihre eigene Nummer', () => {
+  expect(new Set(Object.values(LOCKS)).size).toBe(Object.keys(LOCKS).length)
 })
 
 test('Durchgänge überlappen nie, und ein Fehler hält die übrigen Aufgaben nicht auf', async () => {

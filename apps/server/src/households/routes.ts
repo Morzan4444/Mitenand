@@ -124,7 +124,9 @@ export const householdRoutes: FastifyPluginAsyncZod = async (app) => {
   )
 
   app.get('/invites', { schema: { params: ofHousehold, response: { 200: z.array(invite) } } }, async (req) =>
-    withHousehold(deps, { ...req.household, admin: true }, (tx, me) => listInvites(tx, me.householdId, deps.now())),
+    withHousehold(deps, { ...req.household, admin: true, lock: false }, (tx, me) =>
+      listInvites(tx, me.householdId, deps.now()),
+    ),
   )
 
   app.post('/invites', { schema: { params: ofHousehold, response: { 201: invite } } }, async (req, reply) => {

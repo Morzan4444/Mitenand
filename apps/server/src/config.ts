@@ -3,6 +3,12 @@ import { z } from 'zod'
 
 const limit = (fallback: number) => z.coerce.number().int().min(0).default(fallback)
 
+/** Number of trusted proxies; "true" stands for one. */
+const proxies = z.preprocess(
+  (value) => (value === 'true' ? 1 : value === 'false' ? 0 : value),
+  z.coerce.number().int().min(0).max(10).default(0),
+)
+
 const schema = z
   .object({
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -13,6 +19,9 @@ const schema = z
     // The built web app; must be an absolute path.
     WEB_DIR: z.string().default(join(import.meta.dirname, '../../web/dist')),
     REGISTRATION_ENABLED: z.stringbool().default(true),
+    // How many reverse proxies stand in front of the server, each adding to X-Forwarded-For. With 0
+    // the header is ignored. Only set it if clients cannot reach the server directly.
+    TRUST_PROXY: proxies,
     SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
     MAIL_FROM: z.string().optional(),
     // 0 disables a limit.

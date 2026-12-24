@@ -39,6 +39,7 @@ async function setUp() {
       ...(payload && { payload }),
     })
   const template = (changes: Payload = {}) => ({
+    id: randomUUID(),
     description: 'Miete',
     amount: 9000,
     payerId: id.Anna,
@@ -310,10 +311,10 @@ describe('Pausieren und fortsetzen', () => {
 describe('Vorlagen verwalten', () => {
   test('alle Mitglieder dürfen anlegen, und die Vorlage zeigt den nächsten Termin', async () => {
     const wg = await setUp()
-    const created = await wg.ok('POST', '/recurring', wg.template({ description: ' Internet ' }), 'Ben')
+    const input = wg.template({ description: ' Internet ' })
+    const created = await wg.ok('POST', '/recurring', input, 'Ben')
     expect(created).toEqual({
-      ...wg.template(),
-      id: expect.any(String),
+      ...input,
       description: 'Internet',
       endOn: null,
       pausedReason: null,
@@ -321,6 +322,44 @@ describe('Vorlagen verwalten', () => {
       nextDueOn: '2027-01-31',
     })
     expect(await wg.list()).toEqual([created])
+  })
+
+  test('ohne ID: 400', async () => {
+    const wg = await setUp()
+    expect(code(await wg.call('POST', '/recurring', wg.template({ id: undefined })))).toEqual([400, 'VALIDATION_ERROR'])
+  })
+
+  test('wiederholt oder gleichzeitig gesendet entsteht eine Vorlage mit einfachen Buchungen', async () => {
+    const wg = await setUp()
+    const input = wg.template({ startOn: TODAY, split: { mode: 'equal', memberIds: [wg.id.Caro, wg.id.Ben] } })
+    const send = (changes: Payload = {}) => wg.call('POST', '/recurring', { ...input, ...changes })
+    const all = await Promise.all(Array.from({ length: 4 }, () => send()))
+    expect(all.map((res) => res.statusCode).sort()).toEqual([200, 200, 200, 201])
+    expect(await wg.dates()).toEqual([TODAY])
+    const reordered = { split: { mode: 'equal', memberIds: [wg.id.Ben, wg.id.Caro] }, endOn: null }
+    expect((await send({ id: input.id.toUpperCase(), ...reordered })).statusCode).toBe(200)
+    expect(code(await send({ amount: 1 }))).toEqual([409, 'ID_IN_USE'])
+    expect(await wg.list()).toHaveLength(1)
+  })
+
+  test('eine Wiederholung nach einer Änderung liefert den heutigen Stand, nach dem Löschen entsteht nichts neu', async () => {
+    const wg = await setUp()
+    const input = wg.template({ startOn: TODAY })
+    await wg.ok('POST', '/recurring', input)
+    const changed = await wg.ok('PATCH', `/recurring/${input.id}`, { amount: 5 })
+    const repeated = await wg.call('POST', '/recurring', input)
+    expect([repeated.statusCode, repeated.json()]).toEqual([200, changed])
+    await wg.call('DELETE', `/recurring/${input.id}`)
+    expect(code(await wg.call('POST', '/recurring', input))).toEqual([404, 'NOT_FOUND'])
+    expect(await wg.list()).toEqual([])
+    expect(await wg.dates()).toEqual([TODAY])
+  })
+
+  test('eine ID aus einer anderen WG verhält sich wie eine neue', async () => {
+    const [wg, other] = [await setUp(), await setUp()]
+    const { id } = await other.add({ startOn: TODAY })
+    expect(await wg.add({ id, startOn: TODAY })).toMatchObject({ id, payerId: wg.id.Anna })
+    expect([await wg.dates(), await other.dates()]).toEqual([[TODAY], [TODAY]])
   })
 
   test('ein Start in der Vergangenheit bucht die verpassten Termine sofort', async () => {

@@ -78,6 +78,15 @@ test('Tageslimit 1: zuerst die account-Mail, die notice-Mail bleibt bis zum näc
   expect(subjects()).toEqual(['Konto', 'Hinweis'])
 })
 
+test('Hinweise belegen höchstens die Hälfte des Tageslimits, Konto-Mails den Rest', async () => {
+  for (let i = 0; i < 4; i++) await enqueue(`Hinweis ${i}`, 'notice')
+  expect(await sendPendingMails(deps(4))).toBe(2)
+  for (let i = 0; i < 3; i++) await enqueue(`Konto ${i}`)
+  expect(await sendPendingMails(deps(4))).toBe(2)
+  expect(subjects()).toEqual(['Hinweis 0', 'Hinweis 1', 'Konto 0', 'Konto 1'])
+  expect(await sendPendingMails(deps(0))).toBe(3)
+})
+
 test('parallele Läufe verschicken nichts doppelt und halten das Limit ein', async () => {
   for (let i = 0; i < 8; i++) await enqueue(`Mail ${i}`)
   const slow = async (mail: Mail) => {

@@ -1,12 +1,15 @@
 import { randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { eq, sql } from 'drizzle-orm'
 import type { FastifyInstance, RouteOptions } from 'fastify'
 import pg from 'pg'
 import { buildApp } from '../src/app.js'
 import { hashPassword } from '../src/auth/passwords.js'
 import { createSession, type User } from '../src/auth/sessions.js'
 import { loadConfig, type Config } from '../src/config.js'
-import { createDb, runMigrations } from '../src/db/client.js'
-import { users } from '../src/db/schema.js'
+import { createDb, runMigrations, type Db, type Tx } from '../src/db/client.js'
+import { households, users } from '../src/db/schema.js'
 
 /** An app with its own migrated database; call once per test file. */
 export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } = {}) {
@@ -18,7 +21,9 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
 
   const url = new URL(adminUrl)
   url.pathname = `/${name}`
-  const config = { ...loadConfig({ DATABASE_URL: url.href, NODE_ENV: 'test' }), ...opts.env }
+  // Never the default: the jobs delete files there that this database knows nothing about.
+  const UPLOAD_DIR = join(tmpdir(), name)
+  const config = { ...loadConfig({ DATABASE_URL: url.href, NODE_ENV: 'test', UPLOAD_DIR }), ...opts.env }
   const db = createDb(config.DATABASE_URL)
   const cleanUp = async () => {
     if (!db.$client.ended) await db.$client.end()
@@ -102,6 +107,32 @@ export async function createHousehold<const Name extends string>(app: FastifyIns
     householdId: household.id as string,
     members: Object.fromEntries(members) as Record<Name, (typeof members)[number][1]>,
   }
+}
+
+/**
+ * Sends the requests one after the other while the household is locked, so that they wait in this
+ * order, then runs `change` and lets them go on.
+ */
+export async function whileLocked<T>(
+  db: Db,
+  householdId: string,
+  sends: (() => PromiseLike<T>)[],
+  change?: (tx: Tx) => Promise<unknown>,
+): Promise<T[]> {
+  const pending: PromiseLike<T>[] = []
+  await db.transaction(async (tx) => {
+    await tx.select().from(households).where(eq(households.id, householdId)).for('update')
+    for (const send of sends) {
+      pending.push(send())
+      await vi.waitFor(async () => {
+        const { rows } = await db.execute(sql`
+          select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)
+        expect(rows).toHaveLength(pending.length)
+      })
+    }
+    await change?.(tx)
+  })
+  return Promise.all(pending)
 }
 
 async function runAsAdmin(url: string, statement: string) {

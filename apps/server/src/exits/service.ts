@@ -87,7 +87,11 @@ export interface Settling {
 
 /** Spreads what somebody still owes over others. The caller must be an admin. */
 export async function writeOff(tx: Tx, me: Membership, membershipId: string, input: Settling, now: Date) {
-  const { id: memberId } = await findMember(tx, membershipId)
+  const { id: memberId, userId } = await findMember(tx, membershipId)
+  // Whoever moved back in may be an admin now, but it is still their own debt.
+  if (userId === me.userId) {
+    throw new AppError(403, 'OWN_DEBT', 'Die eigenen Schulden kann nur jemand anderes abschreiben.')
+  }
   return createWriteOff(tx, { ...input, memberId, direction: 'debt' }, me.id, now)
 }
 

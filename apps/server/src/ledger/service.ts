@@ -5,6 +5,7 @@ import type { Tx } from '../db/client.js'
 import { entries, entryHistory, entryShares, households, memberships, users, type EntryContent } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import {
+  adminRequired,
   currentHousehold,
   isMemberOn,
   lockHousehold,
@@ -163,9 +164,7 @@ export async function deleteEntry(
 ): Promise<StoredFile[]> {
   const household = await lockForWriting(tx, me.id, now)
   const entry = await findForChange(tx, entryId, version)
-  if (entry.kind === 'writeOff' && me.role !== 'admin') {
-    throw new AppError(403, 'ADMIN_REQUIRED', 'Das dürfen nur Admins.')
-  }
+  if (entry.kind === 'writeOff' && me.role !== 'admin') throw adminRequired()
   const before = contentOf(entry)
   await assertUnlocked(tx, participants(before))
   await tx.update(entries).set({ deletedAt: now, version: entry.version + 1 }).where(isEntry(entry.id))
@@ -289,7 +288,7 @@ export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: st
       or(lt(entries.date, joinedOn), leftOn === null ? undefined : gt(entries.date, leftOn)),
     ),
   ).orderBy(desc(entries.date), desc(entries.seq))
-  return rows.map(({ householdId: _, seq: __, recurringId: ___, recurringDueOn: ____, ...entry }) => entry)
+  return rows.map(entryView)
 }
 
 /** Everybody who lives here or still has an open balance, with the payments that would settle it all. */
@@ -436,6 +435,18 @@ async function insertShares(tx: Tx, householdId: string, entryId: string, shares
   await tx.insert(entryShares).values(shares.map((share) => ({ ...share, householdId, entryId })))
 }
 
+/** The entry as the API shows it. Lists every field, so that new columns stay internal at first. */
+const entryView = (entry: StoredEntry) => ({
+  id: entry.id,
+  kind: entry.kind,
+  version: entry.version,
+  ...contentOf(entry),
+  createdBy: entry.createdBy,
+  createdAt: entry.createdAt,
+  deletedAt: entry.deletedAt,
+  receiptIds: entry.receiptIds,
+})
+
 const contentOf = ({ date, description, amount, payerId, toId, direction, split, shares }: StoredEntry): EntryContent => ({
   date,
   description,
@@ -477,8 +488,8 @@ const paymentDraft = ({ date, description, amount, payerId, toId }: Undated<Paym
   shares: [],
 })
 
-/** The order of the participants means nothing and must not look like a difference. */
-function sorted(split: Split): Split {
+/** Neither the order of the participants nor a share of -0 instead of 0 may look like a difference. */
+export function sorted(split: Split): Split {
   const byMember = (a: { memberId: string }, b: { memberId: string }) => (a.memberId < b.memberId ? -1 : 1)
   switch (split.mode) {
     case 'equal':
@@ -486,7 +497,7 @@ function sorted(split: Split): Split {
     case 'weights':
       return { mode: 'weights', weights: split.weights.toSorted(byMember) }
     case 'exact':
-      return { mode: 'exact', shares: split.shares.toSorted(byMember) }
+      return { mode: 'exact', shares: split.shares.toSorted(byMember).map((share) => ({ ...share, amount: share.amount + 0 })) }
   }
 }
 

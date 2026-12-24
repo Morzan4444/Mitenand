@@ -1,8 +1,8 @@
 import { desc, eq } from 'drizzle-orm'
 import { ipKey } from '../src/auth/throttle.js'
 import { deleteExpired } from '../src/auth/service.js'
-import { emailOutbox, emailTokens, sessions, throttles, users } from '../src/db/schema.js'
-import { createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
+import { emailOutbox, emailTokens, invites, sessions, throttles, users } from '../src/db/schema.js'
+import { createHousehold, createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 const MINUTE = 60_000
@@ -417,6 +417,16 @@ describe('Sitzungen', () => {
     expect((await getMe({ cookie: `wg_session=${token}` })).statusCode).toBe(401)
     expect((await getMe({ cookie: `wg_session=${other}` })).statusCode).toBe(200)
   })
+
+  test.each<[string, Record<string, string>, number]>([
+    ['einer fremden Seite', { origin: 'https://evil.example' }, 403],
+    ['unbekannter Herkunft', {}, 403],
+    ['der eigenen Seite', { origin: 'http://localhost:3000' }, 204],
+    ['einer App mit Bearer', { authorization: 'Bearer unbekannt' }, 204],
+  ])('Abmelden ohne Cookie von %s', async (_, headers, status) => {
+    const res = await post('logout', {}, headers)
+    expect([res.statusCode, res.cookies.length]).toEqual([status, status === 204 ? 1 : 0])
+  })
 })
 
 describe('Passwort vergessen', () => {
@@ -466,6 +476,18 @@ describe('Passwort vergessen', () => {
     expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
   })
 
+  test('der Reset-Link gilt nur einmal, auch bei gleichzeitigen Anfragen', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    await post('forgot', { email: user.email })
+    const token = await latestToken(user.email)
+    const attempts = Array.from({ length: 12 }, (_, i) => post('reset', { token, password: `neues passwort ${i}` }))
+    const results = await Promise.all(attempts)
+    expect(results.filter((r) => r.statusCode === 204)).toHaveLength(1)
+    expect(results.filter((r) => r.statusCode === 400)).toHaveLength(11)
+    const winner = results.findIndex((r) => r.statusCode === 204)
+    expect((await post('login', { email: user.email, password: `neues passwort ${winner}` })).statusCode).toBe(200)
+  })
+
   test('ein zu kurzes Passwort verbraucht den Link nicht', async () => {
     const { user } = await createUser(t.app, 'Anna')
     await post('forgot', { email: user.email })
@@ -512,6 +534,91 @@ describe('Schutz vor Mailfluten', () => {
   })
 })
 
+test('eine IP-Adresse verbraucht höchstens einen Fünftel des Tageslimits an Mails; 0 schaltet das aus', async () => {
+  const accepted = async (count: number) => {
+    const results = await Promise.all(Array.from({ length: count }, () => post('forgot', { email: newEmail() })))
+    return results.filter((r) => r.statusCode === 202).length
+  }
+  expect(await accepted(20)).toBe(20)
+  later(HOUR)
+  expect(await accepted(20)).toBe(20)
+  later(2 * HOUR)
+  expect(await accepted(5)).toBe(0)
+  later(DAY)
+  expect(await accepted(5)).toBe(5)
+
+  t.config.LIMIT_EMAILS_PER_DAY = 0
+  onTestFinished(() => void (t.config.LIMIT_EMAILS_PER_DAY = 200))
+  for (let hour = 1; hour <= 3; hour++) {
+    later(DAY + hour * HOUR)
+    expect(await accepted(20)).toBe(20)
+  }
+})
+
+test('TRUST_PROXY entscheidet, ob X-Forwarded-For zählt; vorangestellte Adressen helfen nicht', async () => {
+  const attempt = (app: typeof t.app, forwarded: string) =>
+    post('login', { email: newEmail(), password: 'x' }, { 'x-forwarded-for': forwarded }, app)
+  const proxied = await createTestApp({ now: START, env: { TRUST_PROXY: 1 } })
+  onTestFinished(() => proxied.close())
+  await Promise.all(Array.from({ length: 50 }, (_, i) => attempt(proxied.app, `192.0.2.${i}, 203.0.113.9`)))
+  expect((await attempt(proxied.app, '192.0.2.77, 203.0.113.9')).statusCode).toBe(429)
+  expect((await attempt(proxied.app, '203.0.113.9, 203.0.113.10')).statusCode).toBe(401)
+})
+
+test('deleteExpired räumt Mails, nie bestätigte Konten und alte Einladungen auf', async () => {
+  const own = await createTestApp({ now: START })
+  onTestFinished(() => own.close())
+  const at = (days: number) => own.setNow(new Date(START.getTime() + days * DAY))
+  const { householdId } = await createHousehold(own.app, ['Anna'])
+  await own.db.delete(invites)
+  const row = { to: 'x@example.com', priority: 'account' as const, createdAt: START }
+  await own.db.insert(emailOutbox).values([
+    { ...row, subject: 'aufgegeben', text: 'geheim', attempts: 8, lockedUntil: new Date(START.getTime() + MINUTE) },
+    { ...row, subject: 'offen', text: 'bleibt', attempts: 7 },
+    { ...row, subject: 'verschickt', sentAt: START },
+  ])
+  const mails = async () => {
+    const rows = await own.db.select().from(emailOutbox).where(eq(emailOutbox.to, row.to))
+    return Object.fromEntries(rows.map((mail) => [mail.subject, mail.text]))
+  }
+  await deleteExpired(own)
+  expect(await mails()).toEqual({ aufgegeben: 'geheim', offen: 'bleibt', verschickt: null })
+
+  const invite = { householdId, expiresAt: new Date(START.getTime() + 7 * DAY) }
+  await own.db.insert(invites).values([
+    { ...invite, code: 'abgelaufen' },
+    { ...invite, code: 'widerrufen', revokedAt: START },
+  ])
+  const codes = async () => (await own.db.select().from(invites)).map((found) => found.code).sort()
+  const people = async () => (await own.db.select().from(users)).map((user) => user.name).sort()
+  const register = (name: string) =>
+    post('register', { email: `${name}@example.com`, name, password: PASSWORD }, {}, own.app)
+  await register('Nie')
+  await register('Wieder')
+  at(6.5)
+  await register('Wieder')
+  await deleteExpired(own)
+  expect(await mails()).toEqual({ aufgegeben: null, offen: 'bleibt', verschickt: null })
+  expect(await people()).toEqual(['Anna', 'Nie', 'Wieder'])
+  at(7)
+  await deleteExpired(own)
+  // Whoever has just registered again still has an open link.
+  expect(await people()).toEqual(['Anna', 'Wieder'])
+  at(8)
+  await deleteExpired(own)
+  expect(await people()).toEqual(['Anna'])
+
+  at(29.9)
+  await deleteExpired(own)
+  expect([Object.keys(await mails()).length, await codes()]).toEqual([3, ['abgelaufen', 'widerrufen']])
+  at(30)
+  await deleteExpired(own)
+  expect([await mails(), await codes()]).toEqual([{ offen: 'bleibt' }, ['abgelaufen']])
+  at(37)
+  await deleteExpired(own)
+  expect(await codes()).toEqual([])
+})
+
 test('deleteExpired räumt nur Abgelaufenes auf', async () => {
   const own = await createTestApp({ now: START })
   onTestFinished(() => own.close())
@@ -519,13 +626,13 @@ test('deleteExpired räumt nur Abgelaufenes auf', async () => {
   await post('forgot', { email: user.email }, {}, own.app)
   const counts = () =>
     Promise.all([sessions, emailTokens, throttles].map((table) => own.db.$count(table)))
-  expect(await counts()).toEqual([1, 1, 2])
+  expect(await counts()).toEqual([1, 1, 3])
 
   await deleteExpired(own)
-  expect(await counts()).toEqual([1, 1, 2])
+  expect(await counts()).toEqual([1, 1, 3])
   own.setNow(new Date(START.getTime() + HOUR))
   await deleteExpired(own)
-  expect(await counts()).toEqual([1, 0, 0])
+  expect(await counts()).toEqual([1, 0, 1]) // The attempts per day are still needed.
   own.setNow(new Date(START.getTime() + 90 * DAY))
   await deleteExpired(own)
   expect(await counts()).toEqual([0, 0, 0])

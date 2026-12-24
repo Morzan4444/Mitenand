@@ -2,16 +2,18 @@ import { and, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or,
 import { createTransport } from 'nodemailer'
 import type { AppDeps } from '../app.js'
 import type { Config } from '../config.js'
-import type { Tx } from '../db/client.js'
+import type { Db, Tx } from '../db/client.js'
+import { LOCKS } from '../db/locks.js'
 import { emailOutbox } from '../db/schema.js'
 
 const MINUTE = 60_000
-// Arbitrary, but must stay the same across releases.
-const OUTBOX_LOCK = 7_305_002
+const KEPT = 30 * 24 * 60 * MINUTE
 /** Must be longer than one delivery can take. */
 const RESERVATION = 5 * MINUTE
 /** With the delays below, a mail server may be down for most of a day. */
 const MAX_ATTEMPTS = 8
+/** Part of the daily limit that notices may use, so that there are always mails left for accounts. */
+const NOTICE_SHARE = 0.5
 const retryDelay = (attempts: number) => Math.min(5 ** (attempts - 1), 6 * 60) * MINUTE
 
 export interface Mail {
@@ -79,26 +81,46 @@ export async function sendPendingMails(deps: MailDeps, signal?: AbortSignal): Pr
   return sent
 }
 
+/** Mails that went out since midnight UTC or are on their way. */
+export async function countMailsToday(db: Db | Tx, now: Date): Promise<{ total: number; notices: number }> {
+  const startOfDay = new Date(now)
+  startOfDay.setUTCHours(0, 0, 0, 0)
+  const [today] = await db
+    .select({ total: count(), notices: count(sql`case when ${emailOutbox.priority} = 'notice' then 1 end`) })
+    .from(emailOutbox)
+    .where(
+      or(gte(emailOutbox.sentAt, startOfDay), and(isNull(emailOutbox.sentAt), gt(emailOutbox.lockedUntil, now))),
+    )
+  return today!
+}
+
+/** Forgets the text of mails that were given up during a crash, and after 30 days who received what. */
+export async function cleanUpOutbox({ db, now }: Pick<AppDeps, 'db' | 'now'>): Promise<void> {
+  const time = now()
+  const { sentAt, createdAt, attempts, lockedUntil } = emailOutbox
+  const givenUp = and(
+    isNull(sentAt),
+    gte(attempts, MAX_ATTEMPTS),
+    or(isNull(lockedUntil), lte(lockedUntil, time)),
+  )
+  await db.update(emailOutbox).set({ text: null }).where(and(givenUp, isNotNull(emailOutbox.text)))
+  const old = new Date(time.getTime() - KEPT)
+  await db.delete(emailOutbox).where(or(lte(sentAt, old), and(givenUp, lte(createdAt, old))))
+}
+
 /** Reserves the next mail, so that nobody holds a transaction open during the delivery. */
 async function reserveNext({ config, db, now }: MailDeps) {
   const time = now()
   return db.transaction(async (tx) => {
     // One at a time: otherwise parallel runs could each take the last mail of the day.
-    await tx.execute(sql`select pg_advisory_xact_lock(${OUTBOX_LOCK})`)
+    await tx.execute(sql`select pg_advisory_xact_lock(${LOCKS.outbox})`)
 
-    if (config.LIMIT_EMAILS_PER_DAY > 0) {
-      const startOfDay = new Date(time)
-      startOfDay.setUTCHours(0, 0, 0, 0)
-      const [today] = await tx
-        .select({ mails: count() })
-        .from(emailOutbox)
-        .where(
-          or(
-            gte(emailOutbox.sentAt, startOfDay),
-            and(isNull(emailOutbox.sentAt), gt(emailOutbox.lockedUntil, time)),
-          ),
-        )
-      if ((today?.mails ?? 0) >= config.LIMIT_EMAILS_PER_DAY) return null
+    const limit = config.LIMIT_EMAILS_PER_DAY
+    let onlyAccount = false
+    if (limit > 0) {
+      const today = await countMailsToday(tx, time)
+      if (today.total >= limit) return null
+      onlyAccount = today.notices >= Math.ceil(limit * NOTICE_SHARE)
     }
 
     const due = tx
@@ -108,6 +130,7 @@ async function reserveNext({ config, db, now }: MailDeps) {
         and(
           isNull(emailOutbox.sentAt),
           isNotNull(emailOutbox.text),
+          onlyAccount ? eq(emailOutbox.priority, 'account') : undefined,
           lt(emailOutbox.attempts, MAX_ATTEMPTS),
           or(isNull(emailOutbox.lockedUntil), lte(emailOutbox.lockedUntil, time)),
           or(isNull(emailOutbox.nextAttemptAt), lte(emailOutbox.nextAttemptAt, time)),

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
-import { entries, households, memberships } from '../src/db/schema.js'
+import { entries, memberships } from '../src/db/schema.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
-import { createHousehold, createTestApp } from './helpers.js'
+import { createHousehold, createTestApp, whileLocked } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 const AFTER = new Date('2027-02-05T12:00:00Z')
@@ -107,14 +107,6 @@ async function withCreditor() {
 type Response = Awaited<ReturnType<Household['call']>>
 const code = (res: Response) => [res.statusCode, res.body ? res.json().error?.code : undefined]
 const promote = (wg: Household, name: Name) => wg.ok('PATCH', `/members/${wg.id[name]}`, { role: 'admin' })
-
-/** Resolves as soon as a request waits for a lock in this database. */
-const somebodyWaits = () =>
-  vi.waitFor(async () => {
-    const { rows } = await t.db.execute(sql`
-      select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)
-    expect(rows).toHaveLength(1)
-  })
 
 describe('Austritt', () => {
   test('mit offenen Schulden verändert er keinen Saldo', async () => {
@@ -297,7 +289,9 @@ describe('Die letzte Admin-Person', () => {
     expect((await t.app.inject({ method: 'PUT', url: exit, headers, payload: { leftOn: EXIT } })).statusCode).toBe(200)
     const accept = () =>
       t.app.inject({ method: 'POST', url: `/api/v1/invites/${invite.code}/accept`, headers: other.members.Ben.headers })
-    expect(code(await accept())).toEqual([409, 'LAST_ADMIN'])
+    const refused = await accept()
+    expect(code(refused)).toEqual([409, 'HOUSEHOLD_WITHOUT_ADMIN'])
+    expect(refused.json().error.message).toContain('Einladung')
     expect((await t.app.inject({ method: 'DELETE', url: exit, headers })).statusCode).toBe(204)
     expect((await accept()).statusCode).toBe(200)
   })
@@ -313,14 +307,10 @@ describe('Die letzte Admin-Person', () => {
 describe('Wer inzwischen die Rechte verloren hat', () => {
   /** Sends the request while the household is locked, and changes Ben before the lock is released. */
   async function overtaken(wg: Household, change: Partial<typeof memberships.$inferInsert>, send: () => Promise<Response>) {
-    let pending: Promise<Response> | undefined
-    await t.db.transaction(async (tx) => {
-      await tx.select().from(households).where(eq(households.id, wg.householdId)).for('update')
-      pending = send()
-      await somebodyWaits()
-      await tx.update(memberships).set(change).where(eq(memberships.id, wg.id.Ben))
-    })
-    return code(await pending!)
+    const [res] = await whileLocked(t.db, wg.householdId, [send], (tx) =>
+      tx.update(memberships).set(change).where(eq(memberships.id, wg.id.Ben)),
+    )
+    return code(res!)
   }
 
   test.each<[string, (wg: Household) => Promise<Response>]>([
@@ -335,6 +325,15 @@ describe('Wer inzwischen die Rechte verloren hat', () => {
     expect(await overtaken(wg, { role: 'member' }, () => send(wg))).toEqual([403, 'ADMIN_REQUIRED'])
     await t.db.update(memberships).set({ role: 'admin' }).where(eq(memberships.id, wg.id.Ben))
     expect(await overtaken(wg, { leftOn: '2027-01-09' }, () => send(wg))).toEqual([403, 'MOVED_OUT'])
+  })
+
+  test('eine Abschreibung löschen: 403', async () => {
+    const wg = await withDebtor()
+    await promote(wg, 'Ben')
+    const { id } = (await wg.settle('write-off', 'Caro', { amount: 4500, split: wg.equal('Anna') }, 'Anna')).json()
+    const send = () => wg.call('DELETE', `/entries/${id}?version=1`, undefined, 'Ben')
+    expect(await overtaken(wg, { role: 'member' }, send)).toEqual([403, 'ADMIN_REQUIRED'])
+    expect(await wg.balances()).toEqual({ Anna: -3000, Ben: 3000 })
   })
 
   test('auch keine Ausgabe mehr', async () => {
@@ -454,6 +453,29 @@ describe('Abschreibung und Verzicht', () => {
     expect(code(await send({ id: randomUUID() }))).toEqual([409, 'ENTRY_LOCKED'])
   })
 
+  test('eine Korrektur des Austritts nach einer Abschreibung verändert keinen Saldo', async () => {
+    const wg = await withDebtor()
+    await wg.settle('write-off', 'Caro', { amount: 4500, split: wg.equal('Anna', 'Ben') }, 'Anna')
+    const before = { Ben: 750, Anna: -750 }
+    expect(await wg.balances()).toEqual(before)
+    expect((await wg.setExit('Caro', '2027-01-20')).json()).toMatchObject({ status: 'movedOut' })
+    expect(await wg.balances()).toEqual(before)
+    // Back in the household, the person is listed again, still with nothing open.
+    expect((await wg.setExit('Caro', '2027-02-28')).json()).toMatchObject({ status: 'active' })
+    expect(await wg.balances()).toEqual({ ...before, Caro: 0 })
+    expect((await wg.withdraw('Caro')).statusCode).toBe(204)
+    expect(await wg.balances()).toEqual({ ...before, Caro: 0 })
+  })
+
+  test('die eigene Schuld schreibt niemand ab, auch nicht nach der Rückkehr als Admin', async () => {
+    const wg = await withDebtor()
+    const again = await wg.rejoin('Caro')
+    await wg.ok('PATCH', `/members/${again}`, { role: 'admin' })
+    const body = { amount: 4500, split: wg.equal('Anna', 'Ben') }
+    expect(code(await wg.settle('write-off', 'Caro', body, 'Caro'))).toEqual([403, 'OWN_DEBT'])
+    expect((await wg.settle('write-off', 'Caro', body, 'Anna')).statusCode).toBe(201)
+  })
+
   test('nur nach dem Auszug, und nur auf andere Aktive', async () => {
     const wg = await withDebt()
     const send = async (split: Payload) => code(await wg.settle('write-off', 'Caro', { amount: 100, split }, 'Anna'))
@@ -482,6 +504,16 @@ describe('Abschreibung und Verzicht', () => {
       201,
       expect.objectContaining({ kind: 'writeOff', direction: 'credit', payerId: wg.id.Caro, createdBy: wg.id.Caro }),
     ])
+    expect(await wg.balances()).toEqual({ Anna: 750, Ben: -750 })
+  })
+
+  test('ein wiederholter Verzicht mit derselben ID zählt einmal', async () => {
+    const wg = await withCreditor()
+    const body = { id: randomUUID(), amount: 4500, split: wg.equal('Anna', 'Ben') }
+    const send = (changes: Payload = {}) => wg.settle('waive', 'Caro', { ...body, ...changes }, 'Caro')
+    const all = await Promise.all(Array.from({ length: 3 }, () => send()))
+    expect(all.map((res) => res.statusCode).sort()).toEqual([200, 200, 201])
+    expect(code(await send({ amount: 4499 }))).toEqual([409, 'ID_IN_USE'])
     expect(await wg.balances()).toEqual({ Anna: 750, Ben: -750 })
   })
 
@@ -539,6 +571,7 @@ describe('Abschliessen', () => {
   describe('mit wiederkehrenden Ausgaben', () => {
     const addTemplate = (wg: Household, changes: Payload = {}) =>
       wg.ok('POST', '/recurring', {
+        id: randomUUID(),
         description: 'Miete',
         amount: 9000,
         payerId: wg.id.Anna,

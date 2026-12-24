@@ -88,6 +88,7 @@ function exactShares(total: number, shares: Share[]): Share[] {
     throw new MoneyError('SHARE_SUM_MISMATCH', 'Die Anteile ergeben nicht den Gesamtbetrag.')
   }
   return shares
-    .map(({ memberId, amount }) => ({ memberId, amount }))
+    // Adding 0 turns -0 into 0.
+    .map(({ memberId, amount }) => ({ memberId, amount: amount + 0 }))
     .sort((a, b) => compareIds(a.memberId, b.memberId))
 }

@@ -83,7 +83,7 @@ async function setUp() {
       const content = { description: 'Miete', amount: 100, payerId: id.Anna, split: all, startOn: TODAY }
       const [template] = await t.db
         .insert(recurringExpenses)
-        .values({ ...content, householdId, rhythm: { unit: 'month', interval: 1 }, createdBy: id.Anna })
+        .values({ ...content, id: randomUUID(), householdId, rhythm: { unit: 'month', interval: 1 }, createdBy: id.Anna })
         .returning()
       return template!.id
     },
@@ -341,6 +341,21 @@ describe('Wiederholte Anfragen', () => {
     const memberIds = Object.values(wg.id).reverse().map((id) => id.toUpperCase())
     const again = { ...body, id: body.id.toUpperCase(), split: { mode: 'equal', memberIds } }
     expect((await wg.call('POST', '/expenses', again)).statusCode).toBe(200)
+  })
+
+  test('ein Anteil von -0 ist dasselbe wie 0, auch bei der Wiederholung', async () => {
+    const wg = await setUp()
+    const shares = [{ memberId: wg.id.Ben, amount: 100 }, { memberId: wg.id.Caro, amount: 0 }]
+    const body = JSON.stringify(wg.expense({ amount: 100, split: { mode: 'exact', shares } }))
+    const send = () =>
+      t.app.inject({
+        method: 'POST',
+        url: `/api/v1/households/${wg.householdId}/expenses`,
+        headers: { ...wg.members.Anna.headers, 'content-type': 'application/json' },
+        payload: body.replace('"amount":0', '"amount":-0'),
+      })
+    expect((await send()).statusCode).toBe(201)
+    expect((await send()).statusCode).toBe(200)
   })
 
   test('ohne Datum auch nach Mitternacht noch dieselbe Buchung', async () => {
@@ -750,6 +765,21 @@ describe('Die Datenbank weist widersprüchliche Buchungen ab', () => {
       await expect(inHousehold((tx) => tx.execute(statement))).rejects.toMatchObject({ cause: { code: '42501' } })
     }
     expect(await wg.balances()).toEqual({ Anna: 6000, Ben: -3000, Caro: -3000 })
+  })
+
+  test('ein Anteil lässt sich nicht zu einer anderen Buchung verschieben, die danach stimmt', async () => {
+    const wg = await setUp()
+    const [from, to] = [await wg.addExpense(), await wg.addExpense()]
+    const share = (entryId: string) =>
+      and(eq(entryShares.entryId, entryId), eq(entryShares.memberId, wg.id.Ben), eq(entryShares.householdId, wg.householdId))
+    const move = t.db.transaction(async (tx) => {
+      await tx.delete(entryShares).where(share(to.id))
+      await tx.update(entryShares).set({ entryId: to.id }).where(share(from.id))
+    })
+    await expect(move).rejects.toMatchObject({ cause: { code: '23514' } })
+    const ctx = { userId: wg.members.Anna.userId, householdId: wg.householdId }
+    const asApp = withHousehold(t, ctx, (tx) => tx.update(entryShares).set({ entryId: to.id }).where(share(from.id)))
+    await expect(asApp).rejects.toMatchObject({ cause: { code: '42501' } })
   })
 
   test('eine ganze WG lässt sich mitsamt Buchungen löschen', async () => {

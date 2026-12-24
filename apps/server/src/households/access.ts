@@ -53,8 +53,8 @@ interface HouseholdContext {
  * - `allow: 'active'` (default) rejects people who moved out with 403, `'any'` admits them.
  * - `admin: true` requires an active admin, whatever `allow` says.
  * - `lock: true` locks the household before looking at the membership, so that nobody who is demoted
- *   or moves out in the meantime can finish what they started. Set it for everything that writes;
- *   `admin: true` includes it.
+ *   or moves out in the meantime can finish what they started. Needed for everything that writes, and
+ *   therefore the default with `admin: true`; only a mere read may set it to false there.
  */
 export async function withHousehold<T>(
   { db, now }: Pick<AppDeps, 'db' | 'now'>,
@@ -64,7 +64,7 @@ export async function withHousehold<T>(
   assertUuid(ctx.householdId)
   return db.transaction(async (tx) => {
     await enterHousehold(tx, ctx.householdId)
-    if (ctx.admin || ctx.lock) await lockHousehold(tx, ctx.householdId)
+    if (ctx.lock ?? ctx.admin) await lockHousehold(tx, ctx.householdId)
     const { me, status } = await findAccess(tx, ctx, now())
     if (status !== 'active' && ctx.allow !== 'any') throw movedOut()
     if (ctx.admin && (status !== 'active' || me.role !== 'admin')) {

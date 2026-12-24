@@ -59,13 +59,15 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofHousehold,
-        body: content.extend({ endOn: content.shape.endOn.default(null) }),
-        response: { 201: template },
+        body: content.extend({ id, endOn: content.shape.endOn.default(null) }),
+        response: { 200: template.describe('Bereits vorhanden'), 201: template },
       },
     },
     async (req, reply) => {
-      const created = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) => createTemplate(tx, me, req.body, deps.now()))
-      return reply.status(201).send(created)
+      const result = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+        createTemplate(tx, me, req.body, deps.now()),
+      )
+      return reply.status(result.created ? 201 : 200).send(result.template)
     },
   )
 
