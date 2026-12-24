@@ -9,6 +9,7 @@
 - **Ein- und Auszug:** Offene Schulden verschwinden nie von selbst, und alte Ausgaben bleiben unverändert.
 - **Wiederkehrende Ausgaben** wie Miete oder Internet.
 - **Belegfotos** zu Ausgaben. Standortdaten und andere Metadaten der Fotos werden entfernt.
+- **Eigene Daten** exportieren und das Konto selbst löschen.
 
 **Stand: Etappe 1 von 4.** Geplant sind danach Einkaufs- und Aufgabenliste (Etappe 2), Ämtli (Etappe 3) sowie Kalender und Erinnerungen (Etappe 4).
 
@@ -70,7 +71,7 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `MAIL_FROM` | **nötig** | Absender der E-Mails, zum Beispiel `'WG-App <wg@example.com>'` |
 | `TRUST_PROXY` | `0`, in der Vorlage `1` | Anzahl Reverse Proxys vor der App, siehe [HTTPS](#https) |
 | `REGISTRATION_ENABLED` | `true` | `false` schliesst die Registrierung |
-| `OPERATOR_EMAILS` | niemand | Konten, die Kennzahlen des Servers abrufen können und bei 80 Prozent einer Grenze eine E-Mail erhalten, durch Komma getrennt |
+| `OPERATOR_EMAILS` | niemand | Konten, die unter «Konto» die Auslastung des Servers sehen und bei 80 Prozent einer Grenze eine E-Mail erhalten, durch Komma getrennt |
 | `LIMIT_RECEIPT_MB_PER_HOUSEHOLD` | `250` | Speicherplatz für Belegfotos pro WG in MB |
 | `LIMIT_RECEIPT_GB_TOTAL` | `20` | Speicherplatz für alle Belegfotos des Servers zusammen in GB |
 | `LIMIT_MEMBERS` | `15` | Aktive Mitglieder pro WG |
