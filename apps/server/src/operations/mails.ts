@@ -1,33 +1,52 @@
 import type { Config } from '../config.js'
 
 interface InactivityWarning {
+  householdId: string
   householdName: string
   /** YYYY-MM-DD */
   deletedOn: string
   hasOpenBalances: boolean
+  /** Not for people whose settlement is closed. */
+  mayOpen: boolean
 }
 
-export const inactivityMail = (config: Config, { householdName, deletedOn, hasOpenBalances }: InactivityWarning) => ({
-  subject: 'Eure WG wird bald gelöscht',
-  text: `Hallo
+export function inactivityMail(config: Config, warning: InactivityWarning) {
+  const { householdId, householdName, deletedOn, hasOpenBalances, mayOpen } = warning
+  const account = `${config.PUBLIC_URL}/account`
+  // Opening exactly this address counts as activity, unlike the start page, which may show another household.
+  const whatToDo = mayOpen
+    ? `${hasOpenBalances ? 'Achtung: Es gibt noch offene Salden. Auch sie gehen dabei verloren.\n\n' : ''}Braucht ihr die WG noch? Dann öffne sie einfach einmal:
+
+${config.PUBLIC_URL}/h/${householdId}
+
+Wenn du deine Daten behalten möchtest, kannst du sie vorher in deinem Konto exportieren:`
+    : `Deine Abrechnung in dieser WG ist abgeschlossen, darum kannst du die WG nicht mehr öffnen. Wenn du deine Buchungen behalten möchtest, kannst du sie vorher in deinem Konto exportieren:`
+  return {
+    subject: 'Eine unbenutzte WG wird bald gelöscht',
+    text: `Hallo
 
 Die WG «${householdName}» wurde schon lange nicht mehr benutzt. Sie wird frühestens am ${formatDay(deletedOn)} mit allen Buchungen und Belegfotos gelöscht.
-${hasOpenBalances ? '\nAchtung: Es gibt noch offene Salden. Auch sie gehen dabei verloren.\n' : ''}
-Braucht ihr die WG noch? Dann öffnet sie einfach einmal:
 
-${config.PUBLIC_URL}
+${whatToDo}
 
-Wenn du deine Daten behalten möchtest, kannst du sie vorher in deinem Konto exportieren. Dein Konto bleibt bestehen.
+${account}
+
+Dein Konto bleibt bestehen.
 `,
-})
+  }
+}
 
-export type LimitName = 'households' | 'receipts' | 'emails'
+export type LimitName = 'households' | 'receipts' | 'storage' | 'emails'
 
 const limitTexts: Record<LimitName, [subject: string, text: string]> = {
   households: ['WGs auf dem Server', 'Ist die Grenze erreicht, kann niemand mehr eine WG erstellen (LIMIT_HOUSEHOLDS_TOTAL).'],
   receipts: [
-    'Speicherplatz für Belegfotos',
+    'Belegfotos einer WG',
     'Das betrifft mindestens eine WG. Ist die Grenze erreicht, kann sie keine Fotos mehr hochladen (LIMIT_RECEIPT_MB_PER_HOUSEHOLD).',
+  ],
+  storage: [
+    'Belegfotos aller WGs',
+    'Ist die Grenze erreicht, kann niemand mehr Fotos hochladen (LIMIT_RECEIPT_GB_TOTAL).',
   ],
   emails: [
     'E-Mails pro Tag',

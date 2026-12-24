@@ -3,7 +3,7 @@ import { ApiError, call, client, hasCode } from './client'
 import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
 
-type Json<Path extends keyof paths> = paths[Path] extends {
+export type Json<Path extends keyof paths> = paths[Path] extends {
   get: { responses: { 200: { content: { 'application/json': infer T } } } }
 }
   ? T
@@ -32,6 +32,12 @@ export const meQuery = queryOptions({
 export const householdsQuery = queryOptions({
   queryKey: ['households'],
   queryFn: () => call(client.GET('/api/v1/households')),
+})
+
+/** Only the people who run the server get an answer; for everybody else the page does not exist. */
+export const operatorQuery = queryOptions({
+  queryKey: ['operator'],
+  queryFn: () => call(client.GET('/api/v1/operator/stats')),
 })
 
 export const inviteQuery = (code: string) =>

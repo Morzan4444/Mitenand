@@ -1,5 +1,5 @@
 import type { Rhythm, Share, Split } from '@wg-app/money'
-import { bigint, date, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, date, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 // Mirrors the SQL files in migrations/, which are the source of truth for constraints and indexes.
 
@@ -53,12 +53,27 @@ export const emailOutbox = pgTable('email_outbox', {
   inactivityWarningId: uuid('inactivity_warning_id'),
 })
 
+/** One for each person who was warned. */
 export const inactivityWarnings = pgTable('inactivity_warnings', {
   id: uuid('id').primaryKey().defaultRandom(),
   householdId: uuid('household_id').notNull(),
   stage: integer('stage').notNull(),
+  userId: uuid('user_id').notNull(),
   queuedAt: instant('queued_at').notNull(),
+  /** When the mail really went out. */
   deliveredAt: instant('delivered_at'),
+})
+
+/** A single row, kept up to date by triggers on `receipts`. */
+export const storageUsage = pgTable('storage_usage', {
+  id: boolean('id').primaryKey().default(true),
+  receiptBytes: bigint('receipt_bytes', { mode: 'number' }).notNull(),
+})
+
+/** When a job last ran, for those that have to notice that the server was down. */
+export const jobRuns = pgTable('job_runs', {
+  name: text('name').primaryKey(),
+  ranAt: instant('ran_at').notNull(),
 })
 
 export const operatorWarnings = pgTable(

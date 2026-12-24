@@ -512,6 +512,14 @@ export interface paths {
                                 /** @description Mindestens 80 Prozent der Grenze sind erreicht */
                                 warning: boolean;
                             };
+                            /** @description Bytes der Fotos aller WGs zusammen */
+                            storage: {
+                                used: number;
+                                /** @description Leer, wenn die Grenze ausgeschaltet ist */
+                                limit: number | null;
+                                /** @description Mindestens 80 Prozent der Grenze sind erreicht */
+                                warning: boolean;
+                            };
                             /** @description Seit Mitternacht UTC */
                             emailsToday: {
                                 used: number;

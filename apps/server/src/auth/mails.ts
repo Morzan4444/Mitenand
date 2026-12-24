@@ -4,7 +4,7 @@ import type { Config } from '../config.js'
 
 /** The token goes into the fragment, which browsers do not send to servers. */
 function link(config: Config, path: string, params: Record<string, string>): string {
-  return `${config.PUBLIC_URL.replace(/\/+$/, '')}${path}#${new URLSearchParams(params)}`
+  return `${config.PUBLIC_URL}${path}#${new URLSearchParams(params)}`
 }
 
 export const verificationMail = (config: Config, token: string, inviteCode?: string) => ({

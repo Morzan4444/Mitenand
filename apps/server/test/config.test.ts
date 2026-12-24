@@ -13,6 +13,7 @@ test('setzt die Standardwerte', () => {
     REGISTRATION_ENABLED: true,
     TRUST_PROXY: 0,
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 250,
+    LIMIT_RECEIPT_GB_TOTAL: 20,
     LIMIT_MEMBERS: 15,
     LIMIT_HOUSEHOLDS_PER_USER: 5,
     LIMIT_HOUSEHOLDS_TOTAL: 500,
@@ -37,6 +38,7 @@ test.each([
   ['PUBLIC_URL', 'localhost'],
   ['NODE_ENV', 'staging'],
   ['LIMIT_MEMBERS', '-1'],
+  ['LIMIT_RECEIPT_GB_TOTAL', '-1'],
   ['LIMIT_EMAILS_PER_DAY', '1.5'],
   ['LIMIT_HOUSEHOLDS_TOTAL', 'viele'],
   ['REGISTRATION_ENABLED', 'vielleicht'],
@@ -59,6 +61,25 @@ test('OPERATOR_EMAILS ist eine Liste, ohne Unterschied zwischen gross und klein'
   const config = loadConfig({ DATABASE_URL, OPERATOR_EMAILS: ' Anna@Example.com, ben@example.com, ' })
   expect(config.OPERATOR_EMAILS).toEqual(['anna@example.com', 'ben@example.com'])
   expect(() => loadConfig({ DATABASE_URL, OPERATOR_EMAILS: 'anna' })).toThrow(/OPERATOR_EMAILS/)
+})
+
+test.each([
+  ['https://wg.example.com', 'https://wg.example.com'],
+  ['https://wg.example.com/', 'https://wg.example.com'],
+  ['https://wg.example.com///', 'https://wg.example.com'],
+  ['http://WG.example.com:8080/', 'http://wg.example.com:8080'],
+  ['https://wg.example.com:443', 'https://wg.example.com'],
+])('PUBLIC_URL=%s wird zu %s', (value, expected) => {
+  expect(loadConfig({ DATABASE_URL, PUBLIC_URL: value }).PUBLIC_URL).toBe(expected)
+})
+
+test.each(['/wg', '//wg/', '/?x=1', '/#oben'])('PUBLIC_URL mit %s am Ende wird mit einer Erklärung abgelehnt', (end) => {
+  const load = () => loadConfig({ DATABASE_URL, PUBLIC_URL: `https://wg.example.com${end}` })
+  expect(load).toThrow(/PUBLIC_URL: must not contain a path/)
+})
+
+test('PUBLIC_URL mit Zugangsdaten wird abgelehnt', () => {
+  expect(() => loadConfig({ DATABASE_URL, PUBLIC_URL: 'https://a:b@wg.example.com' })).toThrow(/PUBLIC_URL/)
 })
 
 const production = {

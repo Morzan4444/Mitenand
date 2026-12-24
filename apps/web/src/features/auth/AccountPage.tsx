@@ -1,12 +1,14 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { call, client } from '../../api/client'
-import { meQuery, signOut } from '../../api/queries'
+import { meQuery, operatorQuery, signOut } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { NAME_RULES, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
 import { Notice } from '../../components/Notice'
 import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
+import { ExportButton } from './ExportButton'
 import { useMe } from './guards'
 
 export function AccountPage() {
@@ -53,6 +55,29 @@ export function AccountPage() {
       <button type="button" className="button" disabled={logout.isPending} onClick={() => logout.mutate()}>
         {t('account.logout')}
       </button>
+      <section className="aside stack">
+        <h2>{t('export.title')}</h2>
+        <p>{t('export.lead')}</p>
+        <ExportButton />
+      </section>
+      <OperatorLink />
+      <section className="aside stack">
+        <h2>{t('deleteAccount.title')}</h2>
+        <p>{t('deleteAccount.hint')}</p>
+        <Link to="/account/delete">{t('deleteAccount.link')}</Link>
+      </section>
     </Page>
+  )
+}
+
+/** Asks only here whether this person runs the server, so that nobody else pays for it on every page. */
+function OperatorLink() {
+  const { data } = useQuery({ ...operatorQuery, retry: false, refetchOnWindowFocus: false })
+  if (!data) return null
+  return (
+    <section className="aside stack">
+      <h2>{t('operator.title')}</h2>
+      <Link to="/operator">{t('operator.link')}</Link>
+    </section>
   )
 }

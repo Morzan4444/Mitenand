@@ -22,6 +22,7 @@ const stats = z.object({
     householdsNearLimit: z.int(),
     warning: usage.warning,
   }),
+  storage: z.object(usage).describe('Bytes der Fotos aller WGs zusammen'),
   emailsToday: z.object({ ...usage, waiting: z.int() }).describe('Seit Mitternacht UTC'),
 })
 

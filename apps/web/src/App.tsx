@@ -1,9 +1,11 @@
 import { Route, Routes } from 'react-router'
 import { PlainLayout } from './components/PlainLayout'
 import { AccountPage } from './features/auth/AccountPage'
+import { AccountDeletedPage, DeleteAccountPage } from './features/auth/DeleteAccountPage'
 import { ForgotPage } from './features/auth/ForgotPage'
 import { GuestsOnly, SignedInOnly } from './features/auth/guards'
 import { LoginPage } from './features/auth/LoginPage'
+import { OperatorPage } from './features/auth/OperatorPage'
 import { RegisterPage } from './features/auth/RegisterPage'
 import { ResetPage } from './features/auth/ResetPage'
 import { VerifyPage } from './features/auth/VerifyPage'
@@ -14,7 +16,18 @@ import { HouseholdPage } from './features/household/HouseholdPage'
 import { HouseholdsPage } from './features/household/HouseholdsPage'
 import { InvitePage } from './features/household/InvitePage'
 import { StartPage } from './features/household/StartPage'
+import { ExitPage } from './features/exit/ExitPage'
+import { SettlementPage } from './features/exit/SettlementPage'
+import { WaivePage, WriteOffPage } from './features/exit/SettlePages'
+import { DeletedPage } from './features/money/DeletedPage'
+import { EditEntryPage } from './features/money/EditEntryPage'
+import { EntryPage } from './features/money/EntryPage'
 import { MoneyPage } from './features/money/MoneyPage'
+import { NewExpensePage } from './features/money/NewExpensePage'
+import { NewPaymentPage } from './features/money/NewPaymentPage'
+import { EditTemplatePage } from './features/recurring/EditTemplatePage'
+import { NewTemplatePage } from './features/recurring/NewTemplatePage'
+import { RecurringPage } from './features/recurring/RecurringPage'
 import { NotFoundPage } from './components/NotFoundPage'
 import { useNewVersion } from './pwa'
 
@@ -30,12 +43,15 @@ export function App() {
         <Route path="/forgot" element={<ForgotPage />} />
         <Route path="/verify" element={<VerifyPage />} />
         <Route path="/reset" element={<ResetPage />} />
+        <Route path="/account/deleted" element={<AccountDeletedPage />} />
         <Route path="/invite/:code" element={<InvitePage />} />
         <Route element={<SignedInOnly />}>
           <Route path="/" element={<StartPage />} />
           <Route path="/households" element={<HouseholdsPage />} />
           <Route path="/households/new" element={<CreateHouseholdPage />} />
           <Route path="/account" element={<AccountPage />} />
+          <Route path="/account/delete" element={<DeleteAccountPage />} />
+          <Route path="/operator" element={<OperatorPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>
@@ -43,6 +59,18 @@ export function App() {
         <Route path="/h/:hid" element={<HouseholdLayout />}>
           <Route index element={<HomePage />} />
           <Route path="money" element={<MoneyPage />} />
+          <Route path="money/new" element={<NewExpensePage />} />
+          <Route path="money/payment" element={<NewPaymentPage />} />
+          <Route path="money/deleted" element={<DeletedPage />} />
+          <Route path="money/entries/:eid" element={<EntryPage />} />
+          <Route path="money/entries/:eid/edit" element={<EditEntryPage />} />
+          <Route path="money/recurring" element={<RecurringPage />} />
+          <Route path="money/recurring/new" element={<NewTemplatePage />} />
+          <Route path="money/recurring/:rid" element={<EditTemplatePage />} />
+          <Route path="members/:mid/exit" element={<ExitPage />} />
+          <Route path="members/:mid/settlement" element={<SettlementPage />} />
+          <Route path="members/:mid/write-off" element={<WriteOffPage />} />
+          <Route path="members/:mid/waive" element={<WaivePage />} />
           <Route path="household" element={<HouseholdPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

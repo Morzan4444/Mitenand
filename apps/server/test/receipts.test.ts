@@ -5,7 +5,7 @@ import { request as httpRequest } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import pg from 'pg'
 import sharp from 'sharp'
 import { createSession } from '../src/auth/sessions.js'
@@ -15,6 +15,7 @@ import { uploadDeadline } from '../src/receipts/upload.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const MB = 1024 * 1024
+const GB = 1024 * MB
 const START = new Date('2027-01-10T12:00:00Z')
 const TODAY = '2027-01-10'
 
@@ -32,6 +33,7 @@ afterAll(async () => {
 beforeEach(() => {
   t.setNow(START)
   t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 250
+  t.config.LIMIT_RECEIPT_GB_TOTAL = 20
 })
 
 type Name = 'Anna' | 'Ben' | 'Caro'
@@ -432,6 +434,102 @@ describe('Hochladen', () => {
       await t.db.$client.query('drop trigger fail_receipt on receipts; drop function fail_receipt()')
     }
     await expectNothingStored(wg)
+  })
+})
+
+describe('Grenze für den ganzen Server', () => {
+  beforeEach(async () => {
+    t.config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD = 0
+    t.config.LIMIT_RECEIPT_GB_TOTAL = 1
+    await t.db.delete(receipts)
+  })
+  const counted = async () => {
+    const { rows } = await t.db.execute<{ bytes: string }>(sql`select receipt_bytes as bytes from storage_usage`)
+    return rows.map((row) => Number(row.bytes))
+  }
+  const stored = async () => (await t.db.select().from(receipts)).reduce((sum, row) => sum + row.bytes, 0)
+
+  test('ist sie erreicht, nimmt keine WG mehr Fotos an, alles andere geht', async () => {
+    const [full, other] = [await setUp(), await setUp()]
+    await full.occupy(await full.addExpense(), GB - 10)
+    const entryId = await other.addExpense()
+    const refused = await other.upload(entryId, await noise())
+    expect(code(refused)).toEqual([409, 'SERVER_STORAGE_FULL'])
+    expect(refused.json().error.message).toMatch(/Server/)
+    expect(await other.files()).toEqual([])
+    expect(await counted()).toEqual([GB - 10])
+    await other.addExpense()
+
+    // Without any space left, the upload is not even read.
+    await full.occupy(await full.addExpense(), 10)
+    expect(code(await other.upload(entryId, Buffer.from('kein Bild')))).toEqual([409, 'SERVER_STORAGE_FULL'])
+
+    t.config.LIMIT_RECEIPT_GB_TOTAL = 0
+    expect((await other.upload(entryId, await noise())).statusCode).toBe(201)
+  })
+
+  test('gleichzeitige Uploads aus zwei WGs überschreiten sie nicht', async () => {
+    const [one, two] = [await setUp(), await setUp()]
+    const entryIds = [await one.addExpense(), await two.addExpense()] as const
+    const image = await noise()
+    expect((await one.upload(entryIds[0], image)).statusCode).toBe(201)
+    const { bytes } = (await one.rows())[0]!
+    await one.occupy(entryIds[0], GB - bytes - Math.floor(bytes * 1.5))
+    // Holds both back until each has its photo ready, so that they really meet at the end.
+    const pending = await t.db.transaction(async (tx) => {
+      await tx.select().from(households).for('update')
+      const both = [one.upload(entryIds[0], image), two.upload(entryIds[1], image)]
+      const photos = async () => [...(await one.files()), ...(await two.files())].filter((name) => name.endsWith('.webp'))
+      await vi.waitFor(async () => expect(await photos()).toHaveLength(3), 10_000)
+      return both
+    })
+    const codes = (await Promise.all(pending)).map(code)
+    expect(codes).toEqual(expect.arrayContaining([[409, 'SERVER_STORAGE_FULL'], [201, undefined]]))
+    expect(await stored()).toBeLessThanOrEqual(GB)
+    expect(await counted()).toEqual([await stored()])
+  })
+
+  test('wer Platz freigibt, während andere hochladen, bringt nichts durcheinander', async () => {
+    const wgs = await Promise.all([setUp(), setUp(), setUp()])
+    const entryIds = await Promise.all(wgs.map((wg) => wg.addExpense()))
+    const image = await picture().jpeg().toBuffer()
+    const rounds = wgs.flatMap((wg, i) =>
+      Array.from({ length: 4 }, async (_, round) => {
+        const res = await wg.upload(entryIds[i]!, image)
+        expect(res.statusCode).toBe(201)
+        if (round % 2 === 0) expect((await wg.call('DELETE', `/receipts/${res.json().id}`)).statusCode).toBe(204)
+      }),
+    )
+    await Promise.all(rounds)
+    expect(await stored()).toBeGreaterThan(0)
+    expect(await counted()).toEqual([await stored()])
+  })
+
+  test('gelöschte Fotos, Ausgaben und WGs geben den Platz frei', async () => {
+    const wg = await setUp()
+    const [first, second, third] = [await wg.addExpense(), await wg.addExpense(), await wg.addExpense()]
+    const id = await wg.uploaded(first)
+    await wg.occupy(second, GB - (await stored()))
+    expect(code(await wg.upload(first, await noise()))).toEqual([409, 'SERVER_STORAGE_FULL'])
+    expect((await wg.call('DELETE', `/entries/${second}?version=1`)).statusCode).toBe(204)
+    expect(await counted()).toEqual([await stored()])
+    expect((await wg.upload(third, await noise())).statusCode).toBe(201)
+    expect((await wg.call('DELETE', `/receipts/${id}`)).statusCode).toBe(204)
+    expect(await counted()).toEqual([await stored()])
+    await t.db.delete(households).where(eq(households.id, wg.householdId))
+    expect(await counted()).toEqual([0])
+  })
+
+  test('eine WG sieht nur die Summe und kann sie nicht ändern', async () => {
+    const asApp = (query: ReturnType<typeof sql>) =>
+      t.db.transaction(async (tx) => {
+        await tx.execute(sql`set local role wgapp_app`)
+        return (await tx.execute(query)).rows
+      })
+    expect(await asApp(sql`select receipt_bytes from storage_usage`)).toHaveLength(1)
+    await expect(asApp(sql`update storage_usage set receipt_bytes = 0`)).rejects.toMatchObject({
+      cause: { code: '42501' },
+    })
   })
 })
 

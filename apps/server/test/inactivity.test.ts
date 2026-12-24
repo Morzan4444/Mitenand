@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { asc, eq, isNull } from 'drizzle-orm'
-import { emailOutbox, entries, households, inactivityWarnings, memberships, sessions, users } from '../src/db/schema.js'
+import { asc, eq, isNull, sql } from 'drizzle-orm'
+import {
+  emailOutbox,
+  entries,
+  households,
+  inactivityWarnings,
+  jobRuns,
+  memberships,
+  sessions,
+  users,
+} from '../src/db/schema.js'
 import { sendPendingMails, type Mail } from '../src/mail/outbox.js'
 import { cleanUpInactive } from '../src/operations/inactivity.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
-import { createHousehold, createTestApp, createUser, whileLocked } from './helpers.js'
+import { createHousehold, createTestApp, createUser, TEST_PASSWORD, whileLocked } from './helpers.js'
 
 const at = (day: string) => new Date(`${day}T12:00:00Z`)
 const START = at('2027-01-10')
@@ -27,13 +36,29 @@ beforeEach(async () => {
   sent = []
   await t.db.delete(households)
   await t.db.delete(emailOutbox)
+  await t.db.delete(jobRuns)
 })
 
 const deliver = async (mail: Mail) => void sent.push(mail)
 
+/** As if the server had been up all the time until this day. */
+async function upUntil(day: string) {
+  const ranAt = new Date(at(day).getTime() - 24 * 3_600_000)
+  await t.db.insert(jobRuns).values({ name: 'cleanUpInactive', ranAt }).onConflictDoUpdate({
+    target: jobRuns.name,
+    set: { ranAt },
+  })
+  t.setNow(at(day))
+}
+
 /** What the server does on that day. Returns the subjects of the new mails. */
 async function run(day: string, mailer = deliver) {
-  t.setNow(at(day))
+  await upUntil(day)
+  return runNow(mailer)
+}
+
+/** The same without pretending that it was up before. */
+async function runNow(mailer = deliver) {
   await cleanUpInactive(t)
   const before = sent.length
   await sendPendingMails({ ...t, mailer })
@@ -54,6 +79,12 @@ async function setUp<const Name extends string>(names: Name[]) {
     lastActivity: async () => (await t.db.select().from(households).where(ofHousehold))[0]?.lastActivityAt,
     get: (path: string, name: Name) =>
       t.app.inject({ url: `/api/v1/households/${wg.householdId}${path}`, headers: wg.members[name].headers }),
+    async deleteAccount(name: Name) {
+      const payload = { password: TEST_PASSWORD }
+      const { headers } = wg.members[name]
+      const res = await t.app.inject({ method: 'DELETE', url: '/api/v1/me', headers, payload })
+      expect(res.statusCode).toBe(204)
+    },
     leave: (name: Name, leftOn: string) =>
       t.db.update(memberships).set({ leftOn }).where(eq(memberships.id, wg.members[name].membershipId)),
   }
@@ -202,6 +233,56 @@ describe('Inaktive WG', () => {
     expect(await wg.lastActivity()).toEqual(at(FIRST))
   })
 
+  test('haben die letzten Admins kein Konto mehr, gehen die Warnungen an die übrigen Ausgezogenen', async () => {
+    const wg = await setUp(['Anna', 'Ben', 'Caro', 'Dora'])
+    // An admin who left earlier is one of the others.
+    await t.db.update(memberships).set({ role: 'admin' }).where(eq(memberships.id, wg.members.Dora.membershipId))
+    await wg.leave('Dora', '2027-01-20')
+    for (const name of ['Anna', 'Ben', 'Caro'] as const) await wg.leave(name, '2027-02-01')
+    t.setNow(at('2027-02-02'))
+    await wg.deleteAccount('Anna')
+    await wg.deleteAccount('Caro')
+    const others = [await wg.emailOf('Ben'), await wg.emailOf('Dora')].sort()
+    await run(FIRST)
+    expect(sent.map((mail) => mail.to).sort()).toEqual(others)
+
+    // The last warning is late, so its 14 days end after the twelve months.
+    expect(await run('2028-01-05')).toHaveLength(2)
+    await run('2028-01-18')
+    expect(await wg.exists()).toBe(true)
+    await run('2028-01-19')
+    expect(await wg.exists()).toBe(false)
+  })
+
+  test('hat niemand mehr ein Konto, wird nach 12 Monaten ohne Warnung samt Fotos gelöscht', async () => {
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    t.setNow(at('2027-02-02'))
+    for (const name of ['Anna', 'Ben'] as const) await wg.deleteAccount(name)
+    const files = join(t.config.UPLOAD_DIR, wg.householdId)
+    await mkdir(files, { recursive: true })
+    await writeFile(join(files, `${randomUUID()}.webp`), 'x')
+    for (const day of [FIRST, SECOND, THIRD, '2028-01-09']) await run(day)
+    expect(await wg.exists()).toBe(true)
+    await run(END)
+    expect(await wg.exists()).toBe(false)
+    expect(sent).toEqual([])
+    await expect(access(files)).rejects.toThrow()
+  })
+
+  test('mit einem einzigen verbliebenen Konto wird nie ohne zugestellte Warnung gelöscht', async () => {
+    silenceErrors()
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    t.setNow(at('2027-02-02'))
+    await wg.deleteAccount('Anna')
+    const broken = async () => {
+      throw new Error('kaputt')
+    }
+    for (const day of [FIRST, SECOND, THIRD, END, '2028-03-01']) await run(day, broken)
+    expect(await wg.exists()).toBe(true)
+  })
+
   test('nur an aktive Mitglieder mit bestätigter Adresse', async () => {
     const wg = await setUp(['Anna', 'Ben', 'Caro'])
     await wg.leave('Ben', '2027-02-01')
@@ -217,14 +298,132 @@ describe('Inaktive WG', () => {
     expect(await wg.exists()).toBe(true)
   })
 
+  test.each(['Anna', 'Ben'] as const)('der Link in der Mail öffnet genau diese WG: %s', async (name) => {
+    const wg = await setUp(['Anna', 'Ben'])
+    if (name === 'Ben') for (const each of ['Anna', 'Ben'] as const) await wg.leave(each, '2027-02-01')
+    if (name === 'Ben') await t.db.update(memberships).set({ role: 'admin' })
+    for (const day of [FIRST, SECOND, THIRD]) await run(day)
+    const mail = sent.findLast((one) => one.text.includes('/h/'))
+    expect(mail?.text).toContain(`${t.config.PUBLIC_URL}/h/${wg.householdId}\n`)
+
+    // What the page loads there. For people who moved out, the answer is 403, but it still counts.
+    t.setNow(at('2028-01-09'))
+    await t.app.inject({ url: '/api/v1/households', headers: wg.members[name].headers })
+    expect(await wg.lastActivity()).toEqual(START)
+    expect((await wg.get('/members', name)).statusCode).toBe(name === 'Anna' ? 200 : 403)
+    await run(END)
+    expect(await wg.exists()).toBe(true)
+    expect(await t.db.$count(inactivityWarnings)).toBe(0)
+  })
+
+  test('wer abgeschlossen hat, erfährt nur vom Export', async () => {
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    await t.db.update(memberships).set({ role: 'admin' })
+    await t.db.update(memberships).set({ closedAt: START }).where(eq(memberships.id, wg.members.Ben.membershipId))
+    await run(FIRST)
+    const [annas, bens] = [await wg.emailOf('Anna'), await wg.emailOf('Ben')]
+    const textTo = (to: string) => sent.find((mail) => mail.to === to)?.text
+    expect(textTo(annas)).toContain('/h/')
+    expect(textTo(bens)).toContain(`${t.config.PUBLIC_URL}/account\n`)
+    expect(textTo(bens)).not.toContain('/h/')
+    expect(textTo(bens)).not.toMatch(/öffnet sie/i)
+  })
+
+  describe('wer die Warnung erhielt, löscht das Konto', () => {
+    test('die andere Person wird neu gewarnt und hat wieder 14 Tage', async () => {
+      const wg = await setUp(['Anna', 'Ben'])
+      for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+      for (const day of [FIRST, SECOND, THIRD]) await run(day)
+      expect(new Set(sent.map((mail) => mail.to))).toEqual(new Set([await wg.emailOf('Anna')]))
+      t.setNow(at('2028-01-09'))
+      await wg.deleteAccount('Anna')
+      expect(await wg.lastActivity()).toEqual(START)
+
+      expect(await run(END)).toHaveLength(1)
+      expect(sent.at(-1)).toMatchObject({ to: await wg.emailOf('Ben'), text: expect.stringContaining('24.01.2028') })
+      await run('2028-01-23')
+      expect(await wg.exists()).toBe(true)
+      await run('2028-01-24')
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('bleibt jemand übrig, der sie auch erhielt, braucht es keine neue', async () => {
+      const wg = await setUp(['Anna', 'Ben'])
+      await t.db.update(memberships).set({ role: 'admin' })
+      for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+      for (const day of [FIRST, SECOND, THIRD]) await run(day)
+      t.setNow(at('2028-01-09'))
+      await wg.deleteAccount('Anna')
+      expect(await run(END)).toEqual([])
+      expect(await wg.exists()).toBe(false)
+    })
+  })
+
+  describe('der Server stand still', () => {
+    test('mehr als 3 Tage: die letzte Warnung wird erneuert', async () => {
+      const wg = await setUp(['Anna'])
+      for (const day of [FIRST, SECOND, THIRD]) await run(day)
+      t.setNow(at(END))
+      expect(await runNow()).toHaveLength(1)
+      expect(await wg.exists()).toBe(true)
+      expect(sent.at(-1)?.text).toContain('24.01.2028')
+      expect(await run('2028-01-23')).toEqual([])
+      expect(await wg.exists()).toBe(true)
+      await run('2028-01-24')
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('bis zu 3 Tage ändern nichts', async () => {
+      const wg = await setUp(['Anna'])
+      for (const day of [FIRST, SECOND, THIRD, '2028-01-07']) await run(day)
+      t.setNow(at(END))
+      expect(await runNow()).toEqual([])
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('eine wartende Mail mit altem Datum wird ersetzt', async () => {
+      const wg = await setUp(['Anna'])
+      await upUntil(THIRD)
+      await cleanUpInactive(t)
+      t.setNow(at('2028-02-01'))
+      expect(await runNow()).toHaveLength(1)
+      expect(sent[0]?.text).toContain('15.02.2028')
+      expect(await wg.exists()).toBe(true)
+    })
+  })
+
   test('Aktivität im letzten Moment verhindert die Löschung', async () => {
     const wg = await setUp(['Anna'])
     for (const day of [FIRST, SECOND, THIRD]) await run(day)
-    t.setNow(at(END))
+    await upUntil(END)
     await whileLocked(t.db, wg.householdId, [() => cleanUpInactive(t)], (tx) =>
       tx.update(households).set({ lastActivityAt: at(END) }).where(eq(households.id, wg.householdId)),
     )
     expect(await wg.exists()).toBe(true)
+  })
+
+  test('wartet auf ein Konto, das gerade gelöscht wird, ohne die WG zu sperren', async () => {
+    const wg = await setUp(['Anna', 'Ben'])
+    for (const name of ['Anna', 'Ben'] as const) await wg.leave(name, '2027-02-01')
+    await upUntil(FIRST)
+    // In the order of DELETE /me: the user first, then the household.
+    const running = await t.db.transaction(async (tx) => {
+      const anna = eq(users.id, wg.members.Anna.userId)
+      await tx.select().from(users).where(anna).for('update')
+      const cleanUp = cleanUpInactive(t)
+      await vi.waitFor(async () => {
+        const waiting = sql`select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+        expect((await t.db.execute(waiting)).rows).toHaveLength(1)
+      }, 10_000)
+      await tx.select().from(households).where(eq(households.id, wg.householdId)).for('update', { noWait: true })
+      const gone = { email: null, passwordHash: null, emailVerifiedAt: null, deletedAt: t.now() }
+      await tx.update(users).set(gone).where(anna)
+      return { cleanUp }
+    })
+    await running.cleanUp
+    const mails = await t.db.select().from(emailOutbox)
+    expect(mails.map((mail) => mail.to)).toEqual([await wg.emailOf('Ben')])
   })
 
   test('parallele Läufe warnen einmal, und ein Fehler in einer WG hält die anderen nicht auf', async () => {

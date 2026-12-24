@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { deleteExpired } from '../src/auth/service.js'
 import { createToken, hashToken } from '../src/auth/tokens.js'
 import { emailOutbox, emailTokens, memberships, receipts, sessions, throttles, users } from '../src/db/schema.js'
@@ -196,6 +196,39 @@ describe('Konto löschen', () => {
     expect(code(res!)).toEqual([409, 'LAST_ADMIN'])
   })
 
+  test('zwei Personen aus denselben zwei WGs löschen ihr Konto gleichzeitig', async () => {
+    const [first, second] = [await setUp(), await setUp()]
+    const { Anna, Ben } = first.members
+    // The same people in the second household, there invited the other way round.
+    const ids = { Anna: second.id('Ben'), Ben: second.id('Anna') }
+    for (const name of ['Anna', 'Ben'] as const) {
+      const { userId } = first.members[name]
+      await t.db.update(memberships).set({ userId }).where(eq(memberships.id, ids[name]))
+    }
+    const wgs = [first.householdId, second.householdId]
+    await t.db.update(memberships).set({ role: 'admin' }).where(inArray(memberships.householdId, wgs))
+    const results = await whileLocked(t.db, wgs.toSorted()[0]!, [() => remove(Anna.headers), () => remove(Ben.headers)])
+    expect(results.map((res) => res.statusCode)).toEqual([204, 204])
+    const rows = await t.db.select().from(memberships).where(inArray(memberships.userId, [Anna.userId, Ben.userId]))
+    expect(rows.map((row) => row.leftOn)).toEqual([TODAY, TODAY, TODAY, TODAY])
+    expect([(await rowOf(Anna.userId))?.email, (await rowOf(Ben.userId))?.email]).toEqual([null, null])
+  })
+
+  test('sind die beiden die letzten Admins, gelingt es nur einer Person, der anderen gar nicht', async () => {
+    const [first, second] = [await setUp(), await setUp()]
+    const { Anna, Ben } = first.members
+    for (const [name, id] of [['Anna', second.id('Ben')], ['Ben', second.id('Anna')]] as const) {
+      const { userId } = first.members[name]
+      await t.db.update(memberships).set({ userId, role: 'admin' }).where(eq(memberships.id, id))
+    }
+    await first.call('PATCH', `/members/${first.id('Ben')}`, { role: 'admin' })
+    const lowest = [first.householdId, second.householdId].sort()[0]!
+    const results = await whileLocked(t.db, lowest, [() => remove(Anna.headers), () => remove(Ben.headers)])
+    expect(results.map(code)).toEqual([[204, undefined], [409, 'LAST_ADMIN']])
+    const bens = await t.db.select().from(memberships).where(eq(memberships.userId, Ben.userId))
+    expect(bens.map((row) => row.leftOn)).toEqual([null, null])
+  })
+
   test('eine Anfrage, die währenddessen läuft, erstellt keine WG mehr', async () => {
     const { user, headers } = await createUser(t.app, 'Anna')
     const pending = await t.db.transaction(async (tx) => {
@@ -317,6 +350,15 @@ describe('Export', () => {
     expect(household.memberships).toMatchObject([{ leftOn: '2027-01-05', status: 'closed' }])
     expect(household.entries).toMatchObject([{ id }])
     expect(household.recurring).toEqual([])
+  })
+
+  test('höchstens zehnmal pro Stunde und Konto', async () => {
+    const [anna, ben] = [await createUser(t.app, 'Anna'), await createUser(t.app, 'Ben')]
+    const results = await Promise.all(Array.from({ length: 11 }, () => exportOf(anna.headers)))
+    expect(results.map((res) => res.statusCode).sort()).toEqual([...Array(10).fill(200), 429])
+    expect((await exportOf(ben.headers)).statusCode).toBe(200)
+    t.setNow(new Date(START.getTime() + 60 * 60_000))
+    expect((await exportOf(anna.headers)).statusCode).toBe(200)
   })
 
   test('ohne WG und ohne Anmeldung', async () => {

@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import type { Config } from '../src/config.js'
-import { emailOutbox, receipts, users } from '../src/db/schema.js'
+import { deleteExpired } from '../src/auth/service.js'
+import { emailOutbox, operatorWarnings, receipts, users } from '../src/db/schema.js'
 import { warnOperators } from '../src/operations/limits.js'
+import { serveWebApp } from '../src/web.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
 const MB = 1024 * 1024
+const GB = 1024 * MB
 const OPERATOR = 'chef@example.com'
 
 async function appWith(env: Partial<Config>) {
@@ -64,6 +70,7 @@ describe('Betreiberansicht', () => {
         householdsNearLimit: 0,
         warning: false,
       },
+      storage: { used: 10 * MB, limit: 20 * GB, warning: false },
       emailsToday: { used: 7, limit: 10, waiting: 1, warning: false },
     })
 
@@ -77,7 +84,12 @@ describe('Betreiberansicht', () => {
   })
 
   test('ausgeschaltete Grenzen warnen nie', async () => {
-    const off = { LIMIT_HOUSEHOLDS_TOTAL: 0, LIMIT_EMAILS_PER_DAY: 0, LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0 }
+    const off = {
+      LIMIT_HOUSEHOLDS_TOTAL: 0,
+      LIMIT_EMAILS_PER_DAY: 0,
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0,
+      LIMIT_RECEIPT_GB_TOTAL: 0,
+    }
     const t = await appWith({ OPERATOR_EMAILS: [OPERATOR], ...off })
     const { headers } = await createOperator(t)
     await occupy(t, 300 * MB)
@@ -85,6 +97,7 @@ describe('Betreiberansicht', () => {
     expect((await stats(t, headers)).json()).toMatchObject({
       households: { used: 1, limit: null, warning: false },
       receipts: { limitPerHouseholdBytes: null, householdsNearLimit: 0, warning: false },
+      storage: { used: 300 * MB, limit: null, warning: false },
       emailsToday: { used: 300, limit: null, warning: false },
     })
     await warnOperators(t)
@@ -126,6 +139,35 @@ describe('Warnung an die Betreiber', () => {
     expect(await subjects()).toHaveLength(3)
   })
 
+  test('deleteExpired vergisst die Tage nach 30 Tagen', async () => {
+    const t = await appWith({})
+    await t.db.insert(operatorWarnings).values([
+      { limitName: 'emails', day: '2026-12-10' },
+      { limitName: 'emails', day: '2026-12-11' },
+    ])
+    await deleteExpired(t)
+    expect(await t.db.select().from(operatorWarnings)).toEqual([{ limitName: 'emails', day: '2026-12-11' }])
+  })
+
+  test('ab 80 Prozent des ganzen Speicherplatzes', async () => {
+    const t = await appWith({
+      OPERATOR_EMAILS: [OPERATOR],
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0,
+      LIMIT_RECEIPT_GB_TOTAL: 1,
+    })
+    const { headers } = await createOperator(t)
+    const bytes = Math.ceil(0.4 * GB)
+    await occupy(t, bytes)
+    await warnOperators(t)
+    expect(await t.db.$count(emailOutbox)).toBe(0)
+    await occupy(t, bytes)
+    expect((await stats(t, headers)).json().storage).toEqual({ used: 2 * bytes, limit: GB, warning: true })
+    await warnOperators(t)
+    await warnOperators(t)
+    const mails = await t.db.select().from(emailOutbox)
+    expect(mails.map((mail) => mail.text)).toEqual([expect.stringContaining('LIMIT_RECEIPT_GB_TOTAL')])
+  })
+
   test('ohne Betreiber geschieht nichts', async () => {
     const t = await appWith({ LIMIT_HOUSEHOLDS_TOTAL: 1 })
     await createHousehold(t.app, ['Anna'])
@@ -153,6 +195,22 @@ describe('Anfragegrenze', () => {
     expect(await countRefused(20, () => send('10.0.0.1', '/healthz'))).toBe(0)
     t.setNow(new Date(START.getTime() + 60_000))
     expect((await send()).statusCode).toBe(401)
+  })
+
+  test('mit der Weboberfläche zählen unbekannte API-Adressen, ihre Seiten und Dateien nicht', async () => {
+    const t = await appWith({ LIMIT_REQUESTS_PER_MINUTE: 5 })
+    const dir = await mkdtemp(join(tmpdir(), 'web-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    await writeFile(join(dir, 'index.html'), 'WG')
+    await serveWebApp(t.app, dir)
+    for (const url of ['/', '/login', '/index.html', '/apiary']) {
+      expect(await countRefused(10, () => t.app.inject(url))).toBe(0)
+    }
+    expect(await countRefused(6, () => t.app.inject('/api/unbekannt?x=1'))).toBe(1)
+    for (const url of ['/api', '/api?x', '/api/v1/unbekannt', '/api/v1/me']) {
+      expect((await t.app.inject(url)).statusCode).toBe(429)
+    }
+    expect((await t.app.inject('/')).statusCode).toBe(200)
   })
 
   test('Angemeldete zählen pro Konto, über alle Adressen', async () => {
