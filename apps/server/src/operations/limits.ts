@@ -1,10 +1,11 @@
 import { isNotNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
-import { households, operatorWarnings, receipts, users } from '../db/schema.js'
+import { households, operatorWarnings, receipts, storageUsage, users } from '../db/schema.js'
 import { countMailsToday, countWaitingMails, enqueueMail } from '../mail/outbox.js'
 import { operatorMail, type LimitName } from './mails.js'
 
 const MB = 1024 * 1024
+const GB = 1024 * MB
 const WARN_AT = 0.8
 
 type Deps = Pick<AppDeps, 'config' | 'db' | 'now'>
@@ -28,10 +29,12 @@ export async function loadUsage({ config, db, now }: Deps) {
       householdsNearLimit: sql`count(*) filter (where ${near})`.mapWith(Number),
     })
     .from(perHousehold)
+  const [total] = await db.select({ bytes: storageUsage.receiptBytes }).from(storageUsage)
   return {
     accounts: await db.$count(users, isNotNull(users.emailVerifiedAt)),
     households: against(config.LIMIT_HOUSEHOLDS_TOTAL, await db.$count(households)),
     receipts: { ...photos!, limitPerHouseholdBytes, warning: photos!.householdsNearLimit > 0 },
+    storage: against(config.LIMIT_RECEIPT_GB_TOTAL * GB, total!.bytes),
     emailsToday: {
       ...against(config.LIMIT_EMAILS_PER_DAY, (await countMailsToday(db, now())).total),
       waiting: await countWaitingMails(db),
@@ -53,6 +56,7 @@ export async function warnOperators(deps: Deps): Promise<void> {
   const warnings: Record<LimitName, boolean> = {
     households: usage.households.warning,
     receipts: usage.receipts.warning,
+    storage: usage.storage.warning,
     emails: usage.emailsToday.warning,
   }
   const day = now().toISOString().slice(0, 10)

@@ -36,13 +36,17 @@ Dein Konto bleibt bestehen.
   }
 }
 
-export type LimitName = 'households' | 'receipts' | 'emails'
+export type LimitName = 'households' | 'receipts' | 'storage' | 'emails'
 
 const limitTexts: Record<LimitName, [subject: string, text: string]> = {
   households: ['WGs auf dem Server', 'Ist die Grenze erreicht, kann niemand mehr eine WG erstellen (LIMIT_HOUSEHOLDS_TOTAL).'],
   receipts: [
-    'Speicherplatz für Belegfotos',
+    'Belegfotos einer WG',
     'Das betrifft mindestens eine WG. Ist die Grenze erreicht, kann sie keine Fotos mehr hochladen (LIMIT_RECEIPT_MB_PER_HOUSEHOLD).',
+  ],
+  storage: [
+    'Belegfotos aller WGs',
+    'Ist die Grenze erreicht, kann niemand mehr Fotos hochladen (LIMIT_RECEIPT_GB_TOTAL).',
   ],
   emails: [
     'E-Mails pro Tag',

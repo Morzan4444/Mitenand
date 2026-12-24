@@ -288,7 +288,7 @@ describe('Row-Level Security', () => {
 
   test('jede Tabelle und jede Sicht ist geschützt oder ausdrücklich ohne WG-Bezug', async () => {
     // Add a table here only if its rows belong to no household.
-    const global = ['email_outbox', 'email_tokens', 'job_runs', 'operator_warnings', 'schema_migrations', 'sessions', 'throttles']
+    const global = ['email_outbox', 'email_tokens', 'job_runs', 'operator_warnings', 'schema_migrations', 'sessions', 'storage_usage', 'throttles']
     const condition = (column: string) =>
       `(${column} = (NULLIF(current_setting('app.household_id'::text, true), ''::text))::uuid)`
 

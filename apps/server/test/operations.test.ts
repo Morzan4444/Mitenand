@@ -13,6 +13,7 @@ import { createHousehold, createTestApp, createUser } from './helpers.js'
 const START = new Date('2027-01-10T12:00:00Z')
 const DAY = 24 * 60 * 60 * 1000
 const MB = 1024 * 1024
+const GB = 1024 * MB
 const OPERATOR = 'chef@example.com'
 
 async function appWith(env: Partial<Config>) {
@@ -69,6 +70,7 @@ describe('Betreiberansicht', () => {
         householdsNearLimit: 0,
         warning: false,
       },
+      storage: { used: 10 * MB, limit: 20 * GB, warning: false },
       emailsToday: { used: 7, limit: 10, waiting: 1, warning: false },
     })
 
@@ -82,7 +84,12 @@ describe('Betreiberansicht', () => {
   })
 
   test('ausgeschaltete Grenzen warnen nie', async () => {
-    const off = { LIMIT_HOUSEHOLDS_TOTAL: 0, LIMIT_EMAILS_PER_DAY: 0, LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0 }
+    const off = {
+      LIMIT_HOUSEHOLDS_TOTAL: 0,
+      LIMIT_EMAILS_PER_DAY: 0,
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0,
+      LIMIT_RECEIPT_GB_TOTAL: 0,
+    }
     const t = await appWith({ OPERATOR_EMAILS: [OPERATOR], ...off })
     const { headers } = await createOperator(t)
     await occupy(t, 300 * MB)
@@ -90,6 +97,7 @@ describe('Betreiberansicht', () => {
     expect((await stats(t, headers)).json()).toMatchObject({
       households: { used: 1, limit: null, warning: false },
       receipts: { limitPerHouseholdBytes: null, householdsNearLimit: 0, warning: false },
+      storage: { used: 300 * MB, limit: null, warning: false },
       emailsToday: { used: 300, limit: null, warning: false },
     })
     await warnOperators(t)
@@ -139,6 +147,25 @@ describe('Warnung an die Betreiber', () => {
     ])
     await deleteExpired(t)
     expect(await t.db.select().from(operatorWarnings)).toEqual([{ limitName: 'emails', day: '2026-12-11' }])
+  })
+
+  test('ab 80 Prozent des ganzen Speicherplatzes', async () => {
+    const t = await appWith({
+      OPERATOR_EMAILS: [OPERATOR],
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 0,
+      LIMIT_RECEIPT_GB_TOTAL: 1,
+    })
+    const { headers } = await createOperator(t)
+    const bytes = Math.ceil(0.4 * GB)
+    await occupy(t, bytes)
+    await warnOperators(t)
+    expect(await t.db.$count(emailOutbox)).toBe(0)
+    await occupy(t, bytes)
+    expect((await stats(t, headers)).json().storage).toEqual({ used: 2 * bytes, limit: GB, warning: true })
+    await warnOperators(t)
+    await warnOperators(t)
+    const mails = await t.db.select().from(emailOutbox)
+    expect(mails.map((mail) => mail.text)).toEqual([expect.stringContaining('LIMIT_RECEIPT_GB_TOTAL')])
   })
 
   test('ohne Betreiber geschieht nichts', async () => {

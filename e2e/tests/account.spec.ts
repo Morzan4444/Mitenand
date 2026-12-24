@@ -157,6 +157,7 @@ test('die Seite für den Betrieb gibt es nur für die Betreiber', async ({ page,
           householdsNearLimit: 2,
           warning: true,
         },
+        storage: { used: 4_000_000_000, limit: 21_474_836_480, warning: false },
         emailsToday: { used: 20, limit: 200, waiting: 0, warning: false },
       },
     }),
@@ -164,6 +165,7 @@ test('die Seite für den Betrieb gibt es nur für die Betreiber', async ({ page,
   await operator.reload()
   await expect(main(operator)).toContainText('Achtung: Mindestens 80 Prozent sind erreicht.400 von 500 (80 Prozent)')
   await expect(main(operator)).toContainText('Achtung: Die Grenze ist erreicht.250 MB von 250 MB (100 Prozent)')
+  await expect(main(operator)).toContainText('Fotos aller WGs3’814.7 MB von 20’480 MB (18 Prozent)')
   await expect(main(operator)).toContainText('1’234 mit bestätigter Adresse')
   await check(operator, 'operator-warning')
 })

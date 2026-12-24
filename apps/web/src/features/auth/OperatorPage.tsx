@@ -14,9 +14,10 @@ export function OperatorPage() {
   return (
     <Page title={t('operator.title')} lead={t('operator.lead')} back="/account">
       <Loaded query={query}>
-        {({ accounts, households, receipts, emailsToday }) => (
+        {({ accounts, households, storage, receipts, emailsToday }) => (
           <>
             <Usage title={t('operator.households')} {...households} format={formatNumber} />
+            <Usage title={t('operator.photosTotal')} {...storage} format={formatBytes} />
             <Usage
               title={t('operator.photos')}
               used={receipts.largestHouseholdBytes}
@@ -24,7 +25,6 @@ export function OperatorPage() {
               warning={receipts.warning}
               format={formatBytes}
             >
-              <p>{t('operator.photosTotal', { size: formatBytes(receipts.usedBytes) })}</p>
               {receipts.householdsNearLimit > 0 && (
                 <p>{t('operator.photosNear', { count: formatNumber(receipts.householdsNearLimit) })}</p>
               )}
