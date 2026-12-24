@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@wg-app/money": "*",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.10",
     "fastify-type-provider-zod": "^7.0.0",
