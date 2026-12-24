@@ -1,4 +1,4 @@
-import { dueDates, MoneyError } from '../src/index.ts'
+import { dueDates, MoneyError, nextDueDate } from '../src/index.ts'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -55,4 +55,12 @@ test.each([0, -1, 1.5, Number.NaN, 121, 1e300])('lehnt das Intervall %s ab', (in
 
 test('das längste Intervall ist 120', () => {
   expect(dueDates({ unit: 'month', interval: 120 }, '2027-01-31', null, '2037-01-31')).toEqual(['2027-01-31', '2037-01-31'])
+})
+
+test('der nächste Termin liegt strikt nach after, ohne after ist es der Start', () => {
+  expect(nextDueDate(monthly, '2027-01-31', null)).toBe('2027-01-31')
+  expect(nextDueDate(monthly, '2027-01-31', '2027-01-30')).toBe('2027-01-31')
+  expect(nextDueDate(monthly, '2027-01-31', '2027-01-31')).toBe('2027-02-28')
+  expect(nextDueDate({ unit: 'year', interval: 120 }, '2027-01-31', '2027-01-31')).toBe('2147-01-31')
+  expect(() => nextDueDate({ unit: 'week', interval: 0 }, '2027-01-31', null)).toThrow(MoneyError)
 })

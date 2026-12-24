@@ -1,4 +1,4 @@
-import type { Share, Split } from '@wg-app/money'
+import type { Rhythm, Share, Split } from '@wg-app/money'
 import { bigint, date, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
 // Mirrors the SQL files in migrations/, which are the source of truth for constraints and indexes.
@@ -125,4 +125,22 @@ export const entryHistory = pgTable('entry_history', {
   at: instant('at').notNull(),
   before: jsonb('before').$type<EntryContent>().notNull(),
   after: jsonb('after').$type<EntryContent>(),
+})
+
+/** 'all' stands for everybody who lives in the household on the due date. */
+export type RecurringSplit = Split | { mode: 'equal'; memberIds: 'all' }
+
+export const recurringExpenses = pgTable('recurring_expenses', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  householdId: uuid('household_id').notNull(),
+  description: text('description').notNull(),
+  amount: integer('amount').notNull(),
+  payerId: uuid('payer_id').notNull(),
+  split: jsonb('split').$type<RecurringSplit>().notNull(),
+  rhythm: jsonb('rhythm').$type<Rhythm>().notNull(),
+  startOn: date('start_on').notNull(),
+  endOn: date('end_on'),
+  lastBookedOn: date('last_booked_on'),
+  pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
+  createdBy: uuid('created_by').notNull(),
 })

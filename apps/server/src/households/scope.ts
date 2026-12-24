@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { exitRoutes } from '../exits/routes.js'
 import { ledgerRoutes } from '../ledger/routes.js'
+import { recurringRoutes } from '../recurring/routes.js'
 import { requireMembership } from './access.js'
 import { householdRoutes } from './routes.js'
 
@@ -14,4 +15,5 @@ export const householdScope: FastifyPluginAsyncZod = async (app) => {
   await app.register(householdRoutes)
   await app.register(ledgerRoutes)
   await app.register(exitRoutes)
+  await app.register(recurringRoutes)
 }

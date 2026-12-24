@@ -19,7 +19,7 @@ import {
 export const id = z.uuid().toLowerCase()
 export const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
 // Neither control characters nor half surrogate pairs, which PostgreSQL cannot store.
-const description = z
+export const description = z
   .string()
   .trim()
   .max(200)

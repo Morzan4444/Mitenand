@@ -63,9 +63,7 @@ export async function withHousehold<T>(
 ): Promise<T> {
   assertUuid(ctx.householdId)
   return db.transaction(async (tx) => {
-    // Both settings end with the transaction, so a pooled connection never keeps them.
-    await tx.execute(sql`set local role wgapp_app`)
-    await tx.execute(sql`select set_config('app.household_id', ${ctx.householdId}, true)`)
+    await enterHousehold(tx, ctx.householdId)
     if (ctx.admin || ctx.lock) await lockHousehold(tx, ctx.householdId)
     const { me, status } = await findAccess(tx, ctx, now())
     if (status !== 'active' && ctx.allow !== 'any') throw movedOut()
@@ -74,6 +72,27 @@ export async function withHousehold<T>(
     }
     return fn(tx, me, status)
   })
+}
+
+/**
+ * Like `withHousehold`, but on behalf of nobody and without any check of access. Only for jobs that
+ * the server runs by itself, never for something that a request asked for.
+ */
+export async function withHouseholdAsSystem<T>(
+  { db }: Pick<AppDeps, 'db'>,
+  householdId: string,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await enterHousehold(tx, householdId)
+    return fn(tx)
+  })
+}
+
+async function enterHousehold(tx: Tx, householdId: string): Promise<void> {
+  // Both settings end with the transaction, so a pooled connection never keeps them.
+  await tx.execute(sql`set local role wgapp_app`)
+  await tx.execute(sql`select set_config('app.household_id', ${householdId}, true)`)
 }
 
 declare module 'fastify' {

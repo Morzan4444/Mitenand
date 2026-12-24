@@ -10,14 +10,27 @@ export type Rhythm = { unit: 'week' | 'month' | 'year'; interval: number }
  * or all from `start` on if `after` is null.
  */
 export function dueDates(rhythm: Rhythm, start: string, after: string | null, until: string): string[] {
-  if (!Number.isInteger(rhythm.interval) || rhythm.interval < 1 || rhythm.interval > MAX_INTERVAL) {
-    throw new MoneyError('INVALID_INTERVAL', `Das Intervall muss eine ganze Zahl von 1 bis ${MAX_INTERVAL} sein.`)
-  }
+  assertInterval(rhythm)
   const dates: string[] = []
   for (let n = 0; ; n++) {
     const date = occurrence(rhythm, start, n)
     if (date > until) return dates
     if (after === null || date > after) dates.push(date)
+  }
+}
+
+/** The first due calendar day after `after`, or `start` itself if `after` is null. */
+export function nextDueDate(rhythm: Rhythm, start: string, after: string | null): string {
+  assertInterval(rhythm)
+  for (let n = 0; ; n++) {
+    const date = occurrence(rhythm, start, n)
+    if (after === null || date > after) return date
+  }
+}
+
+function assertInterval({ interval }: Rhythm): void {
+  if (!Number.isInteger(interval) || interval < 1 || interval > MAX_INTERVAL) {
+    throw new MoneyError('INVALID_INTERVAL', `Das Intervall muss eine ganze Zahl von 1 bis ${MAX_INTERVAL} sein.`)
   }
 }
 
