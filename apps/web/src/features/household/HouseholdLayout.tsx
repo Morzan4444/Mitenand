@@ -65,6 +65,7 @@ export function HouseholdLayout() {
                 </NavLink>
               ))}
             </nav>
+            {/* Loading the settlement also tells the server that the household is in use, see HomePage. */}
             {settlement && !OPEN_AFTER_EXIT.test(pathname) ? (
               <Navigate to={settlement.path} replace />
             ) : (

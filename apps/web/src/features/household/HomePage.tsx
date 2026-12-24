@@ -14,6 +14,9 @@ import { NextSteps } from './NextSteps'
 
 export function HomePage() {
   const household = useHousehold()
+  // Every visit has to load something below /households/:hid, as here. The server takes that as a
+  // sign that the household is in use; otherwise it is deleted some day. The list of households
+  // does not count, and the warning mails link to this page.
   const members = useQuery(membersQuery(household.id))
   const balances = useQuery(balancesQuery(household.id))
   const recurring = useQuery(recurringQuery(household.id))

@@ -99,6 +99,23 @@ test('was dem Löschen im Weg steht, nennt die WG und führt dorthin', async ({ 
   await expect(ben.page.getByRole('heading', { name: 'Skiweekend' })).toBeVisible()
 })
 
+test('wer die WG öffnet, bewahrt sie vor dem Löschen, auch nach dem Auszug', async ({ page, newPerson }) => {
+  const { hid, url, caro, moveOut } = await flat(page, newPerson)
+  await moveOut(caro)
+  const lastActivity = async () => {
+    const [row] = await db('select last_activity_at from households where id = $1', [hid])
+    return Date.now() - row.last_activity_at.getTime()
+  }
+  const day = 24 * 60 * 60 * 1000
+  for (const visitor of [page, caro.page]) {
+    await visitor.goto('/account')
+    await db(`update households set last_activity_at = now() - interval '300 days' where id = $1`, [hid])
+    // Like the link in the warning mail.
+    await visitor.goto(url())
+    await expect.poll(lastActivity).toBeLessThan(day)
+  }
+})
+
 test('die Seite für den Betrieb gibt es nur für die Betreiber', async ({ page, newPerson }, { project }) => {
   const requests: string[] = []
   page.on('request', (request) => {
