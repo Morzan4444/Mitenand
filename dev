@@ -46,6 +46,10 @@ case "$1" in
       echo "$USAGE" >&2
       exit 2
     fi
+    if ((10#$port == 3000)); then
+      echo "Port 3000 is used by the server inside the container, please choose another one." >&2
+      exit 2
+    fi
     options=(--publish "127.0.0.1:$port:$port" --env "WEB_PORT=$port" --env "PUBLIC_URL=http://localhost:$port")
     # Both run until one of them ends.
     set -- bash -c 'npm run dev -w @wg-app/server & npm run dev -w @wg-app/web & wait -n'

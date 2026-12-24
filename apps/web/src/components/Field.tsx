@@ -59,7 +59,8 @@ export function TextField({ label, hint, type, onChange, ...input }: TextFieldPr
           />
           {isPassword && (
             <button type="button" className="button quiet" onClick={() => setVisible(!visible)}>
-              {t(visible ? 'field.hide' : 'field.show')}
+              <span aria-hidden="true">{t(visible ? 'field.hide' : 'field.show')}</span>
+              <span className="visually-hidden">{t(visible ? 'field.hidePassword' : 'field.showPassword')}</span>
             </button>
           )}
         </div>

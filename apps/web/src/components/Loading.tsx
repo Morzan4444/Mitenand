@@ -1,5 +1,6 @@
-import type { UseQueryResult } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { createContext, useContext, type ReactNode } from 'react'
+import { ApiError } from '../api/client'
 import { t } from '../i18n/de'
 import { ErrorNotice } from './ErrorNotice'
 import { Page } from './Page'
@@ -27,10 +28,31 @@ interface LoadedProps<T> {
   children: (data: T) => ReactNode
 }
 
-/** Shows the data of a query, or that it is loading or has failed. */
+/** Set below a `Loaded` that already says that the shown data may be outdated. */
+const Reported = createContext(false)
+
+/**
+ * Shows the data of a query, or that it is loading or has failed. When refreshing fails, the data
+ * stays with a notice, unless the server says that this person may not see it (any more).
+ */
 export function Loaded<T>({ query, fullPage, children }: LoadedProps<T>) {
-  if (query.data !== undefined) return children(query.data)
-  if (!query.error) return fullPage ? <LoadingPage /> : <Loading />
-  const notice = <ErrorNotice error={query.error} onRetry={() => void query.refetch()} />
-  return fullPage ? <Page title={t('common.failed')}>{notice}</Page> : notice
+  const { data, error } = query
+  const queryClient = useQueryClient()
+  const reported = useContext(Reported)
+  if (data === undefined && !error) return fullPage ? <LoadingPage /> : <Loading />
+  if (data === undefined || isRefusal(error)) {
+    const notice = <ErrorNotice error={error} onRetry={() => void query.refetch()} />
+    return fullPage ? <Page title={t('common.failed')}>{notice}</Page> : notice
+  }
+  // One notice speaks for all parts of the screen, so it also repeats their requests.
+  const retry = () =>
+    void queryClient.refetchQueries({ type: 'active', predicate: ({ state }) => state.status === 'error' })
+  return (
+    <>
+      {error && !reported && <ErrorNotice error={error} note={t('common.outdated')} onRetry={retry} />}
+      <Reported value={reported || error !== null}>{children(data)}</Reported>
+    </>
+  )
 }
+
+const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404)

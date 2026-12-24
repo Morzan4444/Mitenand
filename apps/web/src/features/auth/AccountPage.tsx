@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { call, client } from '../../api/client'
-import { meQuery } from '../../api/queries'
+import { meQuery, signOut } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { NAME_RULES, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -15,15 +15,19 @@ export function AccountPage() {
   const rename = useMutation({
     mutationFn: (name: string) => call(client.PATCH('/api/v1/me', { body: { name } })),
     onSuccess: (user) => {
-      queryClient.setQueryData(meQuery.queryKey, user)
+      // Somebody else may have signed in while the answer was on its way.
+      queryClient.setQueryData(meQuery.queryKey, (me) => (me?.id === user.id ? user : me))
       // The lists of members contain the name as well.
       return queryClient.invalidateQueries({ queryKey: ['household'] })
     },
   })
   const logout = useMutation({
     mutationFn: () => call(client.POST('/api/v1/auth/logout')),
-    // A full page load leaves nothing of this person in memory.
-    onSuccess: () => window.location.assign('/login'),
+    onSuccess: async () => {
+      await signOut(queryClient)
+      // A full page load leaves nothing of this person in memory.
+      window.location.assign('/login')
+    },
   })
   return (
     <Page title={t('account.title')} back="/">

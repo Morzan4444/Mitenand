@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { call, client } from '../../api/client'
 import { householdsQuery, membersQuery, type Household, type Member } from '../../api/queries'
+import { changedFields } from '../../changedFields'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { SelectField, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -64,12 +65,18 @@ function MemberPlate({ household, member }: { household: Household; member: Memb
   )
 }
 
+type Values = Pick<Member, 'role' | 'joinedOn'>
+
 function MemberForm({ household, member, onClose }: { household: Household; member: Member; onClose: () => void }) {
   const queryClient = useQueryClient()
+  // What the fields show, whatever others change meanwhile.
+  const [opened] = useState<Values>({ role: member.role, joinedOn: member.joinedOn })
   const update = useMutation({
-    mutationFn: (body: { role: Member['role']; joinedOn: string }) => {
+    mutationFn: async (values: Values) => {
+      const body = changedFields(opened, values)
+      if (Object.keys(body).length === 0) return
       const path = { hid: household.id, mid: member.id }
-      return call(client.PATCH('/api/v1/households/{hid}/members/{mid}', { params: { path }, body }))
+      await call(client.PATCH('/api/v1/households/{hid}/members/{mid}', { params: { path }, body }))
     },
     onSuccess: async () => {
       // The own role is part of the list of households.
@@ -82,7 +89,7 @@ function MemberForm({ household, member, onClose }: { household: Household; memb
   })
   return (
     <Form onSubmit={({ role, joinedOn = '' }) => update.mutate({ role: role as Member['role'], joinedOn })}>
-      <SelectField label={t('members.role')} hint={t('members.roleHint')} name="role" defaultValue={member.role} autoFocus>
+      <SelectField label={t('members.role')} hint={t('members.roleHint')} name="role" defaultValue={opened.role} autoFocus>
         <option value="member">{t('members.role.member')}</option>
         <option value="admin">{t('members.role.admin')}</option>
       </SelectField>
@@ -90,7 +97,7 @@ function MemberForm({ household, member, onClose }: { household: Household; memb
         label={t('members.joinedOn')}
         name="joinedOn"
         type="date"
-        defaultValue={member.joinedOn}
+        defaultValue={opened.joinedOn}
         min="1900-01-01"
         max={member.leftOn ?? '9999-12-31'}
         required
