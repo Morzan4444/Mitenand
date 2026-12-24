@@ -1,10 +1,13 @@
 import { formatAmount } from '@wg-app/money'
-import type { Transfer } from '../../api/money'
+import type { Balances, Transfer } from '../../api/money'
 import type { Household } from '../../api/queries'
 import { t, type TextKey } from '../../i18n/de'
 
 /** Texts that exist twice: "….you" for the person themselves and "….other" with a {name}. */
 type PersonalText = { [K in TextKey]: K extends `${infer Base}.you` ? Base : never }[TextKey]
+
+export const ownBalance = ({ balances }: Balances, { me }: Household) =>
+  balances.find(({ memberId }) => memberId === me.id)?.balance ?? 0
 
 /** Speaks about the members of a household from the view of the person who is signed in. */
 export class People {
