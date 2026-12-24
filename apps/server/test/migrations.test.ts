@@ -1,0 +1,50 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runMigrations } from '../src/db/client.js'
+import { createTestApp } from './helpers.js'
+
+let t: Awaited<ReturnType<typeof createTestApp>>
+let dir: string
+
+beforeAll(async () => {
+  t = await createTestApp()
+})
+afterAll(async () => {
+  await t?.close()
+})
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'migrations-'))
+  await t.db.$client.query('drop table if exists log, schema_migrations')
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true })
+})
+
+const migration = (name: string, sql: string) => writeFile(join(dir, name), sql)
+const logged = async () => (await t.db.$client.query('select n from log order by n')).rows.map((r) => r.n)
+
+test('führt SQL-Dateien in Namensreihenfolge genau einmal aus', async () => {
+  await migration('0002_second.sql', 'insert into log values (2);')
+  await migration('0001_first.sql', 'create table log (n int); insert into log values (1);')
+  await runMigrations(t.db, dir)
+  await runMigrations(t.db, dir)
+  expect(await logged()).toEqual([1, 2])
+})
+
+test('gleichzeitige Starts führen nichts doppelt aus', async () => {
+  await migration('0001_first.sql', 'create table log (n int); select pg_sleep(0.2); insert into log values (1);')
+  await Promise.all([runMigrations(t.db, dir), runMigrations(t.db, dir), runMigrations(t.db, dir)])
+  expect(await logged()).toEqual([1])
+})
+
+test('eine fehlerhafte Datei wird ganz zurückgerollt und nicht vermerkt', async () => {
+  await migration('0001_first.sql', 'create table log (n int);')
+  await migration('0002_broken.sql', 'insert into log values (2); select nope;')
+  await expect(runMigrations(t.db, dir)).rejects.toThrow(/0002_broken\.sql/)
+  expect(await logged()).toEqual([])
+
+  await migration('0002_broken.sql', 'insert into log values (2);')
+  await runMigrations(t.db, dir)
+  expect(await logged()).toEqual([2])
+})

@@ -1,0 +1,6 @@
+.git
+.superpowers
+.env
+**/node_modules
+**/dist
+**/uploads
