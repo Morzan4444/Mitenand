@@ -43,6 +43,7 @@ const schema = z
     MAIL_FROM: z.string().optional(),
     // 0 disables a limit.
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: limit(250),
+    LIMIT_RECEIPT_GB_TOTAL: limit(20),
     LIMIT_MEMBERS: limit(15),
     LIMIT_HOUSEHOLDS_PER_USER: limit(5),
     LIMIT_HOUSEHOLDS_TOTAL: limit(500),

@@ -1,7 +1,7 @@
 import { and, count, eq, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
-import { receipts } from '../db/schema.js'
+import { receipts, storageUsage } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, withHousehold, type Membership } from '../households/access.js'
 import { assertUnlocked, getEntry, lockForWriting, participants } from '../ledger/service.js'
@@ -9,6 +9,7 @@ import { convertImage } from './images.js'
 import { removePhotos, removeUnreferenced, withTemporaryFile, writePhoto } from './store.js'
 
 const MB = 1024 * 1024
+const GB = 1024 * MB
 const MAX_PER_ENTRY = 10
 /** Bounds the disk space that somebody can fill with unfinished uploads. */
 const MAX_UPLOADS_PER_USER = 10
@@ -28,10 +29,14 @@ export async function addReceipt(
   receive: (path: string) => Promise<void>,
 ): Promise<{ receipt: Receipt; created: boolean }> {
   // Everything that can be refused is refused before the upload is read.
-  const { existing, householdId } = await withHousehold(deps, actor, async (tx, me) => ({
-    existing: (await findRepeated(tx, me, target)) ?? (await assertRoom(tx, deps, target.entryId, 1)),
-    householdId: me.householdId,
-  }))
+  const { existing, householdId } = await withHousehold(deps, actor, async (tx, me) => {
+    const repeated = await findRepeated(tx, me, target)
+    if (!repeated) {
+      await assertRoom(tx, deps, target.entryId, 1)
+      await assertServerHasRoom(tx, deps, 1)
+    }
+    return { existing: repeated, householdId: me.householdId }
+  })
   if (existing) return { receipt: existing, created: false }
 
   const photo = await limitUploads(actor.userId, () =>
@@ -50,6 +55,8 @@ export async function addReceipt(
       await assertRoom(tx, deps, target.entryId, photo.length)
       const receipt = { ...target, ...file, bytes: photo.length, createdBy: me.id, createdAt: now }
       await tx.insert(receipts).values(receipt)
+      // Only now: with the insert, this transaction holds the total, so no other upload can overtake it.
+      await assertServerHasRoom(tx, deps, 0)
       return { receipt, created: true }
     })
     if (!result.created) await removePhotos(deps, [file])
@@ -97,7 +104,7 @@ async function findRepeated(tx: Tx, me: Membership, { id, entryId }: Target): Pr
 }
 
 /** The entry takes another photo of this size. Only final with the lock on the household. */
-async function assertRoom(tx: Tx, { config }: AppDeps, entryId: string, bytes: number): Promise<undefined> {
+async function assertRoom(tx: Tx, { config }: AppDeps, entryId: string, bytes: number): Promise<void> {
   const entry = await getEntry(tx, entryId)
   if (entry.deletedAt) throw notFound()
   if (entry.kind !== 'expense') {
@@ -118,6 +125,16 @@ async function assertRoom(tx: Tx, { config }: AppDeps, entryId: string, bytes: n
   const limit = config.LIMIT_RECEIPT_MB_PER_HOUSEHOLD
   if (limit > 0 && used!.bytes + bytes > limit * MB) {
     throw new AppError(409, 'LIMIT_REACHED', 'Der Speicherplatz für Belegfotos dieser WG ist aufgebraucht.')
+  }
+}
+
+/** The photos of all households together, those of this transaction included, leave room for so many bytes. */
+async function assertServerHasRoom(tx: Tx, { config }: AppDeps, bytes: number): Promise<void> {
+  const limit = config.LIMIT_RECEIPT_GB_TOTAL
+  if (limit === 0) return
+  const [total] = await tx.select({ bytes: storageUsage.receiptBytes }).from(storageUsage)
+  if (total!.bytes + bytes > limit * GB) {
+    throw new AppError(409, 'SERVER_STORAGE_FULL', 'Auf diesem Server ist kein Platz mehr für Belegfotos.')
   }
 }
 
