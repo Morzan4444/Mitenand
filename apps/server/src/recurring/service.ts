@@ -1,6 +1,7 @@
 import { dueDates, nextDueDate, resolveSplit, type Split } from '@wg-app/money'
-import { and, asc, eq, isNull } from 'drizzle-orm'
+import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
 import { entries, households, memberships, recurringExpenses } from '../db/schema.js'
@@ -21,24 +22,29 @@ export type TemplateContent = Pick<
  * down, and returns the number of new entries. May run in parallel.
  */
 export async function bookDueExpenses(deps: Pick<AppDeps, 'db' | 'now'>, signal?: AbortSignal): Promise<number> {
+  // Templates past their end are left out as soon as bookOpenDates has marked them as finished.
+  const { pausedReason, endOn, lastBookedOn } = recurringExpenses
   const candidates = await deps.db
     .select({ template: recurringExpenses, timezone: households.timezone })
     .from(recurringExpenses)
     .innerJoin(households, eq(households.id, recurringExpenses.householdId))
-    .where(isNull(recurringExpenses.pausedReason))
+    .where(and(isNull(pausedReason), or(isNull(endOn), isNull(lastBookedOn), lt(lastBookedOn, endOn))))
   let booked = 0
   for (const { template, timezone } of candidates) {
     if (signal?.aborted) break
     const { id, householdId } = template
     try {
-      if (openDates(template, todayIn(timezone, deps.now())).length === 0) continue
+      const day = todayIn(timezone, deps.now())
+      if (openDates(template, day).length === 0 && !hasEnded(template, day)) continue
       booked += await withHouseholdAsSystem(deps, householdId, async (tx) => {
         const household = await lockHousehold(tx, householdId)
         // Read again under the lock: a parallel run or a member may have been faster.
         const current = await findTemplate(tx, id)
         if (!current || current.pausedReason) return 0
         const now = deps.now()
-        return bookOpenDates(tx, current, todayIn(household.timezone, now), now)
+        const result = await bookOpenDates(tx, current, todayIn(household.timezone, now), now)
+        await save(tx, result.template)
+        return result.booked
       })
     } catch (error) {
       console.error(`Recurring expense ${id} failed:`, loggable(error))
@@ -49,21 +55,14 @@ export async function bookDueExpenses(deps: Pick<AppDeps, 'db' | 'now'>, signal?
 
 // Everything below runs inside of withHousehold.
 
-export async function listTemplates(tx: Tx) {
-  const templates = await tx
-    .select()
-    .from(recurringExpenses)
-    .where(eq(recurringExpenses.householdId, currentHousehold))
-    .orderBy(asc(recurringExpenses.description), asc(recurringExpenses.id))
-  return templates.map(view)
-}
+export const listTemplates = async (tx: Tx) => (await loadTemplates(tx)).map(view)
 
 /** A start in the past books the missed dates at once. */
 export async function createTemplate(tx: Tx, me: Membership, content: TemplateContent, now: Date) {
   const household = await lockForWriting(tx, me.id, now)
   const today = todayIn(household.timezone, now)
   assertStart(content.startOn, today)
-  const draft = { ...content, lastBookedOn: null }
+  const draft = { ...content, lastBookedOn: null, missedOn: [] }
   const members = await loadMembers(tx)
   assertContent(draft, members)
   assertBookable(draft, members)
@@ -72,24 +71,39 @@ export async function createTemplate(tx: Tx, me: Membership, content: TemplateCo
     .values({ ...content, householdId: household.id, createdBy: me.id })
     .returning()
   if (!template) throw new Error('recurring expense was not created')
-  await bookOpenDates(tx, template, today, now)
-  return view(await getTemplate(tx, template.id))
+  return view(await save(tx, (await bookOpenDates(tx, template, today, now)).template))
 }
 
-/** Concerns only dates that are not booked yet. A paused template stays paused until it is resumed. */
+/**
+ * Never adds dates in the past: what is due by now is booked with the old content first, and a new
+ * schedule counts from today on. The new content applies to due dates only where the old one was not
+ * possible, for example because the payer left. A paused template stays paused until it is resumed.
+ */
 export async function updateTemplate(tx: Tx, me: Membership, id: string, changes: Partial<TemplateContent>, now: Date) {
   const household = await lockForWriting(tx, me.id, now)
   const today = todayIn(household.timezone, now)
-  const before = await getTemplate(tx, id)
+  let before = await getTemplate(tx, id)
+  const isActive = before.pausedReason === null
   if (changes.startOn && changes.startOn !== before.startOn) assertStart(changes.startOn, today)
-  const after = { ...before, ...changes }
   const members = await loadMembers(tx)
-  assertContent(after, members)
+  assertContent({ ...before, ...changes }, members)
+  if (!isActive) return view(await save(tx, applyChanges(before, changes, today)))
+
+  before = (await bookOpenDates(tx, before, today, now)).template
+  const after = { ...applyChanges(before, changes, today), pausedReason: null }
   // Other changes must not fail because somebody is about to leave; the template then pauses.
-  if (!after.pausedReason && (changes.payerId || changes.split)) assertBookable(after, members)
-  await tx.update(recurringExpenses).set(changes).where(isTemplate(id))
-  if (!after.pausedReason) await bookOpenDates(tx, after, today, now)
-  return view(await getTemplate(tx, id))
+  if (changes.payerId || changes.split) assertBookable(after, members)
+  return view(await save(tx, (await bookOpenDates(tx, after, today, now)).template))
+}
+
+function applyChanges(before: Template, changes: Partial<TemplateContent>, today: string): Template {
+  const after = { ...before, ...changes }
+  const schedule = ({ rhythm, startOn, endOn }: Template) => ({ rhythm, startOn, endOn })
+  if (isDeepStrictEqual(schedule(before), schedule(after))) return after
+  const missedOn = openDates(before, today)
+  // Nothing has ever been due: the start may still move back and bring dates to be booked.
+  if (before.lastBookedOn === null && missedOn.length === 0) return after
+  return { ...after, missedOn, lastBookedOn: latest(before.lastBookedOn, dayBefore(today), missedOn.at(-1)) }
 }
 
 /** Booked entries stay and then look like any other entry. */
@@ -112,20 +126,42 @@ export async function resumeTemplate(tx: Tx, me: Membership, id: string, skipMis
 
   const resumed = { ...paused, pausedReason: null }
   if (skipMissed) {
-    const yesterday = dayBefore(today)
-    if (paused.lastBookedOn === null || paused.lastBookedOn < yesterday) resumed.lastBookedOn = yesterday
+    resumed.missedOn = paused.missedOn.filter((date) => date >= today)
+    resumed.lastBookedOn = latest(paused.lastBookedOn, dayBefore(today))
   }
   assertBookable(resumed, await loadMembers(tx))
-  const { pausedReason, lastBookedOn } = resumed
-  await tx.update(recurringExpenses).set({ pausedReason, lastBookedOn }).where(isTemplate(id))
-  await bookOpenDates(tx, resumed, today, now)
-  return view(await getTemplate(tx, id))
+  return view(await save(tx, (await bookOpenDates(tx, resumed, today, now)).template))
 }
 
-/** Books in order up to the first date that is not possible, and pauses there. Needs the lock on the household. */
-async function bookOpenDates(tx: Tx, template: Template, today: string, now: Date): Promise<number> {
+/**
+ * Before the settlement of `leaving` is closed, everything due must be booked: afterwards the others
+ * would pay that person's share. Needs the lock on the household.
+ */
+export async function bookBeforeClosing(tx: Tx, leaving: Membership, today: string, now: Date): Promise<void> {
+  const blocking = []
+  for (let template of await loadTemplates(tx)) {
+    if (!template.pausedReason) {
+      template = await save(tx, (await bookOpenDates(tx, template, today, now)).template)
+    }
+    // Whatever is still open now belongs to a paused template.
+    const { id, description, payerId, split } = template
+    const concerned = isForAll(split) || [payerId, ...chosenMembers(split)].includes(leaving.id)
+    if (concerned && openDates(template, today).some((date) => isMemberOn(leaving, date))) {
+      blocking.push({ id, description })
+    }
+  }
+  if (blocking.length > 0) {
+    const message = 'Pausierte wiederkehrende Ausgaben mit dieser Person haben noch offene Termine.'
+    throw new AppError(409, 'RECURRING_OPEN', message, undefined, { templates: blocking })
+  }
+}
+
+/**
+ * Books in order up to the first date that is not possible, and pauses there. Returns the template
+ * as it stands then, still to be saved. Needs the lock on the household.
+ */
+async function bookOpenDates(tx: Tx, template: Template, today: string, now: Date) {
   const dates = openDates(template, today)
-  if (dates.length === 0) return 0
   const members = await loadMembers(tx)
   const { id, description, amount, payerId } = template
   let { lastBookedOn } = template
@@ -137,22 +173,28 @@ async function bookOpenDates(tx: Tx, template: Template, today: string, now: Dat
     const split = splitOn(template.split, members, date)
     const recurrence = { recurringId: id, recurringDueOn: date }
     await createExpense(tx, { id: randomUUID(), date, description, amount, payerId, split, ...recurrence }, null, now)
-    lastBookedOn = date
+    lastBookedOn = latest(lastBookedOn, date)
     booked++
   }
-  await tx.update(recurringExpenses).set({ lastBookedOn, pausedReason }).where(isTemplate(id))
-  return booked
+  // Marks it as finished, so that bookDueExpenses need not look at it again.
+  if (!pausedReason && hasEnded(template, today)) lastBookedOn = latest(lastBookedOn, template.endOn)
+  // The missed dates come first in `dates`.
+  const missedOn = template.missedOn.slice(booked)
+  return { template: { ...template, lastBookedOn, missedOn, pausedReason }, booked }
 }
 
-type Schedule = Pick<Template, 'rhythm' | 'startOn' | 'endOn' | 'lastBookedOn'>
+type Schedule = Pick<Template, 'rhythm' | 'startOn' | 'endOn' | 'lastBookedOn' | 'missedOn'>
 
-/** Due dates up to today that are not booked yet. */
-function openDates({ rhythm, startOn, endOn, lastBookedOn }: Schedule, today: string): string[] {
-  return dueDates(rhythm, startOn, lastBookedOn, endOn !== null && endOn < today ? endOn : today)
+const hasEnded = ({ endOn }: Schedule, today: string) => endOn !== null && endOn < today
+
+/** Due dates up to today that are not booked yet, in order. */
+function openDates({ rhythm, startOn, endOn, lastBookedOn, missedOn }: Schedule, today: string): string[] {
+  return [...missedOn, ...dueDates(rhythm, startOn, lastBookedOn, endOn !== null && endOn < today ? endOn : today)]
 }
 
 /** The first date that is not booked yet, or null after the end. */
-function nextOpenDate({ rhythm, startOn, endOn, lastBookedOn }: Schedule): string | null {
+function nextOpenDate({ rhythm, startOn, endOn, lastBookedOn, missedOn }: Schedule): string | null {
+  if (missedOn[0]) return missedOn[0]
   const next = nextDueDate(rhythm, startOn, lastBookedOn)
   return endOn !== null && next > endOn ? null : next
 }
@@ -172,6 +214,9 @@ function findProblem({ payerId, split }: Pick<Template, 'payerId' | 'split'>, me
   if (!chosenMembers(split).every((id) => canTakePart(members.get(id), date))) return 'SPLIT_INVALID'
   return null
 }
+
+const isForAll = (split: Template['split']): split is Exclude<Template['split'], Split> =>
+  split.mode === 'equal' && split.memberIds === 'all'
 
 /** The people named in the split; none for 'all'. */
 function chosenMembers(split: Template['split']): string[] {
@@ -208,8 +253,7 @@ function assertContent({ amount, payerId, split, startOn, endOn }: TemplateConte
   if (![payerId, ...chosenMembers(split)].every((id) => members.has(id))) {
     throw new AppError(400, 'UNKNOWN_MEMBER', 'Mindestens eine Person gehört nicht zu dieser WG.')
   }
-  const isForAll = split.mode === 'equal' && split.memberIds === 'all'
-  if (!isForAll) resolveSplit(amount, split as Split)
+  if (!isForAll(split)) resolveSplit(amount, split)
 }
 
 const problemMessages: Record<PausedReason, string> = {
@@ -227,6 +271,13 @@ function assertBookable(template: Schedule & Pick<Template, 'payerId' | 'split'>
 const isTemplate = (id: string) =>
   and(eq(recurringExpenses.householdId, currentHousehold), eq(recurringExpenses.id, id))
 
+const loadTemplates = (tx: Tx) =>
+  tx
+    .select()
+    .from(recurringExpenses)
+    .where(eq(recurringExpenses.householdId, currentHousehold))
+    .orderBy(asc(recurringExpenses.description), asc(recurringExpenses.id))
+
 async function findTemplate(tx: Tx, id: string): Promise<Template | undefined> {
   const [template] = await tx.select().from(recurringExpenses).where(isTemplate(id))
   return template
@@ -238,10 +289,20 @@ async function getTemplate(tx: Tx, id: string): Promise<Template> {
   return template
 }
 
-const view = ({ householdId: _, lastBookedOn, ...template }: Template) => ({
+async function save(tx: Tx, template: Template): Promise<Template> {
+  const { id, householdId: _, createdBy: __, ...columns } = template
+  await tx.update(recurringExpenses).set(columns).where(isTemplate(id))
+  return template
+}
+
+const view = ({ householdId: _, lastBookedOn, missedOn, ...template }: Template) => ({
   ...template,
-  nextDueOn: nextOpenDate({ ...template, lastBookedOn }),
+  nextDueOn: nextOpenDate({ ...template, lastBookedOn, missedOn }),
 })
+
+function latest(...days: (string | null | undefined)[]): string | null {
+  return days.reduce<string | null>((max, day) => (day && (max === null || day > max) ? day : max), null)
+}
 
 function dayBefore(day: string): string {
   const date = new Date(`${day}T00:00:00Z`)

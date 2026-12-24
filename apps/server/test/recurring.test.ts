@@ -168,6 +168,19 @@ describe('Buchen', () => {
     expect(logged).toHaveBeenCalledTimes(2)
   })
 
+  test('beendete Vorlagen werden nicht jedes Mal wieder geladen', async () => {
+    const wg = await setUp()
+    await wg.add({ endOn: '2027-02-15' })
+    expect(await bookOn('2027-02-15')).toBe(1)
+    expect(await bookOn('2027-02-16')).toBe(0)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => logged.mockRestore())
+    // Would be reported if the template were looked at.
+    await t.db.update(households).set({ timezone: 'Kaputt' })
+    expect(await bookOn('2027-02-17')).toBe(0)
+    expect(logged).not.toHaveBeenCalled()
+  })
+
   test('ein Abbruchsignal beendet den Lauf', async () => {
     const wg = await setUp()
     await wg.add()
@@ -239,6 +252,29 @@ describe('Pausieren und fortsetzen', () => {
     expect(resumed).toMatchObject({ pausedReason: null, nextDueOn: '2027-03-31' })
     expect(await wg.dates()).toEqual(['2027-01-31', '2027-02-28'])
     expect(await bookDueExpenses(t)).toBe(0)
+  })
+
+  test('eine Pause behält ihre ausgelassenen Termine, auch wenn sich der Rhythmus zweimal ändert', async () => {
+    const wg = await pausedSinceJanuary()
+    const week = { unit: 'week', interval: 1 }
+    const changes = { payerId: wg.id.Caro, rhythm: week, startOn: '2027-03-15' }
+    expect(await wg.ok('PATCH', wg.path, changes)).toMatchObject({ nextDueOn: '2027-01-31' })
+    // The first weekly date is due by now, as is the one of the week after.
+    t.setNow(noon('2027-03-22'))
+    await wg.ok('PATCH', wg.path, { rhythm: { unit: 'month', interval: 1 } })
+    expect(await wg.dates()).toEqual([])
+    expect(await wg.ok('POST', `${wg.path}/resume`)).toMatchObject({ pausedReason: null, nextDueOn: '2027-04-15' })
+    expect(await wg.dates()).toEqual(['2027-01-31', '2027-02-28', '2027-03-15', '2027-03-22'])
+    expect(await bookDueExpenses(t)).toBe(0)
+  })
+
+  test('skipMissed lässt auch Termine eines früheren Rhythmus weg, nur den von heute nicht', async () => {
+    const wg = await pausedSinceJanuary()
+    t.setNow(noon('2027-03-31'))
+    await wg.ok('PATCH', wg.path, { payerId: wg.id.Caro, rhythm: { unit: 'year', interval: 1 } })
+    const resumed = await wg.ok('POST', `${wg.path}/resume`, { skipMissed: true })
+    expect(resumed).toMatchObject({ pausedReason: null, nextDueOn: '2028-01-31' })
+    expect(await wg.dates()).toEqual(['2027-03-31'])
   })
 
   test('mit skipMissed geht es mit dem ersten Termin ab heute weiter', async () => {
@@ -346,6 +382,83 @@ describe('Vorlagen verwalten', () => {
     const { id } = await wg.add()
     await wg.ok('PATCH', `/recurring/${id}`, { startOn: '2026-12-05' })
     expect(await wg.dates()).toEqual(['2026-12-05', '2027-01-05'])
+  })
+
+  const yearly = { unit: 'year', interval: 1 }
+  const monthly = { unit: 'month', interval: 1 }
+
+  test('von jährlich auf monatlich mitten im Jahr: erst ab heute, ohne Nachträge', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add({ startOn: '2026-03-01', rhythm: yearly })
+    expect(await wg.dates()).toEqual(['2026-03-01'])
+    expect(await wg.ok('PATCH', `/recurring/${id}`, { rhythm: monthly })).toMatchObject({ nextDueOn: '2027-02-01' })
+    expect(await bookDueExpenses(t)).toBe(0)
+    expect(await bookOn('2027-02-01')).toBe(1)
+    expect(await wg.dates()).toEqual(['2026-03-01', '2027-02-01'])
+  })
+
+  test('fällt der neue Rhythmus auf heute, wird heute einmal gebucht', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add({ startOn: '2026-03-10', rhythm: yearly })
+    await wg.ok('PATCH', `/recurring/${id}`, { rhythm: monthly })
+    await wg.ok('PATCH', `/recurring/${id}`, { rhythm: { unit: 'week', interval: 1 }, startOn: TODAY })
+    expect(await wg.dates()).toEqual(['2026-03-10', TODAY])
+  })
+
+  test('eine vor langer Zeit beendete Vorlage geht nach dem Öffnen erst ab heute weiter', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add({ endOn: '2027-02-28' })
+    await bookOn('2027-03-15')
+    t.setNow(noon('2029-03-15'))
+    expect(await wg.ok('PATCH', `/recurring/${id}`, { endOn: null })).toMatchObject({ nextDueOn: '2029-03-31' })
+    expect(await bookDueExpenses(t)).toBe(0)
+    expect(await wg.dates()).toEqual(['2027-01-31', '2027-02-28'])
+  })
+
+  test('was bereits fällig ist, wird bei einer Änderung noch mit dem alten Inhalt gebucht', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add()
+    t.setNow(noon('2027-02-28'))
+    const changes = { amount: 9500, rhythm: yearly, startOn: '2027-03-05' }
+    expect(await wg.ok('PATCH', `/recurring/${id}`, changes)).toMatchObject({ amount: 9500, nextDueOn: '2027-03-05' })
+    expect(await wg.rows()).toMatchObject([
+      { date: '2027-01-31', amount: 9000 },
+      { date: '2027-02-28', amount: 9000 },
+    ])
+  })
+
+  test('zahlende Person am Fälligkeitstag korrigiert: der neue Inhalt gilt, ohne Pause', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add({ payerId: wg.id.Ben })
+    await wg.leave('Ben', '2027-02-10')
+    t.setNow(noon('2027-02-28'))
+    const changes = { payerId: wg.id.Caro, amount: 9500, rhythm: yearly }
+    const changed = await wg.ok('PATCH', `/recurring/${id}`, changes)
+    expect(changed).toMatchObject({ pausedReason: null, nextDueOn: '2028-01-31' })
+    expect(await wg.rows()).toMatchObject([
+      { date: '2027-01-31', payerId: wg.id.Ben, amount: 9000 },
+      { date: '2027-02-28', payerId: wg.id.Caro, amount: 9500 },
+    ])
+  })
+
+  test('hilft die Änderung nicht gegen das Hindernis, pausiert die Vorlage oder wird abgelehnt', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add({ payerId: wg.id.Ben })
+    await wg.leave('Ben', '2027-01-20')
+    await wg.leave('Caro', '2027-01-20')
+    t.setNow(noon('2027-01-31'))
+    expect(code(await wg.call('PATCH', `/recurring/${id}`, { payerId: wg.id.Caro }))).toEqual([409, 'PAYER_LEFT'])
+    const changed = await wg.ok('PATCH', `/recurring/${id}`, { amount: 100, rhythm: yearly })
+    expect(changed).toMatchObject({ amount: 100, pausedReason: 'PAYER_LEFT', nextDueOn: '2027-01-31' })
+    expect(await wg.dates()).toEqual([])
+  })
+
+  test('ein vorverlegter Start bucht nach der ersten Buchung nichts mehr nach', async () => {
+    const wg = await setUp()
+    const { id } = await wg.add()
+    await bookOn('2027-02-28')
+    expect(await wg.ok('PATCH', `/recurring/${id}`, { startOn: '2026-12-05' })).toMatchObject({ nextDueOn: '2027-03-05' })
+    expect(await wg.dates()).toEqual(['2027-01-31', '2027-02-28'])
   })
 
   test('das Ende lässt sich setzen und entfernen', async () => {
