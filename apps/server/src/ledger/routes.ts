@@ -15,16 +15,16 @@ import {
 } from './service.js'
 
 // PostgreSQL returns ids in lower case; they must be comparable with those from requests.
-const id = z.uuid().toLowerCase()
-const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
+export const id = z.uuid().toLowerCase()
+export const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
 // Neither control characters nor half surrogate pairs, which PostgreSQL cannot store.
-const description = z
+export const description = z
   .string()
   .trim()
   .max(200)
   .regex(/^[^\p{Cc}\p{Cs}]*$/u)
 const share = z.object({ memberId: id, amount: z.int().min(0).max(MAX_AMOUNT) })
-const split = z.discriminatedUnion('mode', [
+export const split = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('equal'), memberIds: z.array(id) }),
   z.object({ mode: z.literal('weights'), weights: z.array(z.object({ memberId: id, weight: z.int().min(1) })) }),
   z.object({ mode: z.literal('exact'), shares: z.array(share) }),

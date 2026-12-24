@@ -240,7 +240,7 @@ async function assertAllowed(tx: Tx, kind: Draft['kind'], content: EntryContent,
 const nextYear = (day: string) => `${Number(day.slice(0, 4)) + 1}${day.slice(4)}`
 
 /** Makes all writing in a household happen one after the other. */
-async function lockForWriting(tx: Tx, actorId: string | null, now: Date): Promise<Household> {
+export async function lockForWriting(tx: Tx, actorId: string | null, now: Date): Promise<Household> {
   const household = await lockHousehold(tx, currentHousehold)
   if (actorId !== null) {
     await tx.update(households).set({ lastActivityAt: now }).where(eq(households.id, household.id))

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Split } from '@wg-app/money'
 import { and, eq, sql } from 'drizzle-orm'
-import { entries, entryHistory, entryShares, households, memberships } from '../src/db/schema.js'
+import { entries, entryHistory, entryShares, households, memberships, recurringExpenses } from '../src/db/schema.js'
 import { withHousehold } from '../src/households/access.js'
 import { createExpense, loadBalances } from '../src/ledger/service.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
@@ -79,6 +79,14 @@ async function setUp() {
     },
     leave: (name: Name, leftOn: string, closedAt: Date | null = null) =>
       t.db.update(memberships).set({ leftOn, closedAt }).where(eq(memberships.id, id[name])),
+    async addTemplate() {
+      const content = { description: 'Miete', amount: 100, payerId: id.Anna, split: all, startOn: TODAY }
+      const [template] = await t.db
+        .insert(recurringExpenses)
+        .values({ ...content, householdId, rhythm: { unit: 'month', interval: 1 }, createdBy: id.Anna })
+        .returning()
+      return template!.id
+    },
     /** As Task 6 will do it: Caro's debt is spread over Anna and Ben. */
     async addWriteOff() {
       const entryId = randomUUID()
@@ -173,7 +181,7 @@ describe('Ausgaben und Zahlungen', () => {
     t.setNow(at(16))
     const ctx = { userId: wg.members.Anna.userId, householdId: wg.householdId }
     const input = { id: randomUUID(), date: TODAY, description: 'Miete', amount: 100, payerId: wg.id.Anna, split: wg.all }
-    const recurring = { recurringId: randomUUID(), recurringDueOn: TODAY }
+    const recurring = { recurringId: await wg.addTemplate(), recurringDueOn: TODAY }
     const { entry } = await withHousehold(t, ctx, (tx) => createExpense(tx, { ...input, ...recurring }, null, t.now()))
     expect(entry.createdBy).toBeNull()
     expect(await activity()).toEqual(at(15))
@@ -689,7 +697,7 @@ describe('Die Datenbank weist widersprüchliche Buchungen ab', () => {
 
   test('dieselbe Fälligkeit einer Vorlage nur einmal', async () => {
     const wg = await setUp()
-    const entry = { recurringId: randomUUID(), recurringDueOn: TODAY }
+    const entry = { recurringId: await wg.addTemplate(), recurringDueOn: TODAY }
     await insert(wg, { entry })
     await expect(insert(wg, { entry })).rejects.toThrow()
   })
