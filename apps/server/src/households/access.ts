@@ -1,4 +1,4 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm'
+import { and, eq, lte, sql, type SQL } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
@@ -7,6 +7,8 @@ import type { Db, Tx } from '../db/client.js'
 import { households, memberships } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { todayIn } from './dates.js'
+
+const DAY = 24 * 60 * 60_000
 
 export type Household = typeof households.$inferSelect
 export type Membership = typeof memberships.$inferSelect
@@ -89,6 +91,19 @@ export async function withHouseholdAsSystem<T>(
   })
 }
 
+/**
+ * Like `withHouseholdAsSystem`, for one part of a transaction that also concerns other tables or
+ * households. Who may do it is up to the caller.
+ */
+export async function inHousehold<T>(tx: Tx, householdId: string, fn: () => Promise<T>): Promise<T> {
+  await enterHousehold(tx, householdId)
+  const result = await fn()
+  // After an error the transaction is over anyway.
+  await tx.execute(sql`set local role none`)
+  await tx.execute(sql`select set_config('app.household_id', '', true)`)
+  return result
+}
+
 async function enterHousehold(tx: Tx, householdId: string): Promise<void> {
   // Both settings end with the transaction, so a pooled connection never keeps them.
   await tx.execute(sql`set local role wgapp_app`)
@@ -112,7 +127,18 @@ export async function requireMembership(req: FastifyRequest): Promise<void> {
   const { hid: householdId } = req.params as { hid: string }
   assertUuid(householdId)
   req.household = { userId, householdId }
-  await findAccess(db, req.household, now())
+  const { lastActivityAt } = await findAccess(db, req.household, now())
+  await recordVisit(db, householdId, lastActivityAt, now())
+}
+
+/** Opening a household keeps it from being deleted as unused. Written at most once a day. */
+async function recordVisit(db: Db, householdId: string, lastActivityAt: Date, now: Date): Promise<void> {
+  const dayAgo = new Date(now.getTime() - DAY)
+  if (lastActivityAt > dayAgo) return
+  await db
+    .update(households)
+    .set({ lastActivityAt: now })
+    .where(and(eq(households.id, householdId), lte(households.lastActivityAt, dayAgo)))
 }
 
 /** Locks the household until the end of the transaction. Take it before checks that others could overtake. */
@@ -124,7 +150,7 @@ export async function lockHousehold(tx: Tx, householdId: string | SQL<string>): 
 
 async function findAccess(db: Db | Tx, { userId, householdId }: HouseholdContext, now: Date) {
   const rows = await db
-    .select({ membership: memberships, timezone: households.timezone })
+    .select({ membership: memberships, timezone: households.timezone, lastActivityAt: households.lastActivityAt })
     .from(memberships)
     .innerJoin(households, eq(households.id, memberships.householdId))
     .where(and(eq(memberships.householdId, householdId), eq(memberships.userId, userId)))
@@ -133,7 +159,7 @@ async function findAccess(db: Db | Tx, { userId, householdId }: HouseholdContext
   const today = todayIn(first.timezone, now)
   const me = currentMembership(rows.map((row) => row.membership), today)
   if (!me) throw notFound()
-  return { me, status: memberStatus(me, today) }
+  return { me, status: memberStatus(me, today), lastActivityAt: first.lastActivityAt }
 }
 
 function assertUuid(id: string): void {

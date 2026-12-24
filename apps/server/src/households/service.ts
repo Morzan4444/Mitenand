@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
+import { unauthenticated } from '../auth/sessions.js'
 import { createToken } from '../auth/tokens.js'
 import type { Tx } from '../db/client.js'
 import { LOCKS } from '../db/locks.js'
@@ -209,7 +210,10 @@ async function join(tx: Tx, householdId: string, userId: string, role: Membershi
 }
 
 async function lockUser(tx: Tx, userId: string): Promise<void> {
-  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update')
+  const existing = and(eq(users.id, userId), isNull(users.deletedAt))
+  const [user] = await tx.select({ id: users.id }).from(users).where(existing).for('update')
+  // Deleted since the request began.
+  if (!user) throw unauthenticated()
 }
 
 /** Needs the lock on the user. */

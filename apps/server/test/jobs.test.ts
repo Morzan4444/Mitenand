@@ -95,9 +95,9 @@ test('Mails warten höchstens 5 Sekunden', () => {
   expect(mails).toMatchObject({ tickMs: 5000, jobs: [{ everyMs: 0 }] })
 })
 
-test('verwaiste Fotos werden täglich aufgeräumt', () => {
+test.each(['removeOrphanedFiles', 'cleanUpInactive'])('%s läuft täglich', (name) => {
   const all = RUNNERS.flatMap((runner) => runner.jobs)
-  expect(all).toContainEqual(expect.objectContaining({ name: 'removeOrphanedFiles', everyMs: 24 * 60 * MINUTE }))
+  expect(all).toContainEqual(expect.objectContaining({ name, everyMs: 24 * 60 * MINUTE }))
 })
 
 test('jede Sperre hat ihre eigene Nummer', () => {

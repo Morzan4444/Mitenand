@@ -283,7 +283,30 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Konto gelöscht, aktive Mitgliedschaften enden heute */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch: {
@@ -317,6 +340,198 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/api/v1/me/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: date-time */
+                            exportedAt: string;
+                            profile: {
+                                /** Format: uuid */
+                                id: string;
+                                email: string;
+                                name: string;
+                                /** Format: date-time */
+                                createdAt: string;
+                            };
+                            households: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                currency: string;
+                                timezone: string;
+                                memberships: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    role: "admin" | "member";
+                                    joinedOn: string;
+                                    leftOn: string | null;
+                                    /** @enum {string} */
+                                    status: "active" | "movedOut" | "closed";
+                                }[];
+                                entries: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    kind: "expense" | "payment" | "writeOff";
+                                    date: string;
+                                    description: string;
+                                    /** @description In Rappen */
+                                    amount: number;
+                                    payer: {
+                                        name: string;
+                                        me: boolean;
+                                    };
+                                    to: {
+                                        name: string;
+                                        me: boolean;
+                                    } | null;
+                                    direction: ("debt" | "credit") | null;
+                                    shares: {
+                                        name: string;
+                                        me: boolean;
+                                        amount: number;
+                                    }[];
+                                    createdBy: {
+                                        name: string;
+                                        me: boolean;
+                                    } | null;
+                                    /** Format: date-time */
+                                    createdAt: string;
+                                }[];
+                                recurring: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    description: string;
+                                    amount: number;
+                                    payer: {
+                                        name: string;
+                                        me: boolean;
+                                    };
+                                    split: {
+                                        /** @enum {string} */
+                                        mode: "equal" | "weights" | "exact";
+                                        members: "all" | {
+                                            name: string;
+                                            me: boolean;
+                                            weight?: number;
+                                            amount?: number;
+                                        }[];
+                                    };
+                                    rhythm: {
+                                        /** @enum {string} */
+                                        unit: "week" | "month" | "year";
+                                        interval: number;
+                                    };
+                                    startOn: string;
+                                    endOn: string | null;
+                                }[];
+                                receipts: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** Format: uuid */
+                                    entryId: string;
+                                    bytes: number;
+                                    /** Format: date-time */
+                                    createdAt: string;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Konten mit bestätigter Adresse */
+                            accounts: number;
+                            households: {
+                                used: number;
+                                /** @description Leer, wenn die Grenze ausgeschaltet ist */
+                                limit: number | null;
+                                /** @description Mindestens 80 Prozent der Grenze sind erreicht */
+                                warning: boolean;
+                            };
+                            receipts: {
+                                usedBytes: number;
+                                largestHouseholdBytes: number;
+                                /** @description Leer, wenn die Grenze ausgeschaltet ist */
+                                limitPerHouseholdBytes: number | null;
+                                householdsNearLimit: number;
+                                /** @description Mindestens 80 Prozent der Grenze sind erreicht */
+                                warning: boolean;
+                            };
+                            /** @description Seit Mitternacht UTC */
+                            emailsToday: {
+                                used: number;
+                                /** @description Leer, wenn die Grenze ausgeschaltet ist */
+                                limit: number | null;
+                                /** @description Mindestens 80 Prozent der Grenze sind erreicht */
+                                warning: boolean;
+                                waiting: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/households": {

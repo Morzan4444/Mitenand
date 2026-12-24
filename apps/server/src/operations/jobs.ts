@@ -5,6 +5,8 @@ import { loggable } from '../errors.js'
 import { sendPendingMails, type MailDeps } from '../mail/outbox.js'
 import { removeOrphanedFiles } from '../receipts/store.js'
 import { bookDueExpenses } from '../recurring/service.js'
+import { cleanUpInactive } from './inactivity.js'
+import { warnOperators } from './limits.js'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -36,6 +38,8 @@ export const RUNNERS: Runner[] = [
     jobs: [
       { name: 'bookDueExpenses', everyMs: 0, run: bookDueExpenses },
       { name: 'deleteExpired', everyMs: 60 * MINUTE, run: deleteExpired },
+      { name: 'warnOperators', everyMs: 10 * MINUTE, run: warnOperators },
+      { name: 'cleanUpInactive', everyMs: DAY, run: cleanUpInactive },
       { name: 'removeOrphanedFiles', everyMs: DAY, run: removeOrphanedFiles },
     ],
   },

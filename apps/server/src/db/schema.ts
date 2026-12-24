@@ -7,11 +7,13 @@ const instant = (name: string) => timestamp(name, { withTimezone: true })
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
-  email: text('email').notNull(),
+  /** Null only after the account was deleted, like the password. */
+  email: text('email'),
   name: text('name').notNull(),
-  passwordHash: text('password_hash').notNull(),
+  passwordHash: text('password_hash'),
   emailVerifiedAt: instant('email_verified_at'),
   createdAt: instant('created_at').notNull().defaultNow(),
+  deletedAt: instant('deleted_at'),
 })
 
 export const sessions = pgTable('sessions', {
@@ -48,7 +50,22 @@ export const emailOutbox = pgTable('email_outbox', {
   nextAttemptAt: instant('next_attempt_at'),
   lastError: text('last_error'),
   sentAt: instant('sent_at'),
+  inactivityWarningId: uuid('inactivity_warning_id'),
 })
+
+export const inactivityWarnings = pgTable('inactivity_warnings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  householdId: uuid('household_id').notNull(),
+  stage: integer('stage').notNull(),
+  queuedAt: instant('queued_at').notNull(),
+  deliveredAt: instant('delivered_at'),
+})
+
+export const operatorWarnings = pgTable(
+  'operator_warnings',
+  { limitName: text('limit_name').notNull(), day: date('day').notNull() },
+  (t) => [primaryKey({ columns: [t.limitName, t.day] })],
+)
 
 export const households = pgTable('households', {
   id: uuid('id').primaryKey().defaultRandom(),

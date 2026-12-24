@@ -12,6 +12,9 @@ import { loggerOptions } from './logging.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
 import { registerOpenApi } from './openapi.js'
+import { accountRoutes } from './operations/account.js'
+import { operatorRoutes } from './operations/operator.js'
+import { registerRequestLimit } from './operations/request-limit.js'
 
 export interface AppDeps {
   config: Config
@@ -25,11 +28,16 @@ declare module 'fastify' {
   }
 }
 
+/** For receiving a whole request. Longer than the deadline that uploads have for themselves. */
+const REQUEST_TIMEOUT = 5 * 60_000
+
 /** `onRoute` is told about every route; the tests use it to check all of them. */
 export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) => void): Promise<FastifyInstance> {
   const { config, db } = deps
   const app = Fastify({
     logger: config.NODE_ENV !== 'test' && loggerOptions,
+    // Without it, a client that stays silent could keep its connection forever.
+    requestTimeout: REQUEST_TIMEOUT,
     // Counted from this server outwards: what comes before the entries of our own proxies was
     // written by the client itself.
     trustProxy: (_address: string, hop: number) => hop < config.TRUST_PROXY,
@@ -61,7 +69,10 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   await registerOpenApi(app)
   await app.register(cookie)
   registerSessionCookie(app)
+  registerRequestLimit(app)
   await app.register(authRoutes, { prefix: '/api/v1' })
+  await app.register(accountRoutes, { prefix: '/api/v1' })
+  await app.register(operatorRoutes, { prefix: '/api/v1' })
   await app.register(publicHouseholdRoutes, { prefix: '/api/v1' })
   await app.register(householdScope, { prefix: '/api/v1/households/:hid' })
 

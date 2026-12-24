@@ -17,6 +17,8 @@ test('setzt die Standardwerte', () => {
     LIMIT_HOUSEHOLDS_PER_USER: 5,
     LIMIT_HOUSEHOLDS_TOTAL: 500,
     LIMIT_EMAILS_PER_DAY: 200,
+    LIMIT_REQUESTS_PER_MINUTE: 300,
+    OPERATOR_EMAILS: [],
   })
 })
 
@@ -51,6 +53,12 @@ test('REGISTRATION_ENABLED=false schaltet die Registrierung aus', () => {
 
 test.each([['true', 1], ['false', 0], ['2', 2]])('TRUST_PROXY=%s vertraut %i Proxys', (value, hops) => {
   expect(loadConfig({ DATABASE_URL, TRUST_PROXY: value }).TRUST_PROXY).toBe(hops)
+})
+
+test('OPERATOR_EMAILS ist eine Liste, ohne Unterschied zwischen gross und klein', () => {
+  const config = loadConfig({ DATABASE_URL, OPERATOR_EMAILS: ' Anna@Example.com, ben@example.com, ' })
+  expect(config.OPERATOR_EMAILS).toEqual(['anna@example.com', 'ben@example.com'])
+  expect(() => loadConfig({ DATABASE_URL, OPERATOR_EMAILS: 'anna' })).toThrow(/OPERATOR_EMAILS/)
 })
 
 const production = {

@@ -1,14 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { and, eq, gt, inArray, isNull, lte, notInArray, or } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNotNull, isNull, lte, notExists, notInArray, or } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
-import { emailTokens, invites, sessions, throttles, users } from '../db/schema.js'
+import { emailTokens, invites, memberships, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { isValidInvite } from '../households/service.js'
 import { cleanUpOutbox, enqueueMail } from '../mail/outbox.js'
 import { alreadyRegisteredMail, resetMail, verificationMail } from './mails.js'
 import { hashPassword, verifyPassword } from './passwords.js'
-import { createSession, type User } from './sessions.js'
+import { createSession, publicUser, unauthenticated, type User } from './sessions.js'
 import { ipKey, resetThrottle, throttle } from './throttle.js'
 import { createToken, hashToken } from './tokens.js'
 
@@ -33,9 +33,8 @@ const INVITES_KEPT = 30 * DAY
 /** Longer than the work takes for a known address, so that the duration does not reveal one. */
 const MIN_DURATION = 150
 
-const accountKey = (email: string) => `login:account:${email}`
-
-const publicUser = { id: users.id, email: users.email, name: users.name }
+export const accountKey = (email: string) => `login:account:${email}`
+export const mailKey = (email: string) => `mail:address:${email}`
 
 interface Registration {
   email: string
@@ -122,17 +121,18 @@ export async function login(
   await throttle(db, accountKey(email), LOGINS_PER_ACCOUNT, now())
 
   const [found] = await db.select().from(users).where(eq(users.email, email))
-  const matches = await verifyPassword(found?.passwordHash, password)
+  const matches = await verifyPassword(found?.passwordHash ?? undefined, password)
   // An unconfirmed address gets the same answer: otherwise registering it and then signing in
   // would reveal whether it already had an account.
-  if (!matches || !found?.emailVerifiedAt) throw invalidCredentials()
+  if (!matches || !found?.passwordHash || !found.emailVerifiedAt) throw invalidCredentials()
+  const { passwordHash } = found
 
   return db.transaction(async (tx) => {
     // A password reset in the meantime ended all sessions; the old password must not open a new one.
     const [user] = await tx
       .select(publicUser)
       .from(users)
-      .where(and(eq(users.id, found.id), eq(users.passwordHash, found.passwordHash)))
+      .where(and(eq(users.id, found.id), eq(users.passwordHash, passwordHash)))
       .for('share')
     if (!user) throw invalidCredentials()
     await resetThrottle(tx, accountKey(email))
@@ -183,8 +183,10 @@ export async function resetPassword(
 }
 
 export async function renameUser({ db }: AppDeps, userId: string, name: string): Promise<User> {
-  const [user] = await db.update(users).set({ name }).where(eq(users.id, userId)).returning(publicUser)
-  if (!user) throw new Error('signed-in user does not exist')
+  // The account may have been deleted since the request began, and must not get a name again.
+  const existing = and(eq(users.id, userId), isNull(users.deletedAt))
+  const [user] = await db.update(users).set({ name }).where(existing).returning(publicUser)
+  if (!user) throw unauthenticated()
   return user
 }
 
@@ -197,6 +199,9 @@ export async function deleteExpired(deps: Pick<AppDeps, 'db' | 'now'>): Promise<
   const oldInvites = new Date(now().getTime() - INVITES_KEPT)
   await db.delete(invites).where(or(lte(invites.expiresAt, oldInvites), lte(invites.revokedAt, oldInvites)))
   await deleteUnconfirmed(deps)
+  // What is left of deleted accounts is only needed as long as a household refers to it.
+  const ofUser = db.select({ id: memberships.id }).from(memberships).where(eq(memberships.userId, users.id))
+  await db.delete(users).where(and(isNotNull(users.deletedAt), notExists(ofUser)))
   await cleanUpOutbox(deps)
 }
 
@@ -207,7 +212,7 @@ async function deleteUnconfirmed({ db, now }: Pick<AppDeps, 'db' | 'now'>): Prom
     const old = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(isNull(users.emailVerifiedAt), lte(users.createdAt, createdBefore)))
+      .where(and(isNull(users.emailVerifiedAt), isNull(users.deletedAt), lte(users.createdAt, createdBefore)))
       .for('update', { skipLocked: true })
     if (old.length === 0) return
     // Asked under the lock: a link created in the meantime is visible now, and none can follow.
@@ -227,7 +232,7 @@ async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Prom
 }
 
 async function throttleMailsTo({ db, now }: AppDeps, email: string): Promise<void> {
-  await throttle(db, `mail:address:${email}`, MAILS_PER_ADDRESS, now())
+  await throttle(db, mailKey(email), MAILS_PER_ADDRESS, now())
 }
 
 async function withMinDuration(work: () => Promise<void>): Promise<void> {
@@ -275,6 +280,7 @@ async function lockUser(tx: Tx, condition: ReturnType<typeof eq>) {
     .from(users)
     .where(condition)
     .for('update')
-  if (!user) throw new Error('user does not exist')
-  return user
+  // Deleted in the meantime, and all links with it.
+  if (!user?.email) throw invalidToken()
+  return { ...user, email: user.email }
 }

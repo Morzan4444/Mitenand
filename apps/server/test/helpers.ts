@@ -6,7 +6,7 @@ import type { FastifyInstance, RouteOptions } from 'fastify'
 import pg from 'pg'
 import { buildApp } from '../src/app.js'
 import { hashPassword } from '../src/auth/passwords.js'
-import { createSession, type User } from '../src/auth/sessions.js'
+import { createSession, publicUser, type User } from '../src/auth/sessions.js'
 import { loadConfig, type Config } from '../src/config.js'
 import { createDb, runMigrations, type Db, type Tx } from '../src/db/client.js'
 import { households, users } from '../src/db/schema.js'
@@ -23,7 +23,10 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
   url.pathname = `/${name}`
   // Never the default: the jobs delete files there that this database knows nothing about.
   const UPLOAD_DIR = join(tmpdir(), name)
-  const config = { ...loadConfig({ DATABASE_URL: url.href, NODE_ENV: 'test', UPLOAD_DIR }), ...opts.env }
+  // The clock usually stands still here, so that everything would happen within the same minute.
+  const LIMIT_REQUESTS_PER_MINUTE = '0'
+  const env = { DATABASE_URL: url.href, NODE_ENV: 'test', UPLOAD_DIR, LIMIT_REQUESTS_PER_MINUTE }
+  const config = { ...loadConfig(env), ...opts.env }
   const db = createDb(config.DATABASE_URL)
   const cleanUp = async () => {
     if (!db.$client.ended) await db.$client.end()
@@ -72,7 +75,7 @@ export async function createUser(app: FastifyInstance, name: string) {
       passwordHash: await testPasswordHash,
       emailVerifiedAt: now(),
     })
-    .returning({ id: users.id, email: users.email, name: users.name })
+    .returning(publicUser)
   if (!user) throw new Error('user was not created')
   const token = await createSession(db, user.id, now())
   return { user: user satisfies User, headers: { authorization: `Bearer ${token}` } }
