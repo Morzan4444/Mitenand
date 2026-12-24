@@ -54,12 +54,12 @@ alter table entries
   add foreign key (household_id, recurring_id) references recurring_expenses (household_id, id),
   add unique (household_id, recurring_id, recurring_due_on);
 
--- What was sent to create a template. Outlives the template, so that a repeated request neither
+-- The ids of all templates ever created, with a hash of what was sent. Outlives the template, so that a repeated request neither
 -- brings a deleted one back nor mistakes a changed one for another.
 create table recurring_requests (
   household_id uuid not null references households on delete cascade,
   id uuid not null,
-  content jsonb not null,
+  content_hash text not null,
   primary key (household_id, id)
 );
 alter table recurring_requests enable row level security;

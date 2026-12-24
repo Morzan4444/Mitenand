@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { asc, eq, sql } from 'drizzle-orm'
-import { entries, households, memberships, recurringExpenses, sessions } from '../src/db/schema.js'
+import { entries, households, memberships, recurringExpenses, recurringRequests, sessions } from '../src/db/schema.js'
 import { withHouseholdAsSystem } from '../src/households/access.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
 import { createHousehold, createTestApp } from './helpers.js'
@@ -340,6 +340,8 @@ describe('Vorlagen verwalten', () => {
     expect((await send({ id: input.id.toUpperCase(), ...reordered })).statusCode).toBe(200)
     expect(code(await send({ amount: 1 }))).toEqual([409, 'ID_IN_USE'])
     expect(await wg.list()).toHaveLength(1)
+    const requests = await t.db.select().from(recurringRequests)
+    expect(requests).toEqual([{ householdId: wg.householdId, id: input.id, contentHash: expect.stringMatching(/^[0-9a-f]{64}$/) }])
   })
 
   test('eine Wiederholung nach einer Änderung liefert den heutigen Stand, nach dem Löschen entsteht nichts neu', async () => {

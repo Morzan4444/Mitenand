@@ -1,6 +1,6 @@
 import { dueDates, nextDueDate, resolveSplit, type Split } from '@wg-app/money'
 import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
@@ -69,12 +69,13 @@ export async function createTemplate(
 ): Promise<{ template: ReturnType<typeof view>; created: boolean }> {
   const household = await lockForWriting(tx, me.id, now)
   const content = { ...input, split: isForAll(input.split) ? input.split : sorted(input.split) }
+  const contentHash = hashContent(content)
   const [request] = await tx
     .select()
     .from(recurringRequests)
     .where(and(eq(recurringRequests.householdId, currentHousehold), eq(recurringRequests.id, id)))
   if (request) {
-    if (!isDeepStrictEqual(request.content, content)) {
+    if (request.contentHash !== contentHash) {
       throw new AppError(409, 'ID_IN_USE', 'Unter dieser ID gibt es bereits eine andere wiederkehrende Ausgabe.')
     }
     return { template: view(await getTemplate(tx, id)), created: false }
@@ -91,8 +92,17 @@ export async function createTemplate(
     .values({ ...content, id, householdId: household.id, createdBy: me.id })
     .returning()
   if (!template) throw new Error('recurring expense was not created')
-  await tx.insert(recurringRequests).values({ householdId: household.id, id, content })
+  await tx.insert(recurringRequests).values({ householdId: household.id, id, contentHash })
   return { template: view(await save(tx, (await bookOpenDates(tx, template, today, now)).template)), created: true }
+}
+
+/** Does not depend on the order in which the properties were written. */
+function hashContent(content: TemplateContent): string {
+  const sortKeys = (_key: string, value: unknown) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : value
+  return createHash('sha256').update(JSON.stringify(content, sortKeys)).digest('hex')
 }
 
 /**

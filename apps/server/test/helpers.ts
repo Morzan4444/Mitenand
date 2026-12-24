@@ -124,11 +124,13 @@ export async function whileLocked<T>(
     await tx.select().from(households).where(eq(households.id, householdId)).for('update')
     for (const send of sends) {
       pending.push(send())
-      await vi.waitFor(async () => {
+      const everybodyWaits = async () => {
         const { rows } = await db.execute(sql`
           select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)
         expect(rows).toHaveLength(pending.length)
-      })
+      }
+      // Usually a few milliseconds; the rest is for a busy machine.
+      await vi.waitFor(everybodyWaits, { timeout: 10_000, interval: 10 })
     }
     await change?.(tx)
   })

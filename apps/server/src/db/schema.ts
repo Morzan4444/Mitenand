@@ -150,13 +150,13 @@ export const recurringExpenses = pgTable(
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )
 
-/** What was sent to create a template; also for templates that were deleted since. */
+/** Tells whether a request to create a template is a repeated one, also after its deletion. */
 export const recurringRequests = pgTable(
   'recurring_requests',
   {
     householdId: uuid('household_id').notNull(),
     id: uuid('id').notNull(),
-    content: jsonb('content').notNull(),
+    contentHash: text('content_hash').notNull(),
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )

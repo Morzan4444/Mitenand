@@ -443,6 +443,19 @@ describe('Passwort vergessen', () => {
     expect(await mailsTo(stranger)).toEqual([])
   })
 
+  test('wird das Konto währenddessen gelöscht, ist die Antwort dieselbe', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const pending = await t.db.transaction(async (tx) => {
+      await tx.delete(users).where(eq(users.id, user.id))
+      const request = post('forgot', { email: user.email })
+      void request.then(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { request }
+    })
+    expect((await pending.request).statusCode).toBe(202)
+    expect(await mailsTo(user.email)).toEqual([])
+  })
+
   test('auch ohne Konto dauert die Antwort so lange wie mit', async () => {
     const start = performance.now()
     await post('forgot', { email: newEmail() })

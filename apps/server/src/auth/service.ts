@@ -153,7 +153,8 @@ export async function requestReset(deps: AppDeps, email: string, ip: string): Pr
   await throttleMailsTo(deps, email)
   await withMinDuration(() =>
     db.transaction(async (tx) => {
-      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email))
+      // Locked, so that the account cannot be deleted before the token refers to it.
+      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).for('key share')
       if (!user) return
       const token = await createEmailToken(tx, user.id, 'reset', now())
       await enqueueMail(tx, { to: email, ...resetMail(config, token), priority: 'account' })
