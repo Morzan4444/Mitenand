@@ -17,6 +17,8 @@ import { lockForWriting } from '../ledger/service.js'
 import { accountExport, exportAccount } from './export.js'
 
 const PASSWORD_ATTEMPTS = { max: 10, windowMs: 15 * 60_000 }
+/** An export loads everything about a person. */
+const EXPORTS = { max: 10, windowMs: 60 * 60_000 }
 
 /** What people may do with their account as a whole; the rest is in auth/routes.ts. */
 export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
@@ -24,6 +26,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/me/export', { schema: { response: { 200: accountExport } } }, async (req, reply) => {
     const { id } = await requireUser(req)
+    await throttle(deps.db, `export:account:${id}`, EXPORTS, deps.now())
     const data = await exportAccount(deps, id)
     const day = data.exportedAt.toISOString().slice(0, 10)
     reply.headers({

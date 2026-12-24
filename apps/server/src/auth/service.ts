@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { and, eq, gt, inArray, isNotNull, isNull, lte, notExists, notInArray, or } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
-import { emailTokens, invites, memberships, sessions, throttles, users } from '../db/schema.js'
+import { emailTokens, invites, memberships, operatorWarnings, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { isValidInvite } from '../households/service.js'
 import { cleanUpOutbox, enqueueMail } from '../mail/outbox.js'
@@ -29,6 +29,7 @@ const TOKEN_LIFETIME = { verify: 24 * HOUR, reset: HOUR }
 
 const UNCONFIRMED_KEPT = 7 * DAY
 const INVITES_KEPT = 30 * DAY
+const OPERATOR_WARNINGS_KEPT = 30 * DAY
 
 /** Longer than the work takes for a known address, so that the duration does not reveal one. */
 const MIN_DURATION = 150
@@ -202,6 +203,8 @@ export async function deleteExpired(deps: Pick<AppDeps, 'db' | 'now'>): Promise<
   // What is left of deleted accounts is only needed as long as a household refers to it.
   const ofUser = db.select({ id: memberships.id }).from(memberships).where(eq(memberships.userId, users.id))
   await db.delete(users).where(and(isNotNull(users.deletedAt), notExists(ofUser)))
+  const oldDay = new Date(now().getTime() - OPERATOR_WARNINGS_KEPT).toISOString().slice(0, 10)
+  await db.delete(operatorWarnings).where(lt(operatorWarnings.day, oldDay))
   await cleanUpOutbox(deps)
 }
 
