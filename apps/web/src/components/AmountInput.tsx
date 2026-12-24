@@ -11,11 +11,14 @@ interface Props {
   value: number | null
   onChange: (cents: number | null) => void
   required?: boolean
+  /** For shares, where 0 makes sense. */
+  allowZero?: boolean
 }
 
 const toText = (cents: number | null) => (cents === null ? '' : formatAmount(cents, '').trim())
 
-export function AmountInput({ label, hint, currency, value, onChange, required = false }: Props) {
+export function AmountInput({ label, hint, currency, value, onChange, required = false, allowZero }: Props) {
+  const parse = (input: string) => (allowZero && /^0+([.,]0{0,2})?$/.test(input.trim()) ? 0 : parseAmount(input))
   const [text, setText] = useState(() => toText(value))
   const [checked, setChecked] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -24,13 +27,13 @@ export function AmountInput({ label, hint, currency, value, onChange, required =
   const [lastValue, setLastValue] = useState(value)
   if (value !== lastValue) {
     setLastValue(value)
-    if (value !== parseAmount(text)) {
+    if (value !== parse(text)) {
       setText(toText(value))
       setChecked(false)
     }
   }
 
-  const invalid = text.trim() !== '' && parseAmount(text) === null
+  const invalid = text.trim() !== '' && parse(text) === null
   // Lets the check in `Form` stop here.
   useEffect(() => input.current?.setCustomValidity(invalid ? t('amount.invalid') : ''), [invalid])
 
@@ -53,11 +56,11 @@ export function AmountInput({ label, hint, currency, value, onChange, required =
             onChange={(event) => {
               setText(event.target.value)
               setChecked(false)
-              onChange(parseAmount(event.target.value))
+              onChange(parse(event.target.value))
             }}
             onBlur={() => {
               if (invalid) setChecked(true)
-              else setText(toText(parseAmount(text)))
+              else setText(toText(parse(text)))
             }}
             onInvalid={(event) => {
               event.preventDefault()

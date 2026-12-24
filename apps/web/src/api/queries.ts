@@ -2,7 +2,7 @@ import { QueryCache, QueryClient, MutationCache, queryOptions } from '@tanstack/
 import { ApiError, call, client, hasCode } from './client'
 import type { paths } from './schema'
 
-type Json<Path extends keyof paths> = paths[Path] extends {
+export type Json<Path extends keyof paths> = paths[Path] extends {
   get: { responses: { 200: { content: { 'application/json': infer T } } } }
 }
   ? T
