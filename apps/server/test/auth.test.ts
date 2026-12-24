@@ -56,7 +56,7 @@ const sessionCookie = (res: Awaited<ReturnType<typeof post>>) => {
 async function registerVerified(name = 'Anna') {
   const email = newEmail()
   await post('register', { email, name, password: PASSWORD })
-  const res = await post('verify', { token: await latestToken(email) })
+  const res = await post('verify', { token: await latestToken(email), password: PASSWORD })
   expect(res.statusCode).toBe(200)
   return { email, token: sessionCookie(res).value }
 }
@@ -68,11 +68,14 @@ describe('Registrieren und Bestätigen', () => {
     expect(registered.statusCode).toBe(202)
 
     const early = await post('login', { email, password: PASSWORD })
-    expect(early.statusCode).toBe(403)
-    expect(early.json().error.code).toBe('EMAIL_NOT_VERIFIED')
+    expect(early.statusCode).toBe(401)
+    expect(early.json().error).toEqual({
+      code: 'INVALID_CREDENTIALS',
+      message: expect.stringContaining('bestätigt'),
+    })
     expect(early.cookies).toEqual([])
 
-    const verified = await post('verify', { token: await latestToken(email) })
+    const verified = await post('verify', { token: await latestToken(email), password: PASSWORD })
     expect(verified.statusCode).toBe(200)
     expect(verified.json()).toEqual({ id: expect.any(String), email, name: 'Anna' })
 
@@ -125,17 +128,67 @@ describe('Registrieren und Bestätigen', () => {
     expect((await post('login', { email, password: PASSWORD })).json().name).toBe('Anna')
   })
 
-  test('jeder Bestätigungslink aktiviert genau die Angaben seiner Registrierung', async () => {
+  test('registrieren und anmelden verrät nicht, ob es zur Adresse ein Konto gibt', async () => {
+    const { email: known } = await registerVerified()
+    const attempt = async (email: string) => {
+      const credentials = { email, password: 'fremdes passwort' }
+      const registered = await post('register', { ...credentials, name: 'Mallory' })
+      const login = await post('login', credentials)
+      return [registered, login].map((res) => [res.statusCode, res.body, Object.keys(res.headers)])
+    }
+    const onKnown = await attempt(known)
+    expect(onKnown).toEqual(await attempt(newEmail()))
+    expect(onKnown[1]?.[0]).toBe(401)
+  })
+
+  test('mit dem Link einer fremden Registrierung lässt sich das Konto nicht aktivieren', async () => {
     const email = newEmail()
     await post('register', { email, name: 'Anna', password: PASSWORD })
     const annas = await latestToken(email)
     await post('register', { email, name: 'Mallory', password: 'fremdes passwort' })
     const mallorys = await latestToken(email)
 
-    expect((await post('verify', { token: annas })).json().name).toBe('Anna')
+    const foreign = await post('verify', { token: mallorys, password: PASSWORD })
+    expect(foreign.statusCode).toBe(400)
+    expect(foreign.json().error.code).toBe('WRONG_PASSWORD')
+    expect(foreign.cookies).toEqual([])
+    const [pending] = await t.db.select().from(users).where(eq(users.email, email))
+    expect(pending?.emailVerifiedAt).toBeNull()
+
+    expect((await post('verify', { token: annas, password: PASSWORD })).json().name).toBe('Anna')
     expect((await post('login', { email, password: PASSWORD })).statusCode).toBe(200)
     expect((await post('login', { email, password: 'fremdes passwort' })).statusCode).toBe(401)
-    expect((await post('verify', { token: mallorys })).statusCode).toBe(400)
+    const late = await post('verify', { token: mallorys, password: 'fremdes passwort' })
+    expect(late.json().error.code).toBe('INVALID_TOKEN')
+  })
+
+  test('ein falsches Passwort verbraucht den Bestätigungslink nicht', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const token = await latestToken(email)
+    expect((await post('verify', { token, password: 'falsches passwort' })).json().error.code).toBe('WRONG_PASSWORD')
+    expect((await post('verify', { token, password: PASSWORD })).statusCode).toBe(200)
+  })
+
+  test('ab dem 11. Versuch in 15 Minuten sperrt ein Bestätigungslink, auch von anderen IP-Adressen', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const token = await latestToken(email)
+    const wrong = await Promise.all(
+      Array.from({ length: 10 }, () => post('verify', { token, password: 'falsches passwort' })),
+    )
+    expect(new Set(wrong.map((r) => r.statusCode))).toEqual(new Set([400]))
+    ip++
+    expect((await post('verify', { token, password: PASSWORD })).statusCode).toBe(429)
+    later(15 * MINUTE)
+    expect((await post('verify', { token, password: PASSWORD })).statusCode).toBe(200)
+  })
+
+  test('eine IP-Adresse kann nicht beliebig viele Bestätigungslinks durchprobieren', async () => {
+    const attempt = (_: unknown, i: number) => post('verify', { token: `unbekannt-${i}`, password: PASSWORD })
+    const results = await Promise.all(Array.from({ length: 51 }, attempt))
+    expect(results.filter((r) => r.statusCode === 400)).toHaveLength(50)
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(1)
   })
 
   test('gleichzeitiges Registrieren derselben Adresse ergibt ein Konto', async () => {
@@ -152,18 +205,18 @@ describe('Registrieren und Bestätigen', () => {
     await post('register', { email, name: 'Anna', password: PASSWORD })
     const token = await latestToken(email)
     later(24 * HOUR)
-    const late = await post('verify', { token })
+    const late = await post('verify', { token, password: PASSWORD })
     expect(late.statusCode).toBe(400)
     expect(late.json().error.code).toBe('INVALID_TOKEN')
     later(24 * HOUR - 1)
-    expect((await post('verify', { token })).statusCode).toBe(200)
+    expect((await post('verify', { token, password: PASSWORD })).statusCode).toBe(200)
   })
 
   test('der Bestätigungslink gilt nur einmal, auch bei gleichzeitigen Anfragen', async () => {
     const email = newEmail()
     await post('register', { email, name: 'Anna', password: PASSWORD })
     const token = await latestToken(email)
-    const results = await Promise.all([1, 2, 3].map(() => post('verify', { token })))
+    const results = await Promise.all([1, 2, 3].map(() => post('verify', { token, password: PASSWORD })))
     expect(results.map((r) => r.statusCode).sort()).toEqual([200, 400, 400])
   })
 
@@ -218,7 +271,7 @@ describe('Anmelden', () => {
   test('verschieden kodierte Umlaute sind dasselbe Passwort', async () => {
     const email = newEmail()
     await post('register', { email, name: 'Anna', password: 'zürcher geschnetzeltes'.normalize('NFC') })
-    await post('verify', { token: await latestToken(email) })
+    await post('verify', { token: await latestToken(email), password: 'zürcher geschnetzeltes' })
     const res = await post('login', { email, password: 'zürcher geschnetzeltes'.normalize('NFD') })
     expect(res.statusCode).toBe(200)
   })
@@ -428,7 +481,7 @@ describe('Passwort vergessen', () => {
     await post('forgot', { email })
     const resetToken = await latestToken(email)
     expect((await post('reset', { token: verifyToken, password: 'neues passwort' })).statusCode).toBe(400)
-    expect((await post('verify', { token: resetToken })).statusCode).toBe(400)
+    expect((await post('verify', { token: resetToken, password: PASSWORD })).statusCode).toBe(400)
   })
 
   test('der Reset bestätigt auch die Adresse und entwertet offene Bestätigungslinks', async () => {
@@ -438,7 +491,7 @@ describe('Passwort vergessen', () => {
     await post('forgot', { email })
     await post('reset', { token: await latestToken(email), password: 'neues passwort' })
     expect((await post('login', { email, password: 'neues passwort' })).statusCode).toBe(200)
-    expect((await post('verify', { token: verifyToken })).statusCode).toBe(400)
+    expect((await post('verify', { token: verifyToken, password: PASSWORD })).statusCode).toBe(400)
   })
 })
 

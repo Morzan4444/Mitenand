@@ -11,12 +11,12 @@ export const verificationMail = (config: Config, token: string, inviteCode?: str
   subject: 'Bestätige deine E-Mail-Adresse',
   text: `Hallo
 
-Bestätige mit diesem Link deine E-Mail-Adresse für die WG-App:
+Jemand hat sich mit deiner E-Mail-Adresse bei der WG-App registriert. Warst du das? Dann öffne diesen Link und gib das Passwort ein, das du bei der Registrierung gewählt hast:
 
 ${link(config, '/verify', { token, ...(inviteCode && { invite: inviteCode }) })}
 
 Der Link gilt 24 Stunden und nur einmal.
-Du hast dich nicht registriert? Dann klicke nicht auf den Link und ignoriere diese E-Mail.
+Du hast dich nicht registriert? Dann ignoriere diese E-Mail. Ohne Bestätigung wird das Konto nicht aktiviert.
 `,
 })
 

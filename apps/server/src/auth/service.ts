@@ -17,6 +17,8 @@ const HOUR = 60 * MINUTE
 
 const LOGINS_PER_ACCOUNT = { max: 10, windowMs: 15 * MINUTE }
 const LOGINS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
+const VERIFICATIONS_PER_TOKEN = { max: 10, windowMs: 15 * MINUTE }
+const VERIFICATIONS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
 const MAILS_PER_ADDRESS = { max: 5, windowMs: HOUR }
 const MAILS_PER_IP = { max: 20, windowMs: HOUR }
 
@@ -66,8 +68,24 @@ async function assertMayRegister(deps: AppDeps, inviteCode: string | undefined):
   throw new AppError(403, 'REGISTRATION_DISABLED', 'Die Registrierung ist geschlossen.')
 }
 
-/** Confirms the address and signs the person in. */
-export async function verifyEmail({ db, now }: AppDeps, token: string): Promise<{ user: User; session: string }> {
+/**
+ * Confirms the address and signs the person in. The link proves access to the mailbox, the password
+ * that it comes from the same person's registration and not from a stranger's.
+ */
+export async function verifyEmail(
+  { db, now }: AppDeps,
+  { token, password }: { token: string; password: string },
+  ip: string,
+): Promise<{ user: User; session: string }> {
+  await throttle(db, `verify:ip:${ipKey(ip)}`, VERIFICATIONS_PER_IP, now())
+  const [candidate] = await db.select().from(emailTokens).where(validToken(token, 'verify', now()))
+  if (!candidate) throw invalidToken()
+  await throttle(db, `verify:token:${candidate.tokenHash}`, VERIFICATIONS_PER_TOKEN, now())
+  // Hashing is slow, so it happens before the transaction. The hash of a token never changes.
+  if (!(await verifyPassword(candidate.passwordHash ?? undefined, password))) {
+    throw new AppError(400, 'WRONG_PASSWORD', 'Das Passwort stimmt nicht mit deiner Registrierung überein.')
+  }
+
   return db.transaction(async (tx) => {
     const { userId, name, passwordHash } = await consumeToken(tx, token, 'verify', now())
     if (name === null || passwordHash === null) throw new Error('verification token without registration')
@@ -91,10 +109,10 @@ export async function login(
   await throttle(db, accountKey(email), LOGINS_PER_ACCOUNT, now())
 
   const [found] = await db.select().from(users).where(eq(users.email, email))
-  if (!(await verifyPassword(found?.passwordHash, password)) || !found) throw invalidCredentials()
-  if (!found.emailVerifiedAt) {
-    throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Bitte bestätige zuerst deine E-Mail-Adresse.')
-  }
+  const matches = await verifyPassword(found?.passwordHash, password)
+  // An unconfirmed address gets the same answer: otherwise registering it and then signing in
+  // would reveal whether it already had an account.
+  if (!matches || !found?.emailVerifiedAt) throw invalidCredentials()
 
   return db.transaction(async (tx) => {
     // A password reset in the meantime ended all sessions; the old password must not open a new one.
@@ -110,7 +128,11 @@ export async function login(
 }
 
 const invalidCredentials = () =>
-  new AppError(401, 'INVALID_CREDENTIALS', 'E-Mail-Adresse oder Passwort ist falsch.')
+  new AppError(
+    401,
+    'INVALID_CREDENTIALS',
+    'E-Mail-Adresse oder Passwort ist falsch, oder die Adresse ist noch nicht bestätigt. Neue Konten müssen zuerst über den Link in der E-Mail bestätigt werden.',
+  )
 
 export async function requestReset(deps: AppDeps, email: string, ip: string): Promise<void> {
   const { config, db, now } = deps
@@ -176,13 +198,16 @@ async function createEmailToken(
   return token
 }
 
-/** Uses up the token and with it every other open link of the person. Leaves the user row locked. */
-async function consumeToken(tx: Tx, token: string, purpose: 'verify' | 'reset', now: Date) {
-  const valid = and(
+const validToken = (token: string, purpose: 'verify' | 'reset', now: Date) =>
+  and(
     eq(emailTokens.tokenHash, hashToken(token)),
     eq(emailTokens.purpose, purpose),
     gt(emailTokens.expiresAt, now),
   )
+
+/** Uses up the token and with it every other open link of the person. Leaves the user row locked. */
+async function consumeToken(tx: Tx, token: string, purpose: 'verify' | 'reset', now: Date) {
+  const valid = validToken(token, purpose, now)
   const [candidate] = await tx.select({ userId: emailTokens.userId }).from(emailTokens).where(valid)
   if (!candidate) throw invalidToken()
   // Everybody locks the user first; only then is the token still being there conclusive.

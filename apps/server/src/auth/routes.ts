@@ -7,6 +7,7 @@ import { endSession, requireUser } from './sessions.js'
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254))
 // The upper limit bounds the cost of hashing.
 const newPassword = z.string().min(10).max(200)
+const enteredPassword = z.string().min(1).max(200)
 const token = z.string().min(1).max(100)
 
 const user = z.object({ id: z.uuid(), email: z.string(), name: z.string() })
@@ -36,9 +37,9 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post(
     '/auth/verify',
-    { schema: { body: z.object({ token }), response: { 200: user } } },
+    { schema: { body: z.object({ token, password: enteredPassword }), response: { 200: user } } },
     async (req) => {
-      const result = await verifyEmail(deps, req.body.token)
+      const result = await verifyEmail(deps, req.body, req.ip)
       req.setSessionCookie(result.session)
       return result.user
     },
@@ -46,7 +47,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post(
     '/auth/login',
-    { schema: { body: z.object({ email, password: z.string().min(1).max(200) }), response: { 200: user } } },
+    { schema: { body: z.object({ email, password: enteredPassword }), response: { 200: user } } },
     async (req) => {
       const result = await login(deps, req.body, req.ip)
       req.setSessionCookie(result.session)
