@@ -18,13 +18,13 @@ test('healthz prüft die Datenbank', async () => {
 
 test('healthz meldet eine nicht erreichbare Datenbank mit 503', async () => {
   const broken = await createTestApp()
+  onTestFinished(() => broken.close())
   await broken.db.$client.end()
   const res = await broken.app.inject('/healthz')
   expect(res.statusCode).toBe(503)
   expect(res.json()).toEqual({
     error: { code: 'DATABASE_UNAVAILABLE', message: 'Die Datenbank ist nicht erreichbar.' },
   })
-  await broken.close()
 })
 
 test('ungültige Konfiguration bricht ab', () => {

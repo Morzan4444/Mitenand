@@ -1,4 +1,6 @@
+import { inspect } from 'node:util'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
+import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { AppError } from '../src/errors.js'
 import { createTestApp } from './helpers.js'
@@ -24,6 +26,9 @@ beforeAll(async () => {
   })
   app.get('/boom', async () => {
     throw new Error('secret connection string')
+  })
+  app.get('/bad-query', async () => {
+    await t.db.execute(sql`select ${'geheimes-token'}::int`)
   })
   app.get('/bad-response', { schema: { response: { 200: z.object({ n: z.number() }) } } }, async () => ({
     n: 'x' as unknown as number,
@@ -73,4 +78,13 @@ test.each(['/boom', '/bad-response'])('%s ergibt 500 ohne Interna und wird proto
   expect(res.statusCode).toBe(500)
   expect(res.json()).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Ein unerwarteter Fehler ist aufgetreten.' } })
   expect(logError).toHaveBeenCalledOnce()
+})
+
+test('ein Datenbankfehler wird ohne Parameterwerte protokolliert', async () => {
+  const res = await t.app.inject('/bad-query')
+  expect(res.statusCode).toBe(500)
+  expect(logError).toHaveBeenCalledOnce()
+  const logged = inspect(logError.mock.calls, { depth: null, showHidden: true })
+  expect(logged).toContain('22P02')
+  expect(logged).not.toContain('geheimes-token')
 })

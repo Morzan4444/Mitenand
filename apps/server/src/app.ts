@@ -1,7 +1,10 @@
+import cookie from '@fastify/cookie'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { authRoutes } from './auth/routes.js'
+import { registerSessionCookie } from './auth/sessions.js'
 import type { Config } from './config.js'
 import type { Db } from './db/client.js'
 import { AppError, errorBody, errorHandler } from './errors.js'
@@ -12,8 +15,16 @@ export interface AppDeps {
   now: () => Date
 }
 
-export async function buildApp({ config, db }: AppDeps): Promise<FastifyInstance> {
+declare module 'fastify' {
+  interface FastifyInstance {
+    deps: AppDeps
+  }
+}
+
+export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+  const { config, db } = deps
   const app = Fastify({ logger: config.NODE_ENV !== 'test' })
+  app.decorate('deps', deps)
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
   app.setErrorHandler(errorHandler)
@@ -31,6 +42,10 @@ export async function buildApp({ config, db }: AppDeps): Promise<FastifyInstance
       return { status: 'ok' as const }
     },
   )
+
+  await app.register(cookie)
+  registerSessionCookie(app)
+  await app.register(authRoutes, { prefix: '/api/v1' })
 
   return app
 }

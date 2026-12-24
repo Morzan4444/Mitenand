@@ -8,13 +8,14 @@ const MIGRATIONS_DIR = join(import.meta.dirname, 'migrations')
 const MIGRATION_LOCK = 7_305_001
 
 export function createDb(url: string) {
-  const pool = new pg.Pool({ connectionString: url })
+  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000 })
   // Without a listener, a dropped idle connection would crash the process.
   pool.on('error', (error) => console.error('Idle database connection failed:', error.message))
   return drizzle({ client: pool })
 }
 
 export type Db = ReturnType<typeof createDb>
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 /** Applies the SQL files of `dir` in name order, each one once and in its own transaction. */
 export async function runMigrations(db: Db, dir = MIGRATIONS_DIR): Promise<void> {

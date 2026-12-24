@@ -9,6 +9,7 @@ test('setzt die Standardwerte', () => {
     PORT: 3000,
     PUBLIC_URL: 'http://localhost:3000',
     UPLOAD_DIR: './uploads',
+    REGISTRATION_ENABLED: true,
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 250,
     LIMIT_MEMBERS: 15,
     LIMIT_HOUSEHOLDS_PER_USER: 5,
@@ -34,12 +35,34 @@ test.each([
   ['LIMIT_MEMBERS', '-1'],
   ['LIMIT_EMAILS_PER_DAY', '1.5'],
   ['LIMIT_HOUSEHOLDS_TOTAL', 'viele'],
+  ['REGISTRATION_ENABLED', 'vielleicht'],
+  ['SMTP_URL', 'https://mail.example.com'],
 ])('%s=%s wird abgelehnt', (name, value) => {
   expect(() => loadConfig({ DATABASE_URL, [name]: value })).toThrow(new RegExp(name))
 })
 
-test('in Produktion ist PUBLIC_URL Pflicht', () => {
-  expect(() => loadConfig({ DATABASE_URL, NODE_ENV: 'production' })).toThrow(/PUBLIC_URL/)
+test('REGISTRATION_ENABLED=false schaltet die Registrierung aus', () => {
+  expect(loadConfig({ DATABASE_URL, REGISTRATION_ENABLED: 'false' }).REGISTRATION_ENABLED).toBe(false)
+})
+
+const production = {
+  DATABASE_URL,
+  NODE_ENV: 'production',
+  PUBLIC_URL: 'https://wg.example.com',
+  SMTP_URL: 'smtps://user:pass@mail.example.com',
+  MAIL_FROM: 'WG-App <wg@example.com>',
+}
+
+test('eine vollständige Konfiguration für Produktion ist gültig', () => {
+  expect(loadConfig(production)).toMatchObject(production)
+})
+
+test.each(['PUBLIC_URL', 'SMTP_URL', 'MAIL_FROM'])('in Produktion ist %s Pflicht', (name) => {
+  expect(() => loadConfig({ ...production, [name]: undefined })).toThrow(new RegExp(name))
+})
+
+test('mit SMTP_URL ist MAIL_FROM auch ausserhalb von Produktion Pflicht', () => {
+  expect(() => loadConfig({ DATABASE_URL, SMTP_URL: 'smtp://mail.example.com' })).toThrow(/MAIL_FROM/)
 })
 
 test('die Fehlermeldung verrät keine Werte', () => {

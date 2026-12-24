@@ -36,7 +36,8 @@ if ! podman container exists "$DB_NAME"; then
   podman create --name "$DB_NAME" --label "$LABEL" --network "$NETWORK" \
     --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=wgapp \
     --volume "$DB_VOLUME:/var/lib/postgresql/data" \
-    "$DB_IMAGE" >/dev/null
+    "$DB_IMAGE" >/dev/null ||
+    podman container exists "$DB_NAME" # A parallel first run may have been faster.
 fi
 podman start "$DB_NAME" >/dev/null
 
