@@ -154,7 +154,8 @@ function findRecipients(people: Person[], today: string) {
 }
 
 /** Its warnings and their waiting mails go with it. */
-async function deleteHousehold(tx: Tx, householdId: string): Promise<void> {
+/** Needs the lock on the household. */
+export async function deleteHousehold(tx: Tx, householdId: string): Promise<void> {
   const warnings = await tx
     .select({ id: inactivityWarnings.id })
     .from(inactivityWarnings)

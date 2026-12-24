@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { day, flat, photo, png } from '../support/money.ts'
-import { api, db, expect, test } from '../support/test.ts'
+import { api, createHousehold, db, expect, signUp, test } from '../support/test.ts'
 
 const main = (page: Page) => page.getByRole('main')
 const save = (page: Page) => page.getByRole('button', { name: 'Speichern', exact: true })
@@ -305,6 +305,18 @@ test('wer als Letztes geht, wird gewarnt', async ({ page, newPerson }) => {
   await expect(page.getByText('Danach wohnt niemand mehr hier')).toBeHidden()
   await page.getByLabel('Letzter Tag in der WG').fill(day(10))
   await expect(page.getByText('Danach wohnt niemand mehr hier')).toBeVisible()
+})
+
+test('war die WG nie benutzt, führt der letzte Auszug zurück zur Übersicht', async ({ page }) => {
+  await signUp(page.context(), 'Anna')
+  const { id, me } = await createHousehold(page.context(), 'Versuch')
+  await api(page.context(), 'PATCH', `/households/${id}/members/${me.id}`, { joinedOn: day(-9) })
+  await page.goto(`/h/${id}/members/${me.id}/exit`)
+  await page.getByLabel('Letzter Tag in der WG').fill(day(-2))
+  await save(page).click()
+  await expect(page.getByRole('heading', { name: 'Deine WGs' })).toBeVisible()
+  await expect(page.getByText('Versuch')).toBeHidden()
+  expect(await db('select 1 from households where id = $1', [id])).toEqual([])
 })
 
 test('Schulden abschreiben: zuerst die Vorschau, dann die Bestätigung', async ({ page, newPerson }) => {

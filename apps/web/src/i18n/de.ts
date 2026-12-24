@@ -384,7 +384,7 @@ const de = {
   'exit.leftOnHintMovedOut': 'War das Datum falsch? Mit einem Tag ab heute gilt die Person wieder als hier wohnhaft.',
   'exit.last.title': 'Danach wohnt niemand mehr hier.',
   'exit.last.text':
-    'Nach diesem Tag kann niemand mehr Abrechnungen abschliessen, Schulden abschreiben oder Leute einladen. Erledige das vorher.',
+    'Nach diesem Tag kann niemand mehr Abrechnungen abschliessen, Schulden abschreiben oder Leute einladen. Erledige das vorher. Eine WG, in der nie etwas gebucht wurde, wird dann gelöscht.',
   'exit.lastAdmin.you':
     'Du bist die letzte Admin-Person. Mach zuerst jemand anderen zum Admin, der länger bleibt, und trag dann deinen Auszug ein.',
   'exit.lastAdmin.other':

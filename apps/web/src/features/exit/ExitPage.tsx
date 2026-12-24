@@ -1,9 +1,9 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
 import { exitKeys, type Entry } from '../../api/money'
-import { membersQuery, type Household, type Member } from '../../api/queries'
+import { householdsQuery, membersQuery, type Household, type Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { TextField } from '../../components/Field'
@@ -60,6 +60,7 @@ interface Props {
 function ExitForm({ household, members, member, isMe }: Props) {
   const base = `/h/${household.id}`
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [leftOn, setLeftOn] = useState(member.leftOn ?? todayIn(household.timezone))
   const path = { hid: household.id, mid: member.id }
 
@@ -67,7 +68,10 @@ function ExitForm({ household, members, member, isMe }: Props) {
     mutationFn: () =>
       call(client.PUT('/api/v1/households/{hid}/members/{mid}/exit', { params: { path }, body: { leftOn } })),
     meta: { affects: exitKeys(household.id) },
-    onSuccess: ({ status }) => {
+    onSuccess: async ({ status }) => {
+      // The server deletes a household that was never used together with the last exit.
+      const left = await queryClient.fetchQuery(householdsQuery).catch(() => undefined)
+      if (left && !left.some(({ id }) => id === household.id)) return navigate('/households', { replace: true })
       const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
       return navigate(`${base}/${next}`, { replace: true })
     },
