@@ -1,23 +1,5 @@
-import { join } from 'node:path'
-import AxeBuilder from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
-import { RUN_DIR } from '../support/run.ts'
+import { check } from '../support/screens.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
-
-/** Checks accessibility in light and dark, and leaves pictures in the directory of the run to look at. */
-async function check(page: Page, name: string) {
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
-    await expect(page.getByText('Einen Moment …')).toHaveCount(0)
-    await page.evaluate(() => document.fonts.ready)
-    const { violations } = await new AxeBuilder({ page }).analyze()
-    expect.soft(violations.map(({ id, nodes }) => [id, nodes.map((n) => n.html)]), `${name} ${colorScheme}`).toEqual([])
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-    expect.soft(overflow, `${name} is wider than the window`).toBeLessThanOrEqual(0)
-    const file = `${name}-${test.info().project.name}-${colorScheme}.png`
-    await page.screenshot({ path: join(RUN_DIR, 'screens', file), fullPage: true })
-  }
-}
 
 test('Seiten ohne Anmeldung', async ({ page, newPerson }) => {
   const anna = (await newPerson()).context()

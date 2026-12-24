@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { call, client } from '../../api/client'
 import { householdsQuery, membersQuery, type Household, type Member } from '../../api/queries'
 import { changedFields } from '../../changedFields'
@@ -27,6 +28,12 @@ export function Members({ household, members }: { household: Household; members:
               <li key={id} className="plate">
                 <strong>{name}</strong>
                 {leftOn && <span>{t('members.until', { date: formatDay(leftOn) })}</span>}
+                <Link
+                  to={`/h/${household.id}/members/${id}/settlement`}
+                  aria-label={t('settlement.title.other', { name })}
+                >
+                  {t('balances.settlement')}
+                </Link>
               </li>
             ))}
           </ul>
@@ -38,11 +45,13 @@ export function Members({ household, members }: { household: Household; members:
 
 function MemberPlate({ household, member }: { household: Household; member: Member }) {
   const [editing, setEditing] = useState<boolean>()
-  const { name, role, joinedOn } = member
+  const { id, name, role, joinedOn, leftOn } = member
+  const isMe = id === household.me.id
   const notes = [
-    member.id === household.me.id && t('members.you'),
+    isMe && t('members.you'),
     role === 'admin' && t('members.role.admin'),
     t('members.since', { date: formatDay(joinedOn) }),
+    leftOn && t('members.leaves', { date: formatDay(leftOn) }),
   ]
   return (
     <li className="plate">
@@ -59,6 +68,14 @@ function MemberPlate({ household, member }: { household: Household; member: Memb
         >
           {t('common.edit')}
         </button>
+      )}
+      {(isMe || household.me.role === 'admin') && !editing && (
+        <Link
+          to={`/h/${household.id}/members/${id}/exit`}
+          aria-label={isMe ? t('exit.title.you') : t('exit.title.other', { name })}
+        >
+          {t('exit.link')}
+        </Link>
       )}
       {editing && <MemberForm household={household} member={member} onClose={() => setEditing(false)} />}
     </li>

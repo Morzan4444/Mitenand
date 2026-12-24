@@ -57,6 +57,40 @@
   margin: var(--space-4);
 }
 
+/* The end of a long form stays above the navigation */
+
+html {
+  scroll-padding-bottom: calc(var(--form-end, 0px) + 5rem);
+}
+
+.form-end {
+  position: sticky;
+  z-index: 1;
+  bottom: var(--nav-height, 0);
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 calc(-1 * var(--space-4));
+  padding: var(--space-3) var(--space-4);
+  border-top: 1.5px solid var(--line);
+  background: var(--plaster);
+}
+
+.home,
+.home-next {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+}
+
+.home-house {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.home-next:empty {
+  display: none;
+}
+
 /* Outside of a household */
 
 .plain {
@@ -204,6 +238,37 @@
     grid-area: 1 / 2 / span 2;
     max-width: 64rem;
     padding: var(--space-6) var(--space-7) var(--space-7);
+  }
+
+  /* A notice for the whole screen comes above the page. */
+  .household > .notice {
+    grid-area: 1 / 2;
+    margin: var(--space-6) var(--space-7) 0;
+  }
+
+  .household > .notice ~ .page {
+    grid-area: 2 / 2;
+  }
+
+  .form-end {
+    position: static;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .page > form {
+    max-width: 34rem;
+  }
+
+  .home {
+    grid-template: auto 1fr / repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-6);
+  }
+
+  .home-house {
+    grid-area: 1 / 1 / span 2;
+    align-content: start;
   }
 
   .household .sections {
