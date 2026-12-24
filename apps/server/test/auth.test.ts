@@ -1,0 +1,480 @@
+import { desc, eq } from 'drizzle-orm'
+import { ipKey } from '../src/auth/throttle.js'
+import { deleteExpired } from '../src/auth/service.js'
+import { emailOutbox, emailTokens, sessions, throttles, users } from '../src/db/schema.js'
+import { createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
+
+const START = new Date('2027-01-10T12:00:00Z')
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const PASSWORD = 'ein gutes passwort'
+
+let t: Awaited<ReturnType<typeof createTestApp>>
+let ip = 0
+
+beforeAll(async () => {
+  t = await createTestApp({ now: START })
+})
+afterAll(async () => {
+  await t?.close()
+})
+beforeEach(() => {
+  t.setNow(START)
+  ip++
+})
+
+const later = (ms: number) => t.setNow(new Date(START.getTime() + ms))
+
+// Every test comes from its own address so that the limits per IP do not interfere.
+const post = (path: string, payload: object = {}, headers: Record<string, string> = {}, app = t.app) =>
+  app.inject({ method: 'POST', url: `/api/v1/auth/${path}`, payload, headers, remoteAddress: `10.0.0.${ip}` })
+const getMe = (headers: Record<string, string>) => t.app.inject({ url: '/api/v1/me', headers })
+
+let counter = 0
+const newEmail = () => `person-${++counter}@example.com`
+
+const mailsTo = (email: string) =>
+  t.db.select().from(emailOutbox).where(eq(emailOutbox.to, email)).orderBy(desc(emailOutbox.id))
+
+/** The URL in the latest mail to this address. */
+async function latestLink(email: string) {
+  const [mail] = await mailsTo(email)
+  const link = mail?.text?.match(/http\S+/)?.[0]
+  if (!link) throw new Error(`no link for ${email}`)
+  const url = new URL(link)
+  return { url, params: new URLSearchParams(url.hash.slice(1)) }
+}
+const latestToken = async (email: string) => (await latestLink(email)).params.get('token')!
+
+const sessionCookie = (res: Awaited<ReturnType<typeof post>>) => {
+  const cookie = res.cookies.find((c) => c.name === 'wg_session')
+  if (!cookie) throw new Error('no session cookie')
+  return cookie
+}
+
+async function registerVerified(name = 'Anna') {
+  const email = newEmail()
+  await post('register', { email, name, password: PASSWORD })
+  const res = await post('verify', { token: await latestToken(email) })
+  expect(res.statusCode).toBe(200)
+  return { email, token: sessionCookie(res).value }
+}
+
+describe('Registrieren und Bestätigen', () => {
+  test('registrieren, bestätigen, anmelden, Name abrufen', async () => {
+    const email = newEmail()
+    const registered = await post('register', { email, name: 'Anna', password: PASSWORD })
+    expect(registered.statusCode).toBe(202)
+
+    const early = await post('login', { email, password: PASSWORD })
+    expect(early.statusCode).toBe(403)
+    expect(early.json().error.code).toBe('EMAIL_NOT_VERIFIED')
+    expect(early.cookies).toEqual([])
+
+    const verified = await post('verify', { token: await latestToken(email) })
+    expect(verified.statusCode).toBe(200)
+    expect(verified.json()).toEqual({ id: expect.any(String), email, name: 'Anna' })
+
+    const login = await post('login', { email, password: PASSWORD })
+    expect(login.statusCode).toBe(200)
+    expect(login.json()).toEqual(verified.json())
+    for (const res of [verified, login]) {
+      const me = await getMe({ cookie: `wg_session=${sessionCookie(res).value}` })
+      expect(me.statusCode).toBe(200)
+      expect(me.json()).toEqual({ id: expect.any(String), email, name: 'Anna' })
+    }
+  })
+
+  test('das Token steht nur im Fragment des Links, der Einladungscode wandert mit', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Ben', password: PASSWORD, inviteCode: 'abc-123' })
+    const { url, params } = await latestLink(email)
+    expect(url.origin + url.pathname + url.search).toBe('http://localhost:3000/verify')
+    expect(params.get('invite')).toBe('abc-123')
+    expect(params.get('token')).toMatch(/^[\w-]{43}$/)
+  })
+
+  test('die Datenbank enthält weder Passwort noch Token im Klartext', async () => {
+    const { email, token } = await registerVerified()
+    await post('forgot', { email })
+    const [user] = await t.db.select().from(users).where(eq(users.email, email))
+    expect(user?.passwordHash).toMatch(/^\$argon2id\$/)
+    const stored = JSON.stringify([await t.db.select().from(sessions), await t.db.select().from(emailTokens)])
+    expect(stored).not.toContain(token)
+    expect(stored).not.toContain(await latestToken(email))
+  })
+
+  test('Adressen werden getrimmt und ohne Gross-/Kleinschreibung verglichen', async () => {
+    const { email } = await registerVerified()
+    const res = await post('login', { email: `  ${email.toUpperCase()} `, password: PASSWORD })
+    expect(res.statusCode).toBe(200)
+  })
+
+  test('bekannte und unbekannte Adresse: gleiche Antwort, die bekannte Person erhält einen Hinweis', async () => {
+    const { email } = await registerVerified()
+    const other = newEmail()
+    const known = await post('register', { email, name: 'Mallory', password: 'anderes passwort' })
+    const unknown = await post('register', { email: other, name: 'Mallory', password: 'anderes passwort' })
+    expect([known.statusCode, known.body]).toEqual([unknown.statusCode, unknown.body])
+    expect(Object.keys(known.headers)).toEqual(Object.keys(unknown.headers))
+
+    const [notice] = await mailsTo(email)
+    expect(notice?.text).toContain('bereits ein Konto')
+    expect(notice?.text).not.toContain('token')
+    expect((await post('login', { email, password: PASSWORD })).json().name).toBe('Anna')
+  })
+
+  test('jeder Bestätigungslink aktiviert genau die Angaben seiner Registrierung', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const annas = await latestToken(email)
+    await post('register', { email, name: 'Mallory', password: 'fremdes passwort' })
+    const mallorys = await latestToken(email)
+
+    expect((await post('verify', { token: annas })).json().name).toBe('Anna')
+    expect((await post('login', { email, password: PASSWORD })).statusCode).toBe(200)
+    expect((await post('login', { email, password: 'fremdes passwort' })).statusCode).toBe(401)
+    expect((await post('verify', { token: mallorys })).statusCode).toBe(400)
+  })
+
+  test('gleichzeitiges Registrieren derselben Adresse ergibt ein Konto', async () => {
+    const email = newEmail()
+    const results = await Promise.all(
+      ['A', 'B', 'C'].map((name) => post('register', { email, name, password: PASSWORD })),
+    )
+    expect(results.map((r) => r.statusCode)).toEqual([202, 202, 202])
+    expect(await t.db.select().from(users).where(eq(users.email, email))).toHaveLength(1)
+  })
+
+  test('der Bestätigungslink gilt 24 Stunden', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const token = await latestToken(email)
+    later(24 * HOUR)
+    const late = await post('verify', { token })
+    expect(late.statusCode).toBe(400)
+    expect(late.json().error.code).toBe('INVALID_TOKEN')
+    later(24 * HOUR - 1)
+    expect((await post('verify', { token })).statusCode).toBe(200)
+  })
+
+  test('der Bestätigungslink gilt nur einmal, auch bei gleichzeitigen Anfragen', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const token = await latestToken(email)
+    const results = await Promise.all([1, 2, 3].map(() => post('verify', { token })))
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 400, 400])
+  })
+
+  test.each([
+    ['Passwort mit 9 Zeichen', { password: '123456789' }],
+    ['Passwort mit 201 Zeichen', { password: 'x'.repeat(201) }],
+    ['ungültige Adresse', { email: 'anna' }],
+    ['leerer Name', { name: '  ' }],
+    ['Steuerzeichen im Namen', { name: 'An\u0000na' }],
+  ])('%s: 400', async (_, change) => {
+    const res = await post('register', { email: newEmail(), name: 'Anna', password: PASSWORD, ...change })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.code).toBe('VALIDATION_ERROR')
+  })
+
+  test('REGISTRATION_ENABLED=false: 403, auch mit unbekanntem Einladungscode', async () => {
+    const closed = await createTestApp({ env: { REGISTRATION_ENABLED: false } })
+    onTestFinished(() => closed.close())
+    for (const invite of [{}, { inviteCode: 'gibt-es-nicht' }]) {
+      const res = await post('register', { email: newEmail(), name: 'Anna', password: PASSWORD, ...invite }, {}, closed.app)
+      expect(res.statusCode).toBe(403)
+      expect(res.json().error.code).toBe('REGISTRATION_DISABLED')
+    }
+    expect(await closed.db.select().from(users)).toEqual([])
+  })
+})
+
+describe('Anmelden', () => {
+  test('falsches Passwort und unbekannte Adresse ergeben dieselbe Antwort', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const wrong = await post('login', { email: user.email, password: 'falsches passwort' })
+    const unknown = await post('login', { email: newEmail(), password: 'falsches passwort' })
+    expect(wrong.statusCode).toBe(401)
+    expect(wrong.json().error.code).toBe('INVALID_CREDENTIALS')
+    expect([unknown.statusCode, unknown.body]).toEqual([wrong.statusCode, wrong.body])
+  })
+
+  test('ändert sich das Passwort während der Anmeldung, entsteht keine Sitzung', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const before = await t.db.$count(sessions, eq(sessions.userId, user.id))
+    const login = await t.db.transaction(async (tx) => {
+      await tx.update(users).set({ passwordHash: 'geändert' }).where(eq(users.id, user.id))
+      // Still sees the old hash, then has to wait for this transaction.
+      const pending = post('login', { email: user.email, password: TEST_PASSWORD })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { pending }
+    })
+    expect((await login.pending).statusCode).toBe(401)
+    expect(await t.db.$count(sessions, eq(sessions.userId, user.id))).toBe(before)
+  })
+
+  test('verschieden kodierte Umlaute sind dasselbe Passwort', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: 'zürcher geschnetzeltes'.normalize('NFC') })
+    await post('verify', { token: await latestToken(email) })
+    const res = await post('login', { email, password: 'zürcher geschnetzeltes'.normalize('NFD') })
+    expect(res.statusCode).toBe(200)
+  })
+
+  test('ab dem 11. Versuch in 15 Minuten 429, danach geht es wieder', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    for (let i = 0; i < 10; i++) {
+      later(i * MINUTE)
+      expect((await post('login', { email: user.email, password: 'falsches passwort' })).statusCode).toBe(401)
+    }
+    const right = { email: user.email, password: TEST_PASSWORD }
+    ip++ // The limit follows the account, not the address of the client.
+    const blocked = await post('login', right)
+    expect(blocked.statusCode).toBe(429)
+    expect(blocked.json().error.code).toBe('TOO_MANY_REQUESTS')
+    later(15 * MINUTE)
+    expect((await post('login', right)).statusCode).toBe(200)
+  })
+
+  test('gleichzeitige Versuche umgehen die Grenze nicht', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const results = await Promise.all(
+      Array.from({ length: 15 }, () => post('login', { email: user.email, password: 'falsches passwort' })),
+    )
+    expect(results.filter((r) => r.statusCode === 401)).toHaveLength(10)
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(5)
+  })
+
+  test('auch unbekannte Adressen werden begrenzt', async () => {
+    const email = newEmail()
+    const codes = []
+    for (let i = 0; i < 11; i++) codes.push((await post('login', { email, password: 'x' })).statusCode)
+    expect(codes).toEqual([...Array(10).fill(401), 429])
+  })
+
+  test('eine erfolgreiche Anmeldung setzt die Versuche des Kontos zurück', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 9; i++) await post('login', { email: user.email, password: 'falsches passwort' })
+      expect((await post('login', { email: user.email, password: TEST_PASSWORD })).statusCode).toBe(200)
+    }
+  })
+
+  test('eine IP-Adresse kann nicht beliebig viele Konten durchprobieren', async () => {
+    const attempt = () => post('login', { email: newEmail(), password: 'x' })
+    const results = await Promise.all(Array.from({ length: 50 }, attempt))
+    expect(new Set(results.map((r) => r.statusCode))).toEqual(new Set([401]))
+    expect((await attempt()).statusCode).toBe(429)
+
+    const spoofed = await post('login', { email: newEmail(), password: 'x' }, { 'x-forwarded-for': '203.0.113.9' })
+    expect(spoofed.statusCode).toBe(429)
+    ip++
+    expect((await attempt()).statusCode).toBe(401)
+  })
+
+  test.each([
+    ['203.0.113.7', '203.0.113.7'],
+    ['::ffff:203.0.113.7', '203.0.113.7'],
+    ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2'],
+    ['2001:db8:1:2::9', '2001:db8:1:2'],
+    ['2001:db8::1', '2001:db8:0:0'],
+    ['::1', '0:0:0:0'],
+  ])('IPv6 zählt pro /64-Netz: %s', (address, key) => {
+    expect(ipKey(address)).toBe(key)
+  })
+})
+
+describe('Sitzungen', () => {
+  test('dasselbe Token gilt als Cookie und als Bearer', async () => {
+    const { token } = await registerVerified()
+    expect((await getMe({ cookie: `wg_session=${token}` })).statusCode).toBe(200)
+    expect((await getMe({ authorization: `Bearer ${token}` })).statusCode).toBe(200)
+  })
+
+  test.each<[string, Record<string, string>]>([
+    ['ohne Token', {}],
+    ['mit falschem Bearer', { authorization: 'Bearer falsch' }],
+    ['mit falschem Cookie', { cookie: 'wg_session=falsch' }],
+  ])('%s: 401', async (_, headers) => {
+    const res = await getMe(headers)
+    expect(res.statusCode).toBe(401)
+    expect(res.json().error.code).toBe('UNAUTHENTICATED')
+  })
+
+  test('das Cookie ist geschützt, Secure nur bei HTTPS', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const plain = sessionCookie(await post('login', { email: user.email, password: TEST_PASSWORD }))
+    expect(plain).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/', maxAge: (90 * DAY) / 1000 })
+    expect(plain.secure).toBeUndefined()
+
+    const https = await createTestApp({ env: { PUBLIC_URL: 'https://wg.example.com' } })
+    onTestFinished(() => https.close())
+    const { user: ben } = await createUser(https.app, 'Ben')
+    const res = await post('login', { email: ben.email, password: TEST_PASSWORD }, {}, https.app)
+    expect(sessionCookie(res).secure).toBe(true)
+  })
+
+  test('90 Tage gleitend: Benutzung verlängert Sitzung und Cookie', async () => {
+    const { token } = await registerVerified()
+    const headers = { cookie: `wg_session=${token}` }
+    expect((await getMe(headers)).cookies).toEqual([])
+
+    later(80 * DAY)
+    expect(sessionCookie(await getMe(headers))).toMatchObject({ value: token, maxAge: (90 * DAY) / 1000 })
+    later(169 * DAY)
+    expect((await getMe(headers)).statusCode).toBe(200)
+    later((169 + 90) * DAY)
+    expect((await getMe(headers)).statusCode).toBe(401)
+  })
+
+  test('Name ändern', async () => {
+    const { headers } = await createUser(t.app, 'Anna')
+    const res = await t.app.inject({ method: 'PATCH', url: '/api/v1/me', headers, payload: { name: ' Anna B. ' } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().name).toBe('Anna B.')
+    expect((await getMe(headers)).json().name).toBe('Anna B.')
+  })
+
+  test.each<[string, Record<string, string>, number]>([
+    ['eigenem', { origin: 'http://localhost:3000' }, 200],
+    ['fremdem', { origin: 'https://evil.example' }, 403],
+    ['undurchsichtigem', { origin: 'null' }, 403],
+    ['fehlendem', {}, 403],
+  ])('schreiben mit Cookie und %s Origin', async (_, origin, status) => {
+    const { token } = await registerVerified()
+    const headers = { cookie: `wg_session=${token}`, ...origin }
+    const patch = await t.app.inject({ method: 'PATCH', url: '/api/v1/me', headers, payload: { name: 'Neu' } })
+    expect(patch.statusCode).toBe(status)
+    expect((await getMe(headers)).json().name).toBe(status === 200 ? 'Neu' : 'Anna')
+    expect((await post('logout', {}, headers)).statusCode).toBe(status === 200 ? 204 : 403)
+    expect((await getMe(headers)).statusCode).toBe(status === 200 ? 401 : 200)
+  })
+
+  test('Abmelden beendet nur diese Sitzung, löscht das Cookie und ist wiederholbar', async () => {
+    const { email, token } = await registerVerified()
+    const other = sessionCookie(await post('login', { email, password: PASSWORD })).value
+    const headers = { cookie: `wg_session=${token}`, origin: 'http://localhost:3000' }
+    for (let i = 0; i < 2; i++) {
+      const res = await post('logout', {}, headers)
+      expect(res.statusCode).toBe(204)
+      expect(sessionCookie(res)).toMatchObject({ value: '', path: '/' })
+    }
+    expect((await getMe({ cookie: `wg_session=${token}` })).statusCode).toBe(401)
+    expect((await getMe({ cookie: `wg_session=${other}` })).statusCode).toBe(200)
+  })
+})
+
+describe('Passwort vergessen', () => {
+  test('bekannte und unbekannte Adresse: gleiche Antwort, Mail nur an die bekannte', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    const stranger = newEmail()
+    const known = await post('forgot', { email: user.email })
+    const unknown = await post('forgot', { email: stranger })
+    expect(known.statusCode).toBe(202)
+    expect([unknown.statusCode, unknown.body]).toEqual([known.statusCode, known.body])
+    expect(Object.keys(unknown.headers)).toEqual(Object.keys(known.headers))
+    const { url } = await latestLink(user.email)
+    expect(url.pathname + url.search).toBe('/reset')
+    expect(await mailsTo(stranger)).toEqual([])
+  })
+
+  test('auch ohne Konto dauert die Antwort so lange wie mit', async () => {
+    const start = performance.now()
+    await post('forgot', { email: newEmail() })
+    expect(performance.now() - start).toBeGreaterThan(140)
+  })
+
+  test('neues Passwort setzen: alte Sitzungen und alle Links ungültig, Sperre aufgehoben', async () => {
+    const { user, headers } = await createUser(t.app, 'Anna')
+    await post('forgot', { email: user.email })
+    const first = await latestToken(user.email)
+    await post('forgot', { email: user.email })
+    const token = await latestToken(user.email)
+    for (let i = 0; i < 10; i++) await post('login', { email: user.email, password: 'falsches passwort' })
+
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+    expect((await getMe(headers)).statusCode).toBe(401)
+    for (const used of [token, first]) {
+      expect((await post('reset', { token: used, password: 'noch ein passwort' })).statusCode).toBe(400)
+    }
+    expect((await post('login', { email: user.email, password: TEST_PASSWORD })).statusCode).toBe(401)
+    expect((await post('login', { email: user.email, password: 'neues passwort' })).statusCode).toBe(200)
+  })
+
+  test('der Reset-Link gilt 1 Stunde', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    await post('forgot', { email: user.email })
+    const token = await latestToken(user.email)
+    later(HOUR)
+    expect((await post('reset', { token, password: 'neues passwort' })).json().error.code).toBe('INVALID_TOKEN')
+    later(HOUR - 1)
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+  })
+
+  test('ein zu kurzes Passwort verbraucht den Link nicht', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    await post('forgot', { email: user.email })
+    const token = await latestToken(user.email)
+    expect((await post('reset', { token, password: 'kurz' })).statusCode).toBe(400)
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+  })
+
+  test('Bestätigungs- und Reset-Token sind nicht austauschbar', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const verifyToken = await latestToken(email)
+    await post('forgot', { email })
+    const resetToken = await latestToken(email)
+    expect((await post('reset', { token: verifyToken, password: 'neues passwort' })).statusCode).toBe(400)
+    expect((await post('verify', { token: resetToken })).statusCode).toBe(400)
+  })
+
+  test('der Reset bestätigt auch die Adresse und entwertet offene Bestätigungslinks', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Anna', password: PASSWORD })
+    const verifyToken = await latestToken(email)
+    await post('forgot', { email })
+    await post('reset', { token: await latestToken(email), password: 'neues passwort' })
+    expect((await post('login', { email, password: 'neues passwort' })).statusCode).toBe(200)
+    expect((await post('verify', { token: verifyToken })).statusCode).toBe(400)
+  })
+})
+
+describe('Schutz vor Mailfluten', () => {
+  test('höchstens 5 Mails pro Stunde an eine Adresse, egal ob bekannt', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    for (const email of [user.email, newEmail()]) {
+      const codes = []
+      for (let i = 0; i < 6; i++) codes.push((await post('forgot', { email })).statusCode)
+      expect(codes).toEqual([202, 202, 202, 202, 202, 429])
+    }
+    expect(await mailsTo(user.email)).toHaveLength(5)
+  })
+
+  test('höchstens 20 Mails pro Stunde von einer IP-Adresse', async () => {
+    const results = await Promise.all(Array.from({ length: 21 }, () => post('forgot', { email: newEmail() })))
+    expect(results.filter((r) => r.statusCode === 429)).toHaveLength(1)
+  })
+})
+
+test('deleteExpired räumt nur Abgelaufenes auf', async () => {
+  const own = await createTestApp({ now: START })
+  onTestFinished(() => own.close())
+  const { user } = await createUser(own.app, 'Anna')
+  await post('forgot', { email: user.email }, {}, own.app)
+  const counts = () =>
+    Promise.all([sessions, emailTokens, throttles].map((table) => own.db.$count(table)))
+  expect(await counts()).toEqual([1, 1, 2])
+
+  await deleteExpired(own)
+  expect(await counts()).toEqual([1, 1, 2])
+  own.setNow(new Date(START.getTime() + HOUR))
+  await deleteExpired(own)
+  expect(await counts()).toEqual([1, 0, 0])
+  own.setNow(new Date(START.getTime() + 90 * DAY))
+  await deleteExpired(own)
+  expect(await counts()).toEqual([0, 0, 0])
+  expect(await own.db.$count(users, eq(users.id, user.id))).toBe(1)
+})

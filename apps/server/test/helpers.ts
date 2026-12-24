@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
 import pg from 'pg'
 import { buildApp } from '../src/app.js'
+import { hashPassword } from '../src/auth/passwords.js'
+import { createSession, type User } from '../src/auth/sessions.js'
 import { loadConfig, type Config } from '../src/config.js'
 import { createDb, runMigrations } from '../src/db/client.js'
+import { users } from '../src/db/schema.js'
 
 /** An app with its own migrated database; call once per test file. */
 export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } = {}) {
@@ -16,23 +20,54 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
   url.pathname = `/${name}`
   const config = { ...loadConfig({ DATABASE_URL: url.href, NODE_ENV: 'test' }), ...opts.env }
   const db = createDb(config.DATABASE_URL)
-  await runMigrations(db)
-
-  let now = opts.now
-  const app = await buildApp({ config, db, now: () => now ?? new Date() })
-
-  return {
-    app,
-    db,
-    setNow(date: Date) {
-      now = date
-    },
-    async close() {
-      await app.close()
-      if (!db.$client.ended) await db.$client.end()
-      await runAsAdmin(adminUrl, `drop database ${name} with (force)`)
-    },
+  const cleanUp = async () => {
+    if (!db.$client.ended) await db.$client.end()
+    await runAsAdmin(adminUrl, `drop database ${name} with (force)`)
   }
+
+  let current = opts.now
+  const now = () => current ?? new Date()
+  try {
+    await runMigrations(db)
+    const app = await buildApp({ config, db, now })
+    return {
+      app,
+      db,
+      config,
+      now,
+      setNow(date: Date) {
+        current = date
+      },
+      async close() {
+        await app.close()
+        await cleanUp()
+      },
+    }
+  } catch (error) {
+    await cleanUp()
+    throw error
+  }
+}
+
+export const TEST_PASSWORD = 'richtig-langes-passwort'
+let testPasswordHash: Promise<string> | undefined
+
+/** A verified, signed-in user. Skips the registration routes and hashes only once per test file. */
+export async function createUser(app: FastifyInstance, name: string) {
+  const { db, now } = app.deps
+  testPasswordHash ??= hashPassword(TEST_PASSWORD)
+  const [user] = await db
+    .insert(users)
+    .values({
+      email: `user-${randomBytes(8).toString('hex')}@example.com`,
+      name,
+      passwordHash: await testPasswordHash,
+      emailVerifiedAt: now(),
+    })
+    .returning({ id: users.id, email: users.email, name: users.name })
+  if (!user) throw new Error('user was not created')
+  const token = await createSession(db, user.id, now())
+  return { user: user satisfies User, headers: { authorization: `Bearer ${token}` } }
 }
 
 async function runAsAdmin(url: string, statement: string) {

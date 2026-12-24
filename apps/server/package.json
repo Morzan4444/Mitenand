@@ -10,10 +10,13 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@node-rs/argon2": "^2.2.2",
     "@wg-app/money": "*",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.10",
     "fastify-type-provider-zod": "^7.0.0",
+    "nodemailer": "^11.1.0",
     "pg": "^8.23.1",
     "tsx": "^4.23.16",
     "zod": "^4.6.7"

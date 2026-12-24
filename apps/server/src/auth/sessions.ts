@@ -1,0 +1,97 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { and, eq, gt } from 'drizzle-orm'
+import type { Db, Tx } from '../db/client.js'
+import { sessions, users } from '../db/schema.js'
+import { AppError } from '../errors.js'
+import { createToken, hashToken } from './tokens.js'
+
+const COOKIE = 'wg_session'
+const DAY = 24 * 60 * 60 * 1000
+const LIFETIME = 90 * DAY
+const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+export type User = Pick<typeof users.$inferSelect, 'id' | 'email' | 'name'>
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Sets the session cookie on the response to this request; `null` removes it. */
+    setSessionCookie: (token: string | null) => void
+  }
+}
+
+export function registerSessionCookie(app: FastifyInstance): void {
+  const secure = new URL(app.deps.config.PUBLIC_URL).protocol === 'https:'
+  app.decorateRequest('setSessionCookie')
+  app.addHook('onRequest', async (req, reply) => {
+    req.setSessionCookie = (token) => {
+      reply.setCookie(COOKIE, token ?? '', {
+        path: '/',
+        httpOnly: true,
+        sameSite: 'lax',
+        secure,
+        maxAge: token === null ? 0 : LIFETIME / 1000,
+      })
+    }
+  })
+}
+
+/** Returns the token; the database only keeps its hash. */
+export async function createSession(db: Db | Tx, userId: string, now: Date): Promise<string> {
+  const token = createToken()
+  await db
+    .insert(sessions)
+    .values({ tokenHash: hashToken(token), userId, expiresAt: new Date(now.getTime() + LIFETIME) })
+  return token
+}
+
+/** The signed-in user, or 401. Extends the session. */
+export async function requireUser(req: FastifyRequest): Promise<User> {
+  const { db, now } = req.server.deps
+  const credentials = readCredentials(req)
+  const time = now()
+  const [found] = credentials
+    ? await db
+        .select({ id: users.id, email: users.email, name: users.name, expiresAt: sessions.expiresAt })
+        .from(sessions)
+        .innerJoin(users, eq(users.id, sessions.userId))
+        .where(and(eq(sessions.tokenHash, credentials.tokenHash), gt(sessions.expiresAt, time)))
+    : []
+  if (!credentials || !found) throw new AppError(401, 'UNAUTHENTICATED', 'Bitte melde dich an.')
+
+  const { expiresAt, ...user } = found
+  // Once a day is enough and saves a write per request.
+  if (expiresAt.getTime() - time.getTime() < LIFETIME - DAY) {
+    await db
+      .update(sessions)
+      .set({ expiresAt: new Date(time.getTime() + LIFETIME) })
+      .where(eq(sessions.tokenHash, credentials.tokenHash))
+    if (credentials.fromCookie) req.setSessionCookie(credentials.token)
+  }
+  return user
+}
+
+/** Ends the session of this request, if there is one. */
+export async function endSession(req: FastifyRequest): Promise<void> {
+  const credentials = readCredentials(req)
+  if (credentials) {
+    await req.server.deps.db.delete(sessions).where(eq(sessions.tokenHash, credentials.tokenHash))
+  }
+  req.setSessionCookie(null)
+}
+
+function readCredentials(req: FastifyRequest) {
+  const bearer = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
+  const token = bearer ?? req.cookies[COOKIE]
+  if (!token) return null
+  // Browsers attach cookies to requests from foreign pages too, but never an Authorization header.
+  if (!bearer) assertOwnOrigin(req)
+  return { token, tokenHash: hashToken(token), fromCookie: !bearer }
+}
+
+function assertOwnOrigin(req: FastifyRequest): void {
+  if (READ_ONLY_METHODS.has(req.method)) return
+  // Browsers always send Origin with writes, so a missing one is rejected as well.
+  if (req.headers.origin !== new URL(req.server.deps.config.PUBLIC_URL).origin) {
+    throw new AppError(403, 'FOREIGN_ORIGIN', 'Die Anfrage kommt von einer fremden Seite.')
+  }
+}

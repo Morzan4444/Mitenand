@@ -9,6 +9,9 @@ const schema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
     UPLOAD_DIR: z.string().default('./uploads'),
+    REGISTRATION_ENABLED: z.stringbool().default(true),
+    SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
+    MAIL_FROM: z.string().optional(),
     // 0 disables a limit.
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: limit(250),
     LIMIT_MEMBERS: limit(15),
@@ -17,10 +20,14 @@ const schema = z
     LIMIT_EMAILS_PER_DAY: limit(200),
   })
   .transform(({ PUBLIC_URL, ...config }, ctx) => {
-    if (!PUBLIC_URL && config.NODE_ENV === 'production') {
-      ctx.addIssue({ code: 'custom', path: ['PUBLIC_URL'], message: 'required in production' })
-      return z.NEVER
+    const need = (name: string, value: unknown, when: string) => {
+      if (!value) ctx.addIssue({ code: 'custom', path: [name], message: `required ${when}` })
     }
+    if (config.NODE_ENV === 'production') {
+      need('PUBLIC_URL', PUBLIC_URL, 'in production')
+      need('SMTP_URL', config.SMTP_URL, 'in production')
+    }
+    if (config.SMTP_URL) need('MAIL_FROM', config.MAIL_FROM, 'with SMTP_URL')
     return { ...config, PUBLIC_URL: PUBLIC_URL ?? `http://localhost:${config.PORT}` }
   })
 
