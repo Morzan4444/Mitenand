@@ -4,6 +4,7 @@ import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
 import { emailTokens, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
+import { isValidInvite } from '../households/service.js'
 import { enqueueMail } from '../mail/outbox.js'
 import { alreadyRegisteredMail, resetMail, verificationMail } from './mails.js'
 import { hashPassword, verifyPassword } from './passwords.js'
@@ -37,7 +38,7 @@ interface Registration {
 
 export async function register(deps: AppDeps, input: Registration, ip: string): Promise<void> {
   const { config, db, now } = deps
-  assertMayRegister(deps, input.inviteCode)
+  await assertMayRegister(deps, input.inviteCode)
   await throttleMails(deps, input.email, ip)
   await withMinDuration(async () => {
     const { email, name } = input
@@ -58,9 +59,10 @@ export async function register(deps: AppDeps, input: Registration, ip: string): 
   })
 }
 
-/** Task 4: with registration closed, let a valid invite code pass here. */
-function assertMayRegister({ config }: AppDeps, _inviteCode: string | undefined): void {
-  if (config.REGISTRATION_ENABLED) return
+/** With registration closed, a valid invite still lets people in; they accept it once they are verified. */
+async function assertMayRegister(deps: AppDeps, inviteCode: string | undefined): Promise<void> {
+  if (deps.config.REGISTRATION_ENABLED) return
+  if (inviteCode && (await isValidInvite(deps, inviteCode))) return
   throw new AppError(403, 'REGISTRATION_DISABLED', 'Die Registrierung ist geschlossen.')
 }
 

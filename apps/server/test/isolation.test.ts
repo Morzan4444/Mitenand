@@ -1,0 +1,251 @@
+import { randomUUID } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import pg from 'pg'
+import { households, invites, memberships, users } from '../src/db/schema.js'
+import { withHousehold } from '../src/households/access.js'
+import { createHousehold, createTestApp, createUser } from './helpers.js'
+
+let t: Awaited<ReturnType<typeof createTestApp>>
+
+const newHousehold = () => createHousehold(t.app, ['Anna', 'Ben'])
+let a: Awaited<ReturnType<typeof newHousehold>>
+let b: Awaited<ReturnType<typeof newHousehold>>
+
+beforeAll(async () => {
+  t = await createTestApp({ now: new Date('2027-01-10T12:00:00Z') })
+  a = await newHousehold()
+  b = await newHousehold()
+})
+afterAll(async () => {
+  await t?.close()
+})
+
+const NOT_FOUND = { error: { code: 'NOT_FOUND', message: 'Nicht gefunden.' } }
+const SCOPE = '/api/v1/households/:hid'
+
+describe('Routen unter /households/:hid', () => {
+  /** Read from Fastify, so that routes added later are covered without touching this test. */
+  const householdRoutes = () =>
+    t.routes
+      .filter((route) => /\/households\/:/.test(route.url))
+      .flatMap(({ method, url }) => [method].flat().map((m) => ({ method: m as 'GET', url })))
+
+  const request = (route: { method: 'GET'; url: string }, hid: string, headers: Record<string, string>) =>
+    t.app.inject({
+      method: route.method,
+      url: route.url.replace(':hid', hid).replace(/:\w+/g, () => randomUUID()),
+      headers,
+    })
+
+  test('die Liste der Routen ist nicht leer, und alle liegen im geschützten Bereich', () => {
+    const routes = householdRoutes()
+    expect(routes).toContainEqual({ method: 'GET', url: `${SCOPE}/members` })
+    expect(routes).toContainEqual({ method: 'PATCH', url: `${SCOPE}/members/:mid` })
+    expect(routes.filter(({ url }) => url !== SCOPE && !url.startsWith(`${SCOPE}/`))).toEqual([])
+  })
+
+  test('Fremde erhalten überall 404, gleich wie bei einer WG, die es nicht gibt', async () => {
+    const { headers } = await createUser(t.app, 'Fremde')
+    for (const route of householdRoutes()) {
+      for (const hid of [a.householdId, randomUUID(), 'keine-uuid']) {
+        const res = await request(route, hid, headers)
+        expect([route, hid, res.statusCode]).toEqual([route, hid, 404])
+        if (String(route.method) !== 'HEAD') expect(res.json()).toEqual(NOT_FOUND)
+      }
+    }
+  })
+
+  test('ohne Anmeldung überall 401', async () => {
+    for (const route of householdRoutes()) {
+      expect([route, (await request(route, a.householdId, {})).statusCode]).toEqual([route, 401])
+    }
+  })
+
+  test('nach abgeschlossener Schlussabrechnung überall 404', async () => {
+    const own = await newHousehold()
+    const { membershipId, headers } = own.members.Ben
+    await t.db
+      .update(memberships)
+      .set({ joinedOn: '2027-01-01', leftOn: '2027-01-05', closedAt: t.now() })
+      .where(eq(memberships.id, membershipId))
+    for (const route of householdRoutes()) {
+      expect([route, (await request(route, own.householdId, headers)).statusCode]).toEqual([route, 404])
+    }
+    expect((await t.app.inject({ url: '/api/v1/households', headers })).json()).toEqual([])
+  })
+
+  test('auch eine ungültige oder kaputte Eingabe verrät Fremden nichts', async () => {
+    const { headers } = await createUser(t.app, 'Fremde')
+    for (const payload of ['{}', '{']) {
+      const res = await t.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/households/${a.householdId}`,
+        headers: { ...headers, 'content-type': 'application/json' },
+        payload,
+      })
+      expect([res.statusCode, res.json()]).toEqual([404, NOT_FOUND])
+    }
+  })
+
+  test('Admins erreichen über ihre eigene WG nichts aus einer anderen', async () => {
+    const { headers } = a.members.Anna
+    const [invite] = await t.db.select().from(invites).where(eq(invites.householdId, b.householdId))
+    const own = `/api/v1/households/${a.householdId}`
+    const patch = await t.app.inject({
+      method: 'PATCH',
+      url: `${own}/members/${b.members.Ben.membershipId}`,
+      headers,
+      payload: { role: 'admin' },
+    })
+    const revoke = await t.app.inject({ method: 'DELETE', url: `${own}/invites/${invite!.id}`, headers })
+    const malformed = await t.app.inject({ method: 'DELETE', url: `${own}/invites/1`, headers })
+    for (const res of [patch, revoke, malformed]) expect([res.statusCode, res.json()]).toEqual([404, NOT_FOUND])
+    const [ben] = await t.db.select().from(memberships).where(eq(memberships.id, b.members.Ben.membershipId))
+    expect(ben?.role).toBe('member')
+    const [untouched] = await t.db.select().from(invites).where(eq(invites.id, invite!.id))
+    expect(untouched?.revokedAt).toBeNull()
+  })
+})
+
+describe('withHousehold', () => {
+  const anna = () => ({ userId: a.members.Anna.userId, householdId: a.householdId })
+  const nothing = async () => {}
+
+  test('übergibt die eigene Mitgliedschaft und das Ergebnis', async () => {
+    expect(await withHousehold(t, anna(), async (_tx, me) => me)).toMatchObject({
+      id: a.members.Anna.membershipId,
+      householdId: a.householdId,
+      role: 'admin',
+    })
+  })
+
+  test('Ausgezogene: 403, ausser mit allow «any», aber nie mit Adminrechten', async () => {
+    const own = await newHousehold()
+    const { membershipId, userId } = own.members.Anna
+    await t.db
+      .update(memberships)
+      .set({ joinedOn: '2027-01-01', leftOn: '2027-01-09' })
+      .where(eq(memberships.id, membershipId))
+    const ctx = { userId, householdId: own.householdId }
+    await expect(withHousehold(t, ctx, nothing)).rejects.toMatchObject({ statusCode: 403, code: 'MOVED_OUT' })
+    expect(await withHousehold(t, { ...ctx, allow: 'any' }, async (_tx, me) => me.id)).toBe(membershipId)
+    await expect(withHousehold(t, { ...ctx, allow: 'any', admin: true }, nothing)).rejects.toMatchObject({
+      statusCode: 403,
+    })
+    const res = await t.app.inject({
+      url: `/api/v1/households/${own.householdId}/members`,
+      headers: own.members.Anna.headers,
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  test.each([
+    ['Fremde', () => ({ ...anna(), householdId: b.householdId })],
+    ['unbekannte WG', () => ({ ...anna(), householdId: randomUUID() })],
+    ['ungültige ID', () => ({ ...anna(), householdId: "' or true --" })],
+  ])('%s: 404', async (_, ctx) => {
+    const fn = vi.fn()
+    await expect(withHousehold(t, ctx(), fn)).rejects.toMatchObject({ statusCode: 404, code: 'NOT_FOUND' })
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  test('A und B abwechselnd auf einer einzigen Verbindung vermischen sich nicht', async () => {
+    const db = drizzle({ client: new pg.Pool({ connectionString: t.config.DATABASE_URL, max: 1 }) })
+    onTestFinished(() => db.$client.end())
+    const deps = { db, now: t.now }
+    const connection = async () =>
+      (await db.execute(sql`
+        select pg_backend_pid() as pid, current_user as role, current_setting('app.household_id', true) as household`))
+        .rows[0]
+    const before = await connection()
+
+    for (let i = 0; i < 4; i++) {
+      const own = i % 2 ? b : a
+      const ctx = { userId: own.members.Ben.userId, householdId: own.householdId }
+      const seen = await withHousehold(deps, ctx, (tx) => tx.select().from(memberships))
+      expect(new Set(seen.map((m) => m.householdId))).toEqual(new Set([own.householdId]))
+      const failing = withHousehold(deps, ctx, async (tx) => {
+        await tx.execute(sql`select 1 / 0`)
+      })
+      await expect(failing).rejects.toThrow()
+
+      const after = await connection()
+      expect(after).toMatchObject({ pid: before?.pid, role: before?.role })
+      expect(after?.household || null).toBeNull()
+    }
+  })
+})
+
+describe('Row-Level Security', () => {
+  const inA = <T>(fn: Parameters<typeof withHousehold<T>>[2]) =>
+    withHousehold(t, { userId: a.members.Anna.userId, householdId: a.householdId }, fn)
+
+  test('Abfragen ohne Filter liefern nur Zeilen der eigenen WG', async () => {
+    const [seen, own, codes] = await inA(async (tx) => [
+      (await tx.execute(sql`select * from memberships`)).rows,
+      await tx.select().from(households),
+      await tx.select().from(invites),
+    ])
+    expect(seen.map((m) => m.household_id)).toEqual([a.householdId, a.householdId])
+    expect(own.map((h) => h.id)).toEqual([a.householdId])
+    expect(codes.map((i) => i.householdId)).toEqual([a.householdId])
+  })
+
+  test('Schreiben in eine andere WG ist unmöglich', async () => {
+    const changed = await inA((tx) =>
+      tx.update(memberships).set({ role: 'admin' }).where(eq(memberships.householdId, b.householdId)).returning(),
+    )
+    expect(changed).toEqual([])
+    const insert = inA((tx) =>
+      tx.insert(invites).values({ householdId: b.householdId, code: 'fremd', expiresAt: t.now() }),
+    )
+    await expect(insert).rejects.toMatchObject({ cause: { code: '42501' } })
+  })
+
+  test('ohne gesetzte WG ist nichts sichtbar', async () => {
+    const rows = await t.db.transaction(async (tx) => {
+      await tx.execute(sql`set local role wgapp_app`)
+      return tx.select().from(memberships)
+    })
+    expect(rows).toEqual([])
+  })
+
+  test('E-Mail-Adressen und Sitzungen sind innerhalb einer WG nicht lesbar', async () => {
+    expect(await inA((tx) => tx.select({ name: users.name }).from(users).limit(1))).toHaveLength(1)
+    for (const query of [sql`select email from users`, sql`select * from sessions`]) {
+      await expect(inA((tx) => tx.execute(query))).rejects.toMatchObject({ cause: { code: '42501' } })
+    }
+  })
+
+  test('jede Tabelle ist geschützt oder ausdrücklich ohne WG-Bezug', async () => {
+    // Add a table here only if its rows belong to no household.
+    const global = ['email_outbox', 'email_tokens', 'schema_migrations', 'sessions', 'throttles', 'users']
+    const condition = (column: string) =>
+      `(${column} = (NULLIF(current_setting('app.household_id'::text, true), ''::text))::uuid)`
+
+    const { rows } = await t.db.execute<{ name: string; scoped: boolean; protected: boolean; policies: string[] }>(sql`
+      select c.relname as name,
+             c.relrowsecurity and c.relforcerowsecurity as protected,
+             exists (select from pg_attribute where attrelid = c.oid and attname = 'household_id' and not attisdropped)
+               as scoped,
+             array(select concat_ws(' ', p.polcmd, pg_get_expr(p.polqual, c.oid), pg_get_expr(p.polwithcheck, c.oid))
+                   from pg_policy p where p.polrelid = c.oid) as policies
+      from pg_class c
+      where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+      order by c.relname`)
+
+    const isGlobal = (row: (typeof rows)[number]) => global.includes(row.name) && !row.scoped
+    expect(rows.filter(isGlobal).map((row) => row.name)).toEqual(global)
+    const scoped = rows.filter((row) => !isGlobal(row))
+    expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['households', 'invites', 'memberships']))
+    for (const { name, protected: isProtected, policies } of scoped) {
+      const column = name === 'households' ? 'id' : 'household_id'
+      expect({ name, isProtected, policies }).toEqual({
+        name,
+        isProtected: true,
+        policies: [`* ${condition(column)}`],
+      })
+    }
+  })
+})

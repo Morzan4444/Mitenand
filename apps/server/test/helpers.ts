@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, RouteOptions } from 'fastify'
 import pg from 'pg'
 import { buildApp } from '../src/app.js'
 import { hashPassword } from '../src/auth/passwords.js'
@@ -29,9 +29,12 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
   const now = () => current ?? new Date()
   try {
     await runMigrations(db)
-    const app = await buildApp({ config, db, now })
+    const routes: RouteOptions[] = []
+    const app = await buildApp({ config, db, now }, (route) => routes.push(route))
     return {
       app,
+      /** Every registered route, in Fastify's own notation. */
+      routes,
       db,
       config,
       now,
@@ -68,6 +71,37 @@ export async function createUser(app: FastifyInstance, name: string) {
   if (!user) throw new Error('user was not created')
   const token = await createSession(db, user.id, now())
   return { user: user satisfies User, headers: { authorization: `Bearer ${token}` } }
+}
+
+/**
+ * A household with these people, created through the API. The first person is the admin, and all
+ * of them joined today. The names must differ.
+ */
+export async function createHousehold<const Name extends string>(app: FastifyInstance, names: Name[]) {
+  const post = async (url: string, headers: Record<string, string>, payload?: object) => {
+    const res = await app.inject({ method: 'POST', url: `/api/v1${url}`, headers, ...(payload && { payload }) })
+    if (res.statusCode >= 300) throw new Error(`POST ${url}: ${res.statusCode} ${res.body}`)
+    return res.json()
+  }
+  const people = []
+  for (const name of names) people.push({ name, ...(await createUser(app, name)) })
+  const [admin, ...others] = people
+  if (!admin) throw new Error('a household needs at least one person')
+
+  const household = await post('/households', admin.headers, { name: 'WG Test' })
+  const memberOf = (person: typeof admin, membershipId: string) =>
+    [person.name, { membershipId, userId: person.user.id, headers: person.headers }] as const
+  const members = [memberOf(admin, household.me.id)]
+  if (others.length > 0) {
+    const { code } = await post(`/households/${household.id}/invites`, admin.headers)
+    for (const person of others) {
+      members.push(memberOf(person, (await post(`/invites/${code}/accept`, person.headers)).me.id))
+    }
+  }
+  return {
+    householdId: household.id as string,
+    members: Object.fromEntries(members) as Record<Name, (typeof members)[number][1]>,
+  }
 }
 
 async function runAsAdmin(url: string, statement: string) {

@@ -17,6 +17,14 @@ export class AppError extends Error {
 
 export const errorBody = (code: string, message: string) => ({ error: { code, message } })
 
+/** Also used where somebody must not learn that a thing exists. */
+export const notFound = () => new AppError(404, 'NOT_FOUND', 'Nicht gefunden.')
+
+export function sendNotFound(reply: FastifyReply) {
+  const { statusCode, code, message } = notFound()
+  return reply.status(statusCode).send(errorBody(code, message))
+}
+
 /**
  * Errors from the database repeat the values of the query, among them password hashes and mails
  * with tokens. This keeps what helps to find the cause and leaves those values out.
@@ -49,6 +57,8 @@ export function errorHandler(error: FastifyError, req: FastifyRequest, reply: Fa
     return reply.status(error.statusCode).send(errorBody(error.code, error.message))
   }
   if (hasZodFastifySchemaValidationErrors(error)) {
+    // Nothing can exist under a malformed id.
+    if (error.validationContext === 'params') return sendNotFound(reply)
     const fields = error.validation.map((v) => v.instancePath.slice(1) || error.validationContext)
     return reply.status(400).send(errorBody('VALIDATION_ERROR', `Ungültige Eingabe: ${fields.join(', ')}`))
   }

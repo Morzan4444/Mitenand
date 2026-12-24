@@ -1,0 +1,114 @@
+import { and, eq, sql } from 'drizzle-orm'
+import type { FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import type { AppDeps } from '../app.js'
+import { requireUser } from '../auth/sessions.js'
+import type { Db, Tx } from '../db/client.js'
+import { households, memberships } from '../db/schema.js'
+import { AppError, notFound } from '../errors.js'
+import { todayIn } from './dates.js'
+
+export type Household = typeof households.$inferSelect
+export type Membership = typeof memberships.$inferSelect
+export type MemberStatus = 'active' | 'movedOut' | 'closed'
+
+/** Active up to and including the day of leaving. */
+export function memberStatus(m: Pick<Membership, 'leftOn' | 'closedAt'>, today: string): MemberStatus {
+  if (m.closedAt) return 'closed'
+  return m.leftOn === null || today <= m.leftOn ? 'active' : 'movedOut'
+}
+
+export function isMemberOn(m: Pick<Membership, 'joinedOn' | 'leftOn'>, date: string): boolean {
+  return m.joinedOn <= date && (m.leftOn === null || date <= m.leftOn)
+}
+
+/**
+ * Whoever moves back in has several memberships in one household. The active one counts, otherwise
+ * the latest that is not closed yet. Closed ones give no access any more.
+ */
+export function currentMembership(own: Membership[], today: string): Membership | undefined {
+  const latestFirst = own.toSorted((a, b) => b.joinedOn.localeCompare(a.joinedOn))
+  return (
+    latestFirst.find((m) => memberStatus(m, today) === 'active') ??
+    latestFirst.find((m) => memberStatus(m, today) === 'movedOut')
+  )
+}
+
+interface HouseholdContext {
+  userId: string
+  householdId: string
+}
+
+/**
+ * Runs `fn` in a transaction that can only see and change the rows of this household. Always use
+ * the given `tx`, never `deps.db`, inside `fn`.
+ *
+ * - Strangers, people whose settlement is closed and unknown or malformed ids: 404.
+ * - `allow: 'active'` (default) rejects people who moved out with 403, `'any'` admits them.
+ * - `admin: true` requires an active admin, whatever `allow` says.
+ */
+export async function withHousehold<T>(
+  { db, now }: Pick<AppDeps, 'db' | 'now'>,
+  ctx: HouseholdContext & { allow?: 'active' | 'any'; admin?: boolean },
+  fn: (tx: Tx, me: Membership) => Promise<T>,
+): Promise<T> {
+  assertUuid(ctx.householdId)
+  return db.transaction(async (tx) => {
+    // Both settings end with the transaction, so a pooled connection never keeps them.
+    await tx.execute(sql`set local role wgapp_app`)
+    await tx.execute(sql`select set_config('app.household_id', ${ctx.householdId}, true)`)
+    const { me, status } = await findAccess(tx, ctx, now())
+    if (status !== 'active' && ctx.allow !== 'any') {
+      throw new AppError(403, 'MOVED_OUT', 'Du bist aus dieser WG ausgezogen.')
+    }
+    if (ctx.admin && (status !== 'active' || me.role !== 'admin')) {
+      throw new AppError(403, 'ADMIN_REQUIRED', 'Das dürfen nur Admins.')
+    }
+    return fn(tx, me)
+  })
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Only set on routes in the household scope, see scope.ts. */
+    household: HouseholdContext
+  }
+}
+
+/**
+ * Turns strangers away before the body is even parsed, so that no validation error can tell them
+ * anything. It does not replace `withHousehold`, which checks status and role.
+ */
+export async function requireMembership(req: FastifyRequest): Promise<void> {
+  const { db, now } = req.server.deps
+  const { id: userId } = await requireUser(req)
+  const { hid: householdId } = req.params as { hid: string }
+  assertUuid(householdId)
+  req.household = { userId, householdId }
+  await findAccess(db, req.household, now())
+}
+
+/** Locks the household until the end of the transaction. Take it before checks that others could overtake. */
+export async function lockHousehold(tx: Tx, householdId: string): Promise<Household> {
+  const [household] = await tx.select().from(households).where(eq(households.id, householdId)).for('update')
+  if (!household) throw notFound()
+  return household
+}
+
+async function findAccess(db: Db | Tx, { userId, householdId }: HouseholdContext, now: Date) {
+  const rows = await db
+    .select({ membership: memberships, timezone: households.timezone })
+    .from(memberships)
+    .innerJoin(households, eq(households.id, memberships.householdId))
+    .where(and(eq(memberships.householdId, householdId), eq(memberships.userId, userId)))
+  const [first] = rows
+  if (!first) throw notFound()
+  const today = todayIn(first.timezone, now)
+  const me = currentMembership(rows.map((row) => row.membership), today)
+  if (!me) throw notFound()
+  return { me, status: memberStatus(me, today) }
+}
+
+function assertUuid(id: string): void {
+  if (!z.uuid().safeParse(id).success) throw notFound()
+}

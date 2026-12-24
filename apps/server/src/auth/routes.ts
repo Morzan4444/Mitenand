@@ -1,15 +1,10 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
+import { displayName } from '../validation.js'
 import { login, register, renameUser, requestReset, resetPassword, verifyEmail } from './service.js'
 import { endSession, requireUser } from './sessions.js'
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254))
-const name = z
-  .string()
-  .trim()
-  .min(1)
-  .max(60)
-  .regex(/^\P{Cc}+$/u)
 // The upper limit bounds the cost of hashing.
 const newPassword = z.string().min(10).max(200)
 const token = z.string().min(1).max(100)
@@ -26,7 +21,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         body: z.object({
           email,
-          name,
+          name: displayName,
           password: newPassword,
           inviteCode: z.string().regex(/^[\w-]{1,100}$/).optional(),
         }),
@@ -98,7 +93,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get('/me', { schema: { response: { 200: user } } }, async (req) => requireUser(req))
 
-  app.patch('/me', { schema: { body: z.object({ name }), response: { 200: user } } }, async (req) => {
+  app.patch('/me', { schema: { body: z.object({ name: displayName }), response: { 200: user } } }, async (req) => {
     const { id } = await requireUser(req)
     return renameUser(deps, id, req.body.name)
   })

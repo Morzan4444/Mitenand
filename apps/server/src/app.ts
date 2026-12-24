@@ -1,5 +1,5 @@
 import cookie from '@fastify/cookie'
-import Fastify, { type FastifyInstance } from 'fastify'
+import Fastify, { type FastifyInstance, type RouteOptions } from 'fastify'
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -7,7 +7,9 @@ import { authRoutes } from './auth/routes.js'
 import { registerSessionCookie } from './auth/sessions.js'
 import type { Config } from './config.js'
 import type { Db } from './db/client.js'
-import { AppError, errorBody, errorHandler } from './errors.js'
+import { AppError, errorHandler, sendNotFound } from './errors.js'
+import { publicHouseholdRoutes } from './households/routes.js'
+import { householdScope } from './households/scope.js'
 
 export interface AppDeps {
   config: Config
@@ -21,14 +23,22 @@ declare module 'fastify' {
   }
 }
 
-export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
+/** `onRoute` is told about every route; the tests use it to check all of them. */
+export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) => void): Promise<FastifyInstance> {
   const { config, db } = deps
-  const app = Fastify({ logger: config.NODE_ENV !== 'test' })
+  const app = Fastify({
+    logger: config.NODE_ENV !== 'test',
+    // Undecodable addresses and overlong ids, for which Fastify would answer in its own format.
+    frameworkErrors: (_error, _req, reply) => {
+      sendNotFound(reply)
+    },
+  })
   app.decorate('deps', deps)
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
   app.setErrorHandler(errorHandler)
-  app.setNotFoundHandler((_req, reply) => reply.status(404).send(errorBody('NOT_FOUND', 'Nicht gefunden.')))
+  if (onRoute) app.addHook('onRoute', onRoute)
+  app.setNotFoundHandler((_req, reply) => sendNotFound(reply))
 
   app.withTypeProvider<ZodTypeProvider>().get(
     '/healthz',
@@ -46,6 +56,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(cookie)
   registerSessionCookie(app)
   await app.register(authRoutes, { prefix: '/api/v1' })
+  await app.register(publicHouseholdRoutes, { prefix: '/api/v1' })
+  await app.register(householdScope, { prefix: '/api/v1/households/:hid' })
 
   return app
 }

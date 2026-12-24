@@ -1,0 +1,13 @@
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
+import { requireMembership } from './access.js'
+import { householdRoutes } from './routes.js'
+
+/**
+ * Everything under /households/:hid. Register the routes of other areas here as well: the hook
+ * then runs for them, and handlers find who is asking for which household in `req.household`.
+ */
+export const householdScope: FastifyPluginAsyncZod = async (app) => {
+  app.decorateRequest('household')
+  app.addHook('onRequest', requireMembership)
+  await app.register(householdRoutes)
+}
