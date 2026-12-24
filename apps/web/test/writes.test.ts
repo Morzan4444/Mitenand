@@ -37,7 +37,7 @@ describe('Nach einer Änderung', () => {
     expect(await outdatedAfter(end)).toEqual(all)
   })
 
-  test.each([failWith(0, 'NO_PAYER'), failWith(429, 'TOO_MANY_REQUESTS')])('nicht, wenn sicher nichts geschah', async (end) => {
+  test.each([failWith(0, 'NO_PAYER'), failWith(403, 'ADMIN_REQUIRED'), failWith(429, 'TOO_MANY_REQUESTS')])('nicht, wenn sicher nichts geschah', async (end) => {
     expect(await outdatedAfter(end)).toEqual([])
   })
 

@@ -77,10 +77,13 @@ declare module '@tanstack/react-query' {
 }
 const HOUSEHOLDS: readonly QueryKey[] = [['households'], ['household']]
 
-/** After a refusal by this app, or one that came before the server looked at anything, all is as it was. */
+/**
+ * After a refusal by this app, or for lack of permission, all is as it was. Loading again would even
+ * take away the form that shows the reason, for example from somebody who is no longer an admin.
+ */
 const changedNothing = (error: unknown) =>
   error instanceof ApiError &&
-  (error.status === 0 ? error.code !== 'NETWORK_ERROR' : error.status === 401 || error.status === 429)
+  (error.status === 0 ? error.code !== 'NETWORK_ERROR' : [401, 403, 429].includes(error.status))
 
 /**
  * Loads again what is on the screen and forgets the rest, so that no page opens with an old balance.
