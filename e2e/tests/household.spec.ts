@@ -215,3 +215,29 @@ test('eine fremde WG sieht aus, als gäbe es sie nicht', async ({ page, newPerso
   await ben.goto(`/h/${id}/household`)
   await expect(ben.getByRole('heading', { name: 'Hier wohnt niemand' })).toBeVisible()
 })
+
+test('gespeichert wird nur, was geändert wurde', async ({ page, newPerson }) => {
+  const { id, invite } = await annasHousehold(page.context())
+  await joinAs(await newPerson(), 'Ben', invite.code)
+  await page.goto(`/h/${id}/household`)
+  const bodies: unknown[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH') bodies.push(request.postDataJSON())
+  })
+  await page.getByLabel('Name der WG').fill('WG Mondweg')
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByText('Gespeichert')).toBeVisible()
+  await page.getByLabel('Währung').selectOption('EUR')
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByText('Gespeichert')).toBeVisible()
+
+  const members = page.getByRole('list', { name: 'Mitglieder' })
+  await members.getByRole('button', { name: 'Ben bearbeiten' }).click()
+  await members.getByRole('button', { name: 'Speichern' }).click()
+  await expect(members.getByLabel('Rolle')).toBeHidden()
+  await members.getByRole('button', { name: 'Ben bearbeiten' }).click()
+  await members.getByLabel('Rolle').selectOption('Admin')
+  await members.getByRole('button', { name: 'Speichern' }).click()
+  await expect(members.getByLabel('Rolle')).toBeHidden()
+  expect(bodies).toEqual([{ name: 'WG Mondweg' }, { currency: 'EUR' }, { role: 'admin' }])
+})

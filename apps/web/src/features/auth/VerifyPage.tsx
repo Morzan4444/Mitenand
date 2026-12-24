@@ -14,14 +14,18 @@ import { useLinkParams } from './useLinkParams'
 export function VerifyPage() {
   const params = useLinkParams()
   const token = params.get('token')
-  const invite = validInviteCode(params.get('invite'))
+  // Another link in the same tab starts from the beginning.
+  return <Verify key={token} token={token} invite={validInviteCode(params.get('invite'))} />
+}
+
+function Verify({ token, invite }: { token: string | null; invite: string | undefined }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
 
   const verify = useMutation({
     mutationFn: async (body: { token: string; password: string }) => {
       const user = await call(client.POST('/api/v1/auth/verify', { body }))
-      signIn(queryClient, user)
+      await signIn(queryClient, user)
       if (!invite) return navigate('/', { replace: true })
       try {
         const path = { code: invite }
@@ -49,7 +53,7 @@ export function VerifyPage() {
   }
   return (
     <Page title={t('verify.title')} lead={t('verify.lead')}>
-      <Form key={token} onSubmit={({ password = '' }) => verify.mutate({ token, password })}>
+      <Form onSubmit={({ password = '' }) => verify.mutate({ token, password })}>
         <TextField
           label={t('field.password')}
           name="password"

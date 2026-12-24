@@ -1,9 +1,10 @@
 import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
+import { RUN_DIR } from '../support/run.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
 
-/** Checks accessibility in light and dark, and leaves pictures in e2e/screens to look at. */
+/** Checks accessibility in light and dark, and leaves pictures in the directory of the run to look at. */
 async function check(page: Page, name: string) {
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
@@ -14,7 +15,7 @@ async function check(page: Page, name: string) {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect.soft(overflow, `${name} is wider than the window`).toBeLessThanOrEqual(0)
     const file = `${name}-${test.info().project.name}-${colorScheme}.png`
-    await page.screenshot({ path: join(import.meta.dirname, '../screens', file), fullPage: true })
+    await page.screenshot({ path: join(RUN_DIR, 'screens', file), fullPage: true })
   }
 }
 
@@ -49,6 +50,7 @@ test('Seiten ohne Anmeldung', async ({ page, newPerson }) => {
 })
 
 test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
+  test.slow()
   const visit = async (path: string, name: string, heading: string) => {
     await page.goto(path)
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
@@ -91,6 +93,14 @@ test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
   await visit('/households', 'households', 'Deine WGs')
   await visit('/account', 'account', 'Dein Konto')
   await visit('/gibt-es-nicht', 'not-found', 'Hier wohnt niemand')
+  await page.goto(`/h/${id}`)
+  await expect(page.getByText('Elif')).toBeVisible()
+  await page.route('**/api/**', (route) => route.abort())
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })))
+  await expect(page.getByRole('alert')).toContainText('Du siehst den letzten bekannten Stand.', { timeout: 10_000 })
+  await expect(page.getByText('Elif')).toBeVisible()
+  await check(page, 'outdated')
+  await page.unroute('**/api/**')
   await page.route('**/api/v1/households', (route) => route.abort())
   await page.goto('/')
   await expect(page.getByRole('alert')).toBeVisible()

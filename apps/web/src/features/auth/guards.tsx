@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { Fragment } from 'react'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 import { meQuery, type User } from '../../api/queries'
 import { Loaded } from '../../components/Loading'
@@ -8,7 +9,16 @@ export function SignedInOnly() {
   const { pathname } = useLocation()
   return (
     <Loaded fullPage query={useQuery(meQuery)}>
-      {(me) => (me ? <Outlet /> : <Navigate to="/login" replace state={{ from: pathname }} />)}
+      {(me) =>
+        me ? (
+          // Another person starts with fresh screens, without what the previous one has typed.
+          <Fragment key={me.id}>
+            <Outlet />
+          </Fragment>
+        ) : (
+          <Navigate to="/login" replace state={{ from: pathname }} />
+        )
+      }
     </Loaded>
   )
 }

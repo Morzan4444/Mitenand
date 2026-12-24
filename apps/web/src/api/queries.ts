@@ -16,6 +16,8 @@ export type Invite = Json<'/api/v1/households/{hid}/invites'>[number]
 /** The signed-in person, or null. */
 export const meQuery = queryOptions({
   queryKey: ['me'],
+  // Somebody else may have signed in through another tab in the meantime.
+  refetchOnWindowFocus: 'always',
   queryFn: async (): Promise<User | null> => {
     try {
       return await call(client.GET('/api/v1/me'))
@@ -69,12 +71,36 @@ export function createQueryClient(): QueryClient {
       mutations: { networkMode: 'always' },
     },
   })
+  forgetOnUserChange(queryClient)
   return queryClient
 }
 
-/** Takes over a new session and forgets what the previous person has loaded. */
-export function signIn(queryClient: QueryClient, user: User): void {
-  queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'me' })
+/**
+ * Everything in the cache belongs to the person who is signed in. This is the only place that has
+ * to know: it covers signing in and out, the end of a session, and a change in another tab.
+ */
+function forgetOnUserChange(queryClient: QueryClient): void {
+  let userId: string | null | undefined
+  queryClient.getQueryCache().subscribe(({ query }) => {
+    if (query.queryKey[0] !== 'me') return
+    const user = query.state.data as User | null | undefined
+    if (user === undefined) return
+    const id = user?.id ?? null
+    const changed = userId !== undefined && id !== userId
+    userId = id
+    if (changed) queryClient.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'me' })
+  })
+}
+
+/** Takes over a new session. */
+export const signIn = (queryClient: QueryClient, user: User) => setMe(queryClient, user)
+
+/** For when the server has ended the session. */
+export const signOut = (queryClient: QueryClient) => setMe(queryClient, null)
+
+async function setMe(queryClient: QueryClient, user: User | null): Promise<void> {
+  // An answer that is still on its way belongs to the previous session.
+  await queryClient.cancelQueries(meQuery)
   queryClient.setQueryData(meQuery.queryKey, user)
 }
 

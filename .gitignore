@@ -5,5 +5,4 @@ node_modules
 dist
 uploads
 # Written by the browser tests
-/e2e/screens
-/e2e/test-results
+/e2e/results

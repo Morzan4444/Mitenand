@@ -34,39 +34,42 @@ test('speichert nur die App-Hülle und startet damit auch ohne Verbindung', asyn
   await expect(page.getByRole('heading', { name: 'WG Sonnenweg' })).toBeVisible()
 })
 
-test('eine neue Version kommt an, auch in einer offenen App', async ({ page }) => {
-  // An own server, because the files are changed while it runs.
-  const dir = await mkdtemp(join(tmpdir(), 'wg-version-'))
-  const webDir = join(dir, 'web')
-  await cp(process.env.E2E_WEB_DIR!, webDir, { recursive: true })
-  const server = await startServer({
-    databaseUrl: process.env.E2E_DATABASE_URL!,
-    webDir,
-    logFile: join(dir, 'server.log'),
-    port: 3100 + test.info().parallelIndex,
-  })
-  try {
-    await page.goto(`${server.url}/login`)
-    await shellIsCached(page)
-    await page.reload()
+for (const firstVisit of [true, false]) {
+  test(`eine neue Version kommt an, auch in einer offenen App (${firstVisit ? 'erster' : 'späterer'} Besuch)`, async ({ page }) => {
+    // An own server, because the files are changed while it runs.
+    const dir = await mkdtemp(join(tmpdir(), 'wg-version-'))
+    const webDir = join(dir, 'web')
+    await cp(process.env.E2E_WEB_DIR!, webDir, { recursive: true })
+    const server = await startServer({
+      databaseUrl: process.env.E2E_DATABASE_URL!,
+      webDir,
+      logFile: join(dir, 'server.log'),
+      port: 3100 + test.info().parallelIndex,
+    })
+    try {
+      await page.goto(`${server.url}/login`)
+      await shellIsCached(page)
+      if (!firstVisit) await page.reload()
+      await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true)
 
-    const replace = async (file: string, from: RegExp, to: string) => {
-      const path = join(webDir, file)
-      const before = await readFile(path, 'utf8')
-      expect(before).toMatch(from)
-      await writeFile(path, before.replace(from, to))
+      const replace = async (file: string, from: RegExp, to: string) => {
+        const path = join(webDir, file)
+        const before = await readFile(path, 'utf8')
+        expect(before).toMatch(from)
+        await writeFile(path, before.replace(from, to))
+      }
+      await replace('index.html', /<html /, '<html data-version="neu" ')
+      await replace('sw.js', /shell-/, 'shell-neu-')
+
+      // What happens when somebody returns to the app.
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await expect.poll(() => page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^shell-neu-/)])
+      await page.getByRole('link', { name: 'Konto erstellen' }).click()
+      await expect(page.locator('html[data-version=neu]')).toBeAttached()
+      await expect(page.getByRole('heading', { name: 'Konto erstellen' })).toBeVisible()
+    } finally {
+      await server.stop()
+      await rm(dir, { recursive: true, force: true })
     }
-    await replace('index.html', /<html /, '<html data-version="neu" ')
-    await replace('sw.js', /shell-/, 'shell-neu-')
-
-    // What happens when somebody returns to the app.
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    await expect.poll(() => page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^shell-neu-/)])
-    await page.getByRole('link', { name: 'Konto erstellen' }).click()
-    await expect(page.locator('html[data-version=neu]')).toBeAttached()
-    await expect(page.getByRole('heading', { name: 'Konto erstellen' })).toBeVisible()
-  } finally {
-    await server.stop()
-    await rm(dir, { recursive: true, force: true })
-  }
-})
+  })
+}

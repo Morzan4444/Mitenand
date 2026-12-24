@@ -1,10 +1,12 @@
 import { defineConfig, devices } from '@playwright/test'
+import { RUN_DIR } from './support/run.ts'
 import { BASE_URL } from './support/stack.ts'
 
 const chrome = devices['Desktop Chrome']
 
 export default defineConfig({
   testDir: './tests',
+  outputDir: `${RUN_DIR}/failures`,
   globalSetup: './support/global-setup.ts',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

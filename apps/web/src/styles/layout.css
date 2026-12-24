@@ -50,6 +50,13 @@
   min-width: 0;
 }
 
+/* Above a whole screen: the shown data may be outdated */
+
+#root > .notice,
+.plain > .notice {
+  margin: var(--space-4);
+}
+
 /* Outside of a household */
 
 .plain {

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { call, client } from '../../api/client'
-import { meQuery } from '../../api/queries'
+import { meQuery, signOut } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { NAME_RULES, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
@@ -22,8 +22,11 @@ export function AccountPage() {
   })
   const logout = useMutation({
     mutationFn: () => call(client.POST('/api/v1/auth/logout')),
-    // A full page load leaves nothing of this person in memory.
-    onSuccess: () => window.location.assign('/login'),
+    onSuccess: async () => {
+      await signOut(queryClient)
+      // A full page load leaves nothing of this person in memory.
+      window.location.assign('/login')
+    },
   })
   return (
     <Page title={t('account.title')} back="/">
