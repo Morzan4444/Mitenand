@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import type { Config } from '../src/config.js'
-import { emailOutbox, receipts, users } from '../src/db/schema.js'
+import { deleteExpired } from '../src/auth/service.js'
+import { emailOutbox, operatorWarnings, receipts, users } from '../src/db/schema.js'
 import { warnOperators } from '../src/operations/limits.js'
+import { serveWebApp } from '../src/web.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -126,6 +131,16 @@ describe('Warnung an die Betreiber', () => {
     expect(await subjects()).toHaveLength(3)
   })
 
+  test('deleteExpired vergisst die Tage nach 30 Tagen', async () => {
+    const t = await appWith({})
+    await t.db.insert(operatorWarnings).values([
+      { limitName: 'emails', day: '2026-12-10' },
+      { limitName: 'emails', day: '2026-12-11' },
+    ])
+    await deleteExpired(t)
+    expect(await t.db.select().from(operatorWarnings)).toEqual([{ limitName: 'emails', day: '2026-12-11' }])
+  })
+
   test('ohne Betreiber geschieht nichts', async () => {
     const t = await appWith({ LIMIT_HOUSEHOLDS_TOTAL: 1 })
     await createHousehold(t.app, ['Anna'])
@@ -153,6 +168,22 @@ describe('Anfragegrenze', () => {
     expect(await countRefused(20, () => send('10.0.0.1', '/healthz'))).toBe(0)
     t.setNow(new Date(START.getTime() + 60_000))
     expect((await send()).statusCode).toBe(401)
+  })
+
+  test('mit der Weboberfläche zählen unbekannte API-Adressen, ihre Seiten und Dateien nicht', async () => {
+    const t = await appWith({ LIMIT_REQUESTS_PER_MINUTE: 5 })
+    const dir = await mkdtemp(join(tmpdir(), 'web-'))
+    onTestFinished(() => rm(dir, { recursive: true, force: true }))
+    await writeFile(join(dir, 'index.html'), 'WG')
+    await serveWebApp(t.app, dir)
+    for (const url of ['/', '/login', '/index.html', '/apiary']) {
+      expect(await countRefused(10, () => t.app.inject(url))).toBe(0)
+    }
+    expect(await countRefused(6, () => t.app.inject('/api/unbekannt?x=1'))).toBe(1)
+    for (const url of ['/api', '/api?x', '/api/v1/unbekannt', '/api/v1/me']) {
+      expect((await t.app.inject(url)).statusCode).toBe(429)
+    }
+    expect((await t.app.inject('/')).statusCode).toBe(200)
   })
 
   test('Angemeldete zählen pro Konto, über alle Adressen', async () => {

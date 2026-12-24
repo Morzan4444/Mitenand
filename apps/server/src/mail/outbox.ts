@@ -81,9 +81,8 @@ export async function sendPendingMails(deps: MailDeps, signal?: AbortSignal): Pr
     await db.transaction(async (tx) => {
       await tx.update(emailOutbox).set({ sentAt: now(), lockedUntil: null, text: null }).where(thisMail)
       if (!inactivityWarningId) return
-      // The first delivery counts, also after this row is gone.
-      const undelivered = and(eq(inactivityWarnings.id, inactivityWarningId), isNull(inactivityWarnings.deliveredAt))
-      await tx.update(inactivityWarnings).set({ deliveredAt: now() }).where(undelivered)
+      const thisWarning = eq(inactivityWarnings.id, inactivityWarningId)
+      await tx.update(inactivityWarnings).set({ deliveredAt: now() }).where(thisWarning)
     })
     sent++
   }

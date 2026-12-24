@@ -48,9 +48,11 @@ export function registerRequestLimit(app: FastifyInstance): void {
   })
   app.addHook('onRequest', async (req, reply) => {
     if (max === 0) return
-    // Health checks and the files of the web app. Unknown addresses have no route and do count.
+    // Not for health checks and the web app. Its route also matches unknown addresses of the API, and
+    // without the web app these have no route. The route is needed for addresses like "/%61pi/…".
     const route = req.routeOptions.url
-    if (route !== undefined && !route.startsWith('/api/')) return
+    const isApi = route === undefined || route.startsWith('/api/') || /^\/api(\/|\?|$)/.test(req.url)
+    if (!isApi) return
 
     const time = now().getTime()
     startWindow(time)
