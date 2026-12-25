@@ -2,5 +2,5 @@
 # On its own, so that nothing built here is ever tagged as the published version in APP_IMAGE.
 services:
   app:
-    image: localhost/wg-app:latest
+    image: localhost/mitenand:latest
     build: .

@@ -41,8 +41,8 @@ jobs:
         with:
           context: .
           load: true
-          tags: wg-app:test
-      - run: ./scripts/smoke.sh wg-app:test
+          tags: mitenand:test
+      - run: ./scripts/smoke.sh mitenand:test
       - id: name
         # Image names must be in lower case.
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
@@ -82,6 +82,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tag both images as one
+        # Unlike the default, this fails if a command inside a pipe fails.
+        shell: bash
         env:
           AMD64: ${{ needs.image.outputs.amd64 }}
           ARM64: ${{ needs.image.outputs.arm64 }}

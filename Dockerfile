@@ -26,7 +26,10 @@ COPY e2e/package.json e2e/
 RUN npm ci --omit=dev --workspace @wg-app/server --no-audit --no-fund
 
 FROM $NODE_IMAGE
-LABEL org.opencontainers.image.title="WG-App" org.opencontainers.image.licenses="AGPL-3.0-only"
+# The server needs none of the package managers; they would only add known vulnerabilities.
+RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* /usr/local/bin/npm /usr/local/bin/npx \
+  /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+LABEL org.opencontainers.image.title="Mitenand" org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV NODE_ENV=production PORT=3000 UPLOAD_DIR=/data/uploads
 # For glibc: hand large blocks back to the system at once. By default, converting photos leaves
 # gaps in the memory, and the server grows with every upload, up to the limit in compose.yaml.

@@ -9,10 +9,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DB_IMAGE=docker.io/library/postgres:17-trixie
 # Only things with this name are created, and removed again.
-NAME="wg-app-smoke-$$"
+NAME="mitenand-smoke-$$"
 # Nothing is sent: nobody listens at the address of the mail server.
 PUBLIC_URL=http://localhost:3000
-PASSWORD="smoke-$RANDOM$RANDOM$RANDOM"
+# The characters behind the number would break a careless script. In the address they are escaped.
+number="$RANDOM$RANDOM$RANDOM"
+PASSWORD="$number'\"\\\$x :%"
+PASSWORD_IN_URL="$number%27%22%5C%24x%20%3A%25"
 
 engine="${ENGINE:-}"
 if [ -z "$engine" ]; then
@@ -62,23 +65,26 @@ else
   options=()
   # The default format of Podman has no health checks.
   if [ "$engine" = podman ]; then options=(--format docker); fi
-  "$engine" build "${options[@]}" --tag localhost/wg-app:smoke --iidfile "$work/image" "$ROOT"
+  "$engine" build "${options[@]}" --tag localhost/mitenand:smoke --iidfile "$work/image" "$ROOT"
   image="$(cat "$work/image")"
 fi
 
 step "Starting an empty database"
 "$engine" network create "$NAME" >/dev/null
+# Both containers run with the same restrictions as in compose.yaml.
 "$engine" run --detach --name "$NAME-db" --network "$NAME" --volume "$NAME-db:/var/lib/postgresql/data" \
-  --env POSTGRES_USER=wgapp --env POSTGRES_DB=wgapp --env "POSTGRES_PASSWORD=$PASSWORD" "$DB_IMAGE" >/dev/null
+  --volume "$ROOT/database/create-user.sh:/docker-entrypoint-initdb.d/create-user.sh:ro,z" \
+  --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETGID --cap-add SETUID \
+  --security-opt no-new-privileges --memory 512m --memory-swap 512m \
+  --env POSTGRES_DB=wgapp --env "POSTGRES_PASSWORD=$PASSWORD" "$DB_IMAGE" >/dev/null
 # Over TCP: during its first start, PostgreSQL only listens on its socket.
-wait_for 60 "database" "$engine" exec "$NAME-db" pg_isready --quiet --host 127.0.0.1 --username wgapp
+wait_for 60 "database" "$engine" exec "$NAME-db" psql --host 127.0.0.1 --username wgapp --command 'select 1'
 
-# With the same restrictions as in compose.yaml.
 start_app() {
   "$engine" run --detach --name "$NAME-app" --network "$NAME" --publish 127.0.0.1::3000 \
     --read-only --tmpfs /tmp:size=64m,mode=1777 --cap-drop ALL --security-opt no-new-privileges \
     --memory 1g --memory-swap 1g --volume "$NAME-uploads:/data/uploads" --health-interval 2s \
-    --env "DATABASE_URL=postgres://wgapp:$PASSWORD@$NAME-db:5432/wgapp" --env "PUBLIC_URL=$PUBLIC_URL" \
+    --env "DATABASE_URL=postgres://wgapp:$PASSWORD_IN_URL@$NAME-db:5432/wgapp" --env "PUBLIC_URL=$PUBLIC_URL" \
     --env SMTP_URL=smtp://127.0.0.1:1 --env MAIL_FROM=wg@example.com "$image" >/dev/null
   base="http://$("$engine" port "$NAME-app" 3000/tcp | head -n 1)"
   wait_for 60 "app" curl --fail --silent "$base/healthz"
@@ -112,6 +118,13 @@ step "Checking the user and the health check"
 uid="$("$engine" exec "$NAME-app" sh -c 'while read -r key real _; do [ "$key" != Uid: ] || echo "$real"; done </proc/1/status')"
 [ -n "$uid" ] && [ "$uid" != 0 ] || fail "The app runs as user '$uid'"
 wait_for 30 "health check" healthy
+
+step "Checking that the app is no superuser of the database"
+for attempt in "copy (select 1) to program 'true'" "alter role wgapp superuser" \
+  "grant pg_execute_server_program to wgapp"; do
+  if sql "$attempt" >/dev/null 2>"$work/refused"; then fail "Allowed: $attempt"; fi
+  grep -q 'permission denied' "$work/refused" || fail "Unexpected answer to: $attempt"
+done
 
 step "Creating an account, an expense and a receipt"
 login='"password":"a-long-password"'
