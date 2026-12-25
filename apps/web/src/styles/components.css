@@ -51,7 +51,8 @@
   color: var(--brick);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-busy='true'] {
   opacity: 0.6;
   cursor: progress;
 }

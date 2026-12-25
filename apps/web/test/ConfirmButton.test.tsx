@@ -21,3 +21,19 @@ test('ein Doppelklick bestätigt nicht, ein zweites Drücken nach einem Moment s
   expect(onConfirm).toHaveBeenCalledOnce()
   expect(button.textContent).toBe('Löschen')
 })
+
+test('solange die Aktion läuft, behält der Knopf den Fokus und tut nichts', () => {
+  const onConfirm = vi.fn()
+  const button = (disabled: boolean) => (
+    <ConfirmButton label="Löschen" confirmLabel="Wirklich?" disabled={disabled} onConfirm={onConfirm} />
+  )
+  const { rerender } = render(button(false))
+  screen.getByRole('button').focus()
+  rerender(button(true))
+  const pending = screen.getByRole<HTMLButtonElement>('button')
+  expect(pending.disabled).toBe(false)
+  expect(pending.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(pending)
+  expect(pending.textContent).toBe('Löschen')
+  expect(document.activeElement).toBe(pending)
+})

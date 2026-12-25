@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from 'react-router'
 export const useJustSaved = () => useTold('saved')
 
 /** `what` is the key in the state that the previous page has passed to `navigate`. */
-export function useTold(what: 'saved' | 'linksRevoked'): boolean {
+export function useTold(what: 'saved' | 'savedDone' | 'linksRevoked'): boolean {
   const { pathname, state } = useLocation()
   const navigate = useNavigate()
   const told = (state as Partial<Record<typeof what, true>> | null)?.[what] === true

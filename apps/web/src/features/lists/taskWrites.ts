@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { call, client, hasCode } from '../../api/client'
 import { doneTasksQuery, tasksQuery, type Task } from '../../api/lists'
-import { changedNothing, refreshSoon } from '../../api/queries'
+import { changedNothing, membersQuery, refreshSoon } from '../../api/queries'
 import { inOrder } from './tasks'
 
 /** Puts a task where it belongs now, or takes it away if there is none, until the lists are loaded again. */
@@ -26,13 +26,13 @@ export async function storeTask(queryClient: QueryClient, hid: string, id: strin
 
 /**
  * A write to one task. `write` returns the task as it is stored now, null if it is gone, or
- * undefined if nothing was sent.
+ * undefined if nothing was sent. The result is always stored, also when the screen was left; what
+ * only the screen should do afterwards belongs into the options of `mutate`.
  */
 export function useTaskWrite<Variables = void>(
   hid: string,
   id: string,
   write: (variables: Variables) => Promise<Task | null | undefined>,
-  onStored?: () => unknown,
 ) {
   const queryClient = useQueryClient()
   return useMutation({
@@ -41,9 +41,12 @@ export function useTaskWrite<Variables = void>(
     meta: { affects: [] },
     onSuccess: async (task) => {
       if (task !== undefined) await storeTask(queryClient, hid, id, task)
-      return onStored?.()
     },
     onSettled: (_data, error) => {
+      // This window did not know yet that somebody moved out.
+      if (hasCode(error, 'ASSIGNEE_NOT_ACTIVE')) {
+        void queryClient.invalidateQueries({ queryKey: membersQuery(hid).queryKey })
+      }
       if (!error || !changedNothing(error)) refreshSoon(queryClient, tasksQuery(hid).queryKey)
     },
   })

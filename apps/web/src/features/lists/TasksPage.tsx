@@ -7,7 +7,7 @@ import { Loaded } from '../../components/Loading'
 import { Notice } from '../../components/Notice'
 import { Page } from '../../components/Page'
 import { formatMoment, t } from '../../i18n/de'
-import { useJustSaved } from '../../useJustSaved'
+import { useJustSaved, useTold } from '../../useJustSaved'
 import { useHousehold } from '../household/HouseholdLayout'
 import { MoreButton, shownPages } from '../money/MoneyPage'
 import { People } from '../money/people'
@@ -22,11 +22,13 @@ import { useToday } from './useToday'
 export function TasksPage() {
   const household = useHousehold()
   const saved = useJustSaved()
+  const savedDone = useTold('savedDone')
   const taps = useRepeatedTap()
   const { tasks, members } = useTasks(household.id)
   return (
     <Page title={t('tasks.title')}>
       {saved && <Notice>{t('common.saved')}</Notice>}
+      {savedDone && <Notice>{t('tasks.savedDone')}</Notice>}
       <div className="actions">
         <Link to="new" className="button primary">
           {t('tasks.new')}

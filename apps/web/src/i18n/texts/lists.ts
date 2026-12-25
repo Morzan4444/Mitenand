@@ -56,6 +56,8 @@ export const listsTexts = {
   'tasks.home': 'Fällige Aufgaben',
   'tasks.theirs': 'Neue Fassung',
   'tasks.merged': 'Was du nicht angerührt hast, ist im Formular schon angepasst. Beim Rest gilt nach dem Speichern deine Fassung.',
+  'tasks.savedDone': 'Gespeichert. Jemand hat die Aufgabe inzwischen erledigt, darum steht sie unter «Erledigt».',
+  'tasks.finished': '«{title}» ist erledigt.',
   'tasks.notOpen': 'Diese Aufgabe ist erledigt oder gelöscht.',
   'tasks.gone.whileEditing':
     'Diese Aufgabe hat inzwischen jemand gelöscht. Kopiere heraus, was du noch brauchst.',

@@ -61,16 +61,15 @@ function EditTask({ household, members, task, isFetching }: Props) {
     )
   }
   return (
-    <>
-      <TaskForm household={household} members={members} task={last} />
+    <TaskForm household={household} members={members} task={last} isOpen={task !== undefined}>
       <DeleteTask hid={household.id} id={last.id} list={list} />
-    </>
+    </TaskForm>
   )
 }
 
 function DeleteTask({ hid, id, list }: { hid: string; id: string; list: string }) {
   const navigate = useNavigate()
-  const remove = useTaskWrite(hid, id, () => deleteTask(hid, id), () => navigate(list, { replace: true }))
+  const remove = useTaskWrite(hid, id, () => deleteTask(hid, id))
   return (
     <section className="aside stack">
       <ErrorNotice error={remove.error} />
@@ -79,7 +78,7 @@ function DeleteTask({ hid, id, list }: { hid: string; id: string; list: string }
           label={t('common.delete')}
           confirmLabel={t('common.deleteConfirm')}
           disabled={remove.isPending}
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => remove.mutate(undefined, { onSuccess: () => navigate(list, { replace: true }) })}
         />
       </div>
     </section>

@@ -9,6 +9,7 @@ interface Props {
   confirmLabel: string
   /** What it is about, for screen readers, if there are several such buttons. */
   about?: string
+  /** While the action is running. The button keeps the focus, so that the keyboard keeps its place. */
   disabled?: boolean
   onConfirm: () => void
 }
@@ -29,11 +30,11 @@ export function ConfirmButton({ label, confirmLabel, about, disabled, onConfirm 
     <button
       type="button"
       className={asking ? 'button danger' : 'button quiet'}
-      disabled={disabled}
-      aria-disabled={(asking && !ready) || undefined}
+      aria-busy={disabled || undefined}
+      aria-disabled={disabled || (asking && !ready) || undefined}
       onBlur={() => setAsking(false)}
       onClick={() => {
-        if (asking && !ready) return
+        if (disabled || (asking && !ready)) return
         if (asking) onConfirm()
         setAsking(!asking)
       }}

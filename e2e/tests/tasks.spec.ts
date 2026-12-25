@@ -204,6 +204,76 @@ test('mit der Tastatur erledigt, bleibt der Ort erhalten', async ({ page }) => {
   await expect(box(page, 'Zweite')).toBeFocused()
   await page.keyboard.press('Space')
   await expect(page.getByRole('heading', { name: 'Aufgaben', level: 1 })).toBeFocused()
+
+  await page.getByText('Erledigt', { exact: true }).click()
+  // Long enough that the browser would notice a button that cannot have the focus.
+  await page.route('**/tasks/*', async (route) => {
+    if (route.request().method() === 'DELETE') await new Promise((resolve) => setTimeout(resolve, 300))
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Löschen Zweite' }).focus()
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  await page.keyboard.press('Enter')
+  await expect(box(page, 'Erste')).toBeFocused()
+  await expect(doneTasks(page)).toHaveCount(1)
+})
+
+test('kommt die Antwort erst nach dem Verlassen des Formulars, bleibt man, wo man ist', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  await startNew(page)
+  await page.route('**/tasks', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((resolve) => setTimeout(resolve, 3000))
+    await route.continue()
+  })
+  await title(page).fill('Fenster')
+  const answered = page.waitForResponse((response) => response.request().method() === 'POST' && response.url().endsWith('/tasks'))
+  await save(page).click()
+  await page.getByRole('link', { name: 'Geld' }).click()
+  await page.getByRole('link', { name: 'Ausgabe erfassen' }).click()
+  await expect(page.getByRole('heading', { name: 'Ausgabe erfassen' })).toBeVisible()
+  await page.getByLabel('Wofür?').fill('Pizza')
+  await answered
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(`/h/${hid}/money/new`)
+  await expect(page.getByLabel('Wofür?')).toHaveValue('Pizza')
+  await page.goto(`/h/${hid}/lists/tasks`)
+  await expect(openTasks(page)).toHaveCount(1)
+})
+
+test('erledigt jemand die Aufgabe während des Bearbeitens, sagt es die Liste nach dem Speichern', async ({ page }) => {
+  const hid = await alone(page)
+  const id = await addTask(page.context(), hid, { title: 'Fenster' })
+  await openList(page, hid)
+  await edit(page, 'Fenster')
+  await title(page).fill('Fenster putzen')
+  await api(page.context(), 'PUT', `/households/${hid}/tasks/${id}/done`, { done: true })
+  await save(page).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Jemand hat die Aufgabe inzwischen erledigt' })).toBeVisible()
+  await expect(page.getByText('Nichts zu tun')).toBeVisible()
+})
+
+test('ist die Aufgabe gelöscht, bietet das Formular kein Löschen mehr an', async ({ page }) => {
+  const hid = await alone(page)
+  const id = await addTask(page.context(), hid, { title: 'Fenster' })
+  await openList(page, hid)
+  await edit(page, 'Fenster')
+  await expect(page.getByRole('button', { name: 'Löschen' })).toBeVisible()
+  await title(page).fill('Fenster putzen')
+  await api(page.context(), 'DELETE', `/households/${hid}/tasks/${id}`)
+  await save(page).click()
+  await expect(page.getByRole('alert')).toContainText('inzwischen jemand gelöscht')
+  await expect(page.getByRole('button', { name: 'Löschen' })).toHaveCount(0)
+})
+
+test('die Startseite sagt, welche Aufgabe gerade erledigt wurde', async ({ page }) => {
+  const hid = await alone(page)
+  await addTask(page.context(), hid, { title: 'Abfall', dueOn: day(0) })
+  await page.goto(`/h/${hid}`)
+  await box(page, 'Abfall').click()
+  await expect(page.getByRole('status').filter({ hasText: '«Abfall» ist erledigt.' })).toBeVisible()
+  await expect(dueTasks(page)).toHaveCount(0)
 })
 
 test('ein Doppeltippen erledigt nur eine Aufgabe', async ({ page }) => {

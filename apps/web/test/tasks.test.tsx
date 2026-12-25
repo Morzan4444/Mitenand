@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { client } from '../src/api/client'
 import { doneTasksQuery, tasksQuery, type Task } from '../src/api/lists'
-import { createQueryClient, type Member } from '../src/api/queries'
+import { createQueryClient, membersQuery, type Member } from '../src/api/queries'
 import { dueLabel, tasksForHome } from '../src/features/lists/tasks'
 import { storeTask } from '../src/features/lists/taskWrites'
 import { useDoneTasks } from '../src/features/lists/useDoneTasks'
@@ -192,19 +192,19 @@ describe('Formular', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
-  function open(initial?: Task) {
+  function open(initial?: Task, isOpen = true) {
     const onSaved = vi.fn()
-    const { wrapper } = provide()
-    const { result, rerender } = renderHook(({ task }) => useTaskForm({ hid: 'h', task, onSaved }), {
+    const { wrapper, queryClient } = provide()
+    const { result, rerender, unmount } = renderHook(({ task }) => useTaskForm({ hid: 'h', task, isOpen, onSaved }), {
       wrapper,
       initialProps: { task: initial },
     })
     const type = (changes: object) => act(() => result.current.setDraft((draft) => ({ ...draft, ...changes })))
     const save = async () => {
-      act(() => result.current.save.mutate())
+      act(() => result.current.submit())
       await waitFor(() => expect(result.current.save.isPending).toBe(false))
     }
-    return { form: () => result.current, reload: (task: Task) => rerender({ task }), type, save, onSaved }
+    return { queryClient, unmount, form: () => result.current, reload: (task: Task) => rerender({ task }), type, save, onSaved }
   }
   const windows = task('t', { title: 'Fenster', note: 'Küche', version: 3 })
   const changed = { status: 409, code: 'TASK_CHANGED' }
@@ -299,6 +299,56 @@ describe('Formular', () => {
     await save()
     expect(form().gone).toBe('whileEditing')
     expect(form().draft.title).toBe('Türen')
+  })
+
+  test('gingen die Antworten auf Erfassen und Korrektur verloren, gilt die eigene Korrektur nicht als fremde Fassung', async () => {
+    const { form, type, save, onSaved } = open()
+    type({ title: 'Fenster' })
+    answers = ['lost']
+    await save()
+    const id = sent[0]!.body.id as string
+    stored.open = [task(id, { title: 'Fenster' })]
+    type({ title: 'Fenster putzen' })
+    answers = [{ status: 409, code: 'ID_IN_USE' }, 'lost']
+    await save()
+    stored.open = [task(id, { title: 'Fenster putzen', version: 2 })]
+    type({ title: 'Alle Fenster putzen' })
+    answers = [changed, { data: task(id, { version: 3 }) }]
+    await save()
+    expect(form().conflict).toBeUndefined()
+    expect(sent.at(-1)).toMatchObject({ method: 'PUT', body: { version: 2, title: 'Alle Fenster putzen' } })
+    expect(onSaved).toHaveBeenCalledOnce()
+  })
+
+  test('ist das Formular schon verlassen, wird die Antwort gespeichert, aber niemand weitergeleitet', async () => {
+    const { queryClient, unmount, type, form, onSaved } = open(windows)
+    queryClient.setQueryData(tasksQuery('h').queryKey, [windows])
+    type({ title: 'Türen' })
+    answers = [{ data: { ...windows, title: 'Türen', version: 4 } }]
+    act(() => form().submit())
+    unmount()
+    await waitFor(() => expect(queryClient.getQueryData(tasksQuery('h').queryKey)).toMatchObject([{ title: 'Türen' }]))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(onSaved).not.toHaveBeenCalled()
+  })
+
+  test('wohnt die gewählte Person nicht mehr hier, werden die Mitglieder neu geladen', async () => {
+    const { queryClient, type, save } = open(windows)
+    const { queryKey } = membersQuery('h')
+    queryClient.setQueryData(queryKey, [member('ben')])
+    type({ assigneeId: 'ben' })
+    answers = [{ status: 400, code: 'ASSIGNEE_NOT_ACTIVE' }]
+    await save()
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true)
+  })
+
+  test('ist die Aufgabe nicht mehr offen, fragt auch ein Speichern ohne Änderung den Server', async () => {
+    const { save, onSaved } = open(windows, false)
+    const done = { ...windows, doneAt: '2027-01-02T12:00:00.000Z' }
+    answers = [{ data: done }]
+    await save()
+    expect(sent).toHaveLength(1)
+    expect(onSaved).toHaveBeenCalledWith(done)
   })
 
   test('ohne Änderung wird nichts gesendet', async () => {

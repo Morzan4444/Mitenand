@@ -35,14 +35,17 @@ interface Options {
   hid: string
   /** The stored task, or nothing for a new one. */
   task?: Task | undefined
-  onSaved: () => unknown
+  /** Whether it is still among the open ones, as far as this window knows. */
+  isOpen: boolean
+  /** Only called while the form is on the screen. Without a task, nothing had to be saved. */
+  onSaved: (task: Task | null | undefined) => unknown
 }
 
 /**
  * Creating and editing a task. An answer can get lost and others can change the same task: what
  * was typed here stays, and nothing by others is overwritten before it was shown.
  */
-export function useTaskForm({ hid, task, onSaved }: Options) {
+export function useTaskForm({ hid, task, isOpen, onSaved }: Options) {
   // Stays the same until it is saved, so that trying again never creates it twice.
   const [createdId] = useState(newId)
   const id = task?.id ?? createdId
@@ -62,7 +65,7 @@ export function useTaskForm({ hid, task, onSaved }: Options) {
     hid,
     id,
     async () => {
-      if (base && sent.length === 0 && isSame(draft, draftOf(base))) return undefined
+      if (isOpen && base && sent.length === 0 && isSame(draft, draftOf(base))) return undefined
       const content = contentOf(draft)
       const attempts = [...sent, draft]
       setSent(attempts)
@@ -79,6 +82,8 @@ export function useTaskForm({ hid, task, onSaved }: Options) {
       // Perhaps only an earlier attempt from here, whose answer got lost.
       const isNext = current.version === (base?.version ?? 0) + 1
       if (isNext && attempts.some((attempt) => isSame(attempt, draftOf(current)))) {
+        // This attempt can get lost as well, and must be recognised next time.
+        setBase(current)
         return await update(content, current.version)
       }
       const before = base ? [draftOf(base), ...attempts] : attempts
@@ -88,8 +93,8 @@ export function useTaskForm({ hid, task, onSaved }: Options) {
       setSent([])
       throw new ApiError(409, 'TASK_CHANGED')
     },
-    onSaved,
   )
+  const submit = () => save.mutate(undefined, { onSuccess: (saved) => onSaved(saved) })
 
   // Nothing was typed or sent here, so the form simply follows the changes of others.
   if (task && base && task.version > base.version && sent.length === 0 && isSame(draft, draftOf(base))) {
@@ -100,5 +105,5 @@ export function useTaskForm({ hid, task, onSaved }: Options) {
   const isMissing = hasCode(save.error, 'NOT_FOUND')
   // The first attempt to create a task can only fail like this if the whole household is gone.
   const gone = !isMissing ? undefined : base ? 'whileEditing' : sent.length > 1 ? 'afterCreating' : undefined
-  return { draft, setDraft, save, conflict, /** Deleted by somebody, so saving makes no sense. */ gone } as const
+  return { draft, setDraft, save, submit, conflict, /** Deleted by somebody, so saving makes no sense. */ gone } as const
 }
