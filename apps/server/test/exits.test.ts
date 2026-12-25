@@ -472,7 +472,64 @@ describe('Schlussabrechnung', () => {
     expect(code(await pay(wg.id.Anna, wg.id.Ben))).toEqual([403, 'MOVED_OUT'])
     expect(await wg.balances()).toEqual({ Anna: 1600, Ben: 0, Caro: -1600 })
     const [own] = (await wg.settlement('Caro', 'Caro')).json().entries
-    expect(code(await wg.call('DELETE', `/entries/${own.id}?version=1`, undefined, 'Caro'))).toEqual([403, 'MOVED_OUT'])
+    // A mistake can be taken back, but only by whoever recorded it, and nothing can be changed.
+    expect(own).toMatchObject({ amount: 100, createdBy: wg.id.Caro })
+    const { kind, version, date, description, payerId, toId } = own
+    const change = { kind, version, date, description, payerId, toId, amount: 200 }
+    expect(code(await wg.call('PUT', `/entries/${own.id}`, change, 'Caro'))).toEqual([403, 'MOVED_OUT'])
+    expect((await wg.call('DELETE', `/entries/${own.id}?version=1`, undefined, 'Caro')).statusCode).toBe(204)
+    expect(await wg.balances()).toEqual({ Anna: 1500, Ben: 0, Caro: -1500 })
+  })
+
+  describe('eine Zahlung löschen nach dem Auszug', () => {
+    const pay = (wg: Household, payer: Name, to: Name, as: Name) =>
+      wg.ok('POST', '/payments', { id: randomUUID(), amount: 100, payerId: wg.id[payer], toId: wg.id[to] }, as)
+    const remove = async (wg: Household, { id }: { id: string }, as: Name) =>
+      code(await wg.call('DELETE', `/entries/${id}?version=1`, undefined, as))
+
+    test('geht nur mit einer selbst erfassten, an der die Person beteiligt ist', async () => {
+      const wg = await withDebt()
+      const foreign = await pay(wg, 'Anna', 'Ben', 'Caro')
+      const [expense] = (await wg.settlement('Caro')).json().entries
+      await wg.setExit('Caro', EXIT)
+      t.setNow(AFTER)
+      const byAnna = await pay(wg, 'Caro', 'Anna', 'Anna')
+      for (const entry of [expense, byAnna]) expect(await remove(wg, entry, 'Caro')).toEqual([403, 'MOVED_OUT'])
+      // As when reading: they do not learn whether it exists.
+      for (const entry of [foreign, { id: randomUUID() }]) expect(await remove(wg, entry, 'Caro')).toEqual([404, 'NOT_FOUND'])
+    })
+
+    test('geht auch, wenn sie von einer früheren Mitgliedschaft aus erfasst wurde', async () => {
+      const wg = await withDebtor()
+      const payment = await pay(wg, 'Caro', 'Ben', 'Caro')
+      const again = await wg.rejoin('Caro')
+      await wg.ok('PUT', `/members/${again}/exit`, { leftOn: '2027-02-05' }, 'Caro')
+      t.setNow(new Date('2027-02-06T12:00:00Z'))
+      expect(await remove(wg, payment, 'Caro')).toEqual([204, undefined])
+    })
+
+    test('geht nicht mehr, sobald eine beteiligte Abrechnung abgeschlossen ist', async () => {
+      const wg = await setUp()
+      await wg.addExpense('Ben', ['Caro'], 100)
+      await wg.setExit('Ben', EXIT)
+      await wg.setExit('Caro', EXIT)
+      t.setNow(AFTER)
+      const payment = await pay(wg, 'Caro', 'Ben', 'Caro')
+      expect((await wg.close('Ben')).statusCode).toBe(200)
+      expect(await remove(wg, payment, 'Caro')).toEqual([409, 'ENTRY_LOCKED'])
+    })
+  })
+
+  test('nennt Zeiträume nur, wo derselbe Name mehrmals vorkommt', async () => {
+    const wg = await withDebtor()
+    const again = await wg.rejoin('Caro')
+    await wg.ok('POST', '/payments', { id: randomUUID(), amount: 100, payerId: wg.id.Caro, toId: again })
+    const { members } = (await wg.settlement('Caro', 'Caro')).json()
+    const [first] = members.filter((m: { id: string }) => m.id === wg.id.Caro)
+    const [second] = members.filter((m: { id: string }) => m.id === again)
+    expect(first).toEqual({ id: wg.id.Caro, name: 'Caro', stay: { joinedOn: '2027-01-01', leftOn: EXIT, status: 'movedOut' } })
+    expect(second).toMatchObject({ name: 'Caro', stay: { leftOn: null, status: 'active' } })
+    expect(members.find((m: { id: string }) => m.id === wg.id.Anna)).toEqual({ id: wg.id.Anna, name: 'Anna' })
   })
 
   test('wer wieder einzieht, erreicht die ältere offene Mitgliedschaft weiterhin', async () => {
