@@ -91,6 +91,30 @@ html {
   display: none;
 }
 
+/* The pages below one tab of the main navigation */
+
+.subnav {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.subnav a {
+  align-content: center;
+  min-height: var(--touch);
+  padding: 0 var(--space-4);
+  border: 1.5px solid var(--control);
+  border-radius: var(--radius);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.subnav a[aria-current] {
+  border-color: var(--shutter);
+  background: var(--shutter-soft);
+}
+
 /* Outside of a household */
 
 .plain {
@@ -248,8 +272,11 @@ html {
     color: var(--ink);
   }
 
-  .household > .page {
+  .household > :is(.page, .lists) {
     grid-area: 1 / 2 / span 2;
+  }
+
+  .household :is(.page, .subnav) {
     max-width: 64rem;
     padding: var(--space-6) var(--space-7) var(--space-7);
   }
@@ -260,7 +287,15 @@ html {
     margin: var(--space-6) var(--space-7) 0;
   }
 
-  .household > .notice ~ .page {
+  .household .subnav {
+    padding-bottom: 0;
+  }
+
+  .household .lists > .page {
+    padding-top: var(--space-5);
+  }
+
+  .household > .notice ~ :is(.page, .lists) {
     grid-area: 2 / 2;
   }
 

@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router'
+import { Navigate, Route, Routes } from 'react-router'
 import { PlainLayout } from './components/PlainLayout'
 import { AccountPage } from './features/auth/AccountPage'
 import { AccountDeletedPage, DeleteAccountPage } from './features/auth/DeleteAccountPage'
@@ -20,6 +20,8 @@ import { ExitPage } from './features/exit/ExitPage'
 import { SettlementEntryPage } from './features/exit/SettlementEntryPage'
 import { SettlementPage } from './features/exit/SettlementPage'
 import { WaivePage, WriteOffPage } from './features/exit/SettlePages'
+import { ListsLayout } from './features/lists/ListsLayout'
+import { ShoppingPage } from './features/lists/ShoppingPage'
 import { DeletedPage } from './features/money/DeletedPage'
 import { EditEntryPage } from './features/money/EditEntryPage'
 import { EntryPage } from './features/money/EntryPage'
@@ -68,6 +70,10 @@ export function App() {
           <Route path="money/recurring" element={<RecurringPage />} />
           <Route path="money/recurring/new" element={<NewTemplatePage />} />
           <Route path="money/recurring/:rid" element={<EditTemplatePage />} />
+          <Route path="lists" element={<ListsLayout />}>
+            <Route index element={<Navigate to="shopping" replace />} />
+            <Route path="shopping" element={<ShoppingPage />} />
+          </Route>
           <Route path="members/:mid/exit" element={<ExitPage />} />
           <Route path="members/:mid/settlement" element={<SettlementPage />} />
           <Route path="members/:mid/settlement/entries/:eid" element={<SettlementEntryPage />} />

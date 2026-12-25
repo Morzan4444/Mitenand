@@ -4,6 +4,7 @@ import { commonTexts } from './texts/common'
 import { errorsTexts } from './texts/errors'
 import { exitsTexts } from './texts/exits'
 import { householdTexts } from './texts/household'
+import { listsTexts } from './texts/lists'
 import { moneyTexts } from './texts/money'
 
 /** All texts of the app, one file per feature in texts/. Swiss spelling: never "ß". Placeholders are written as {name}. */
@@ -12,6 +13,7 @@ export const de = {
   ...accountTexts,
   ...householdTexts,
   ...moneyTexts,
+  ...listsTexts,
   ...exitsTexts,
   ...errorsTexts,
 } as const

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import type { BrowserContext } from '@playwright/test'
 import { check } from '../support/screens.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
 
@@ -102,3 +104,56 @@ test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
   await expect(page.getByRole('alert')).toBeVisible()
   await check(page, 'offline')
 })
+
+test('Einkaufsliste', async ({ page, context }) => {
+  test.slow()
+  await signUp(context, 'Anna')
+  const { id: hid } = await createHousehold(context, 'WG Sonnenweg')
+  await page.goto(`/h/${hid}/lists/shopping`)
+  await expect(page.getByText('Alles da')).toBeVisible()
+  await check(page, 'shopping-empty')
+  await page.getByRole('button', { name: 'Hinzufügen' }).click()
+  await expect(page.getByText('Bitte ausfüllen.')).toBeVisible()
+  await check(page, 'shopping-invalid')
+
+  await putOnList(context, hid, [
+    ['Milch', '2 l'],
+    ['Brot'],
+    ['Tomaten geschält, aus der Dose, die ohne Zucker und nicht die ganz billigen vom letzten Mal, bitte', '4 Dosen zu je 400 g'],
+    ['Donaudampfschifffahrtsgesellschaftskapitänsmützenreinigungsmittelnachfüllpackung', '1'],
+  ])
+  await putOnList(context, hid, [['WC-Papier', '1 Packung'], ['Eier', '10'], ['Abwaschmittel']], true)
+  await page.reload()
+  await expect(page.getByRole('checkbox')).toHaveCount(7)
+  await check(page, 'shopping')
+  await page.setViewportSize({ ...page.viewportSize()!, width: 320 })
+  await check(page, 'shopping-320')
+  await page.setViewportSize({ ...page.viewportSize()!, width: test.info().project.name === 'phone' ? 390 : 1280 })
+  await page.getByRole('button', { name: 'Brot bearbeiten' }).click()
+  await check(page, 'shopping-edit')
+  await page.getByRole('button', { name: 'Abbrechen' }).click()
+  await page.route('**/shopping/*', (route) => route.abort())
+  await page.getByRole('checkbox', { name: 'Brot' }).click()
+  await expect(page.getByRole('alert')).toContainText('Brot')
+  await check(page, 'shopping-failed')
+  await page.goto(`/h/${hid}`)
+  await expect(page.getByText('4 Einträge offen')).toBeVisible()
+  await check(page, 'home-shopping')
+  await page.goto(`/h/${hid}/lists/shopping`)
+  await page.getByRole('link', { name: 'Ausgabe erfassen' }).click()
+  await expect(page.getByLabel('Danach von der Einkaufsliste nehmen')).toBeVisible()
+  await check(page, 'shopping-expense')
+
+  await putOnList(context, hid, Array.from({ length: 53 }, (_, i) => [`Vorrat ${i + 1}`, `${i + 1} Stück`]))
+  await page.goto(`/h/${hid}/lists/shopping`)
+  await expect(page.getByRole('checkbox')).toHaveCount(60)
+  await check(page, 'shopping-60')
+})
+
+async function putOnList(context: BrowserContext, hid: string, items: string[][], checked = false) {
+  for (const [name, quantity = ''] of items) {
+    const id = randomUUID()
+    await api(context, 'POST', `/households/${hid}/shopping`, { id, name, quantity })
+    if (checked) await api(context, 'PATCH', `/households/${hid}/shopping/${id}`, { checked: true })
+  }
+}

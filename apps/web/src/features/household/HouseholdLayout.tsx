@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
+import { useLive } from '../../api/live'
 import { householdsQuery, type Household } from '../../api/queries'
 import { Icon, type IconName } from '../../components/Icon'
 import { Loaded, LoadingPage } from '../../components/Loading'
@@ -18,6 +19,7 @@ interface Tab {
 const tabs: Tab[] = [
   { path: '', icon: 'home', label: 'nav.home' },
   { path: 'money', icon: 'money', label: 'nav.money' },
+  { path: 'lists', icon: 'lists', label: 'nav.lists' },
   { path: 'household', icon: 'household', label: 'nav.household' },
 ]
 
@@ -39,6 +41,7 @@ export function HouseholdLayout() {
   useEffect(() => {
     if (id) lastHousehold.set(id)
   }, [id])
+  useLive(household?.me.status === 'active' ? id : undefined)
 
   return (
     <>

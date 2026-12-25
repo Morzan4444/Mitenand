@@ -11,6 +11,7 @@ import { PausedTemplates } from '../recurring/PausedTemplates'
 import { Facade } from './Facade'
 import { useHousehold } from './HouseholdLayout'
 import { NextSteps } from './NextSteps'
+import { OpenShopping } from './OpenShopping'
 
 export function HomePage() {
   const household = useHousehold()
@@ -45,6 +46,7 @@ export function HomePage() {
                 {residents.length === 1 && mayInvite && <p>{t('home.alone')}</p>}
               </div>
               <div className="home-next">
+                <OpenShopping hid={household.id} />
                 <Loaded query={recurring}>
                   {(templates) => (
                     <>

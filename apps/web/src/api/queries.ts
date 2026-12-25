@@ -1,5 +1,6 @@
 import {
   focusManager,
+  hashKey,
   MutationCache,
   QueryCache,
   QueryClient,
@@ -63,7 +64,8 @@ export const inviteQuery = (code: string) =>
     queryFn: () => call(client.GET('/api/v1/invites/{code}', { params: { path: { code } } })),
   })
 
-// Everything that belongs to one household has a key starting with ['household', hid].
+// Everything that belongs to one household has a key starting with ['household', hid], also a write
+// that has a key.
 
 // Outside, so that the result is only made again with new data.
 const distinctMembers = (members: Member[]) => withDistinctNames(members, (member) => member)
@@ -95,7 +97,7 @@ const HOUSEHOLDS: readonly QueryKey[] = [['households'], ['household']]
  * After a refusal by this app, or for lack of permission, all is as it was. Loading again would even
  * take away the form that shows the reason, for example from somebody who is no longer an admin.
  */
-const changedNothing = (error: unknown) =>
+export const changedNothing = (error: unknown) =>
   error instanceof ApiError &&
   (error.status === 0
     ? error.code !== 'NETWORK_ERROR'
@@ -113,6 +115,36 @@ function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEH
     }
     void queryClient.invalidateQueries({ queryKey })
   }
+}
+
+const PAUSE_MS = 300
+/** What is to be loaded again, and whether it has changed once more since loading began. */
+const refreshing = new WeakMap<QueryClient, Map<string, { again: boolean }>>()
+
+/**
+ * For changes that come in quick succession: gathers them for a moment and never loads the same
+ * thing twice at a time. Loads only what is on the screen, by the same rule as after a write.
+ */
+export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey): void {
+  const running = refreshing.get(queryClient) ?? new Map<string, { again: boolean }>()
+  refreshing.set(queryClient, running)
+  const key = hashKey(queryKey)
+  const current = running.get(key)
+  if (current) {
+    current.again = true
+    return
+  }
+  const state = { again: true }
+  running.set(key, state)
+  void (async () => {
+    while (state.again) {
+      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
+      state.again = false
+      refresh(queryClient, [queryKey])
+      await refreshed(queryClient, queryKey)
+    }
+    running.delete(key)
+  })()
 }
 
 /**
@@ -216,6 +248,9 @@ export const onUserChange = (queryClient: QueryClient, listener: () => void) =>
 
 function forget(queryClient: QueryClient): void {
   queryClient.removeQueries({ predicate: isNotMe })
+  // Those that still wait for their turn would run in the name of the next person.
+  const mutations = queryClient.getMutationCache()
+  mutations.findAll({ mutationKey: ['household'] }).forEach((mutation) => mutations.remove(mutation))
   forgetters.get(queryClient)?.forEach((listener) => listener())
 }
 

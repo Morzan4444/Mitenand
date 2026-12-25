@@ -697,3 +697,84 @@ td {
 .photo-notice a {
   color: inherit;
 }
+
+/* A checkbox with its text; all of it can be pressed */
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: var(--touch);
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  accent-color: var(--shutter);
+}
+
+/* The shopping list */
+
+.shopping-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5.5rem auto;
+  gap: var(--space-2);
+}
+
+/* A message below one field moves neither the other nor the button. */
+.shopping-add > .field {
+  align-content: start;
+}
+
+.shopping-add > .button {
+  align-self: start;
+  margin-top: calc(1.5em + var(--space-2));
+  padding-inline: var(--space-3);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+}
+
+.item > .check {
+  flex: 1;
+  padding: var(--space-3) 0 var(--space-3) var(--space-4);
+}
+
+.item > .check > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item .quantity {
+  color: var(--ink-soft);
+}
+
+.item.done .name {
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+
+.item > .button {
+  flex: none;
+  align-self: stretch;
+  width: 3.5rem;
+}
+
+.item > form {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+/* A name plate of its own, without a list around it */
+.plate.alone {
+  border: 1.5px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+}

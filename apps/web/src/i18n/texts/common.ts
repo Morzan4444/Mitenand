@@ -37,6 +37,7 @@ export const commonTexts = {
   'nav.label': 'Hauptnavigation',
   'nav.home': 'Start',
   'nav.money': 'Geld',
+  'nav.lists': 'Listen',
   'nav.household': 'WG',
   'nav.settlement': 'Abrechnung',
   'nav.account': 'Dein Konto',
