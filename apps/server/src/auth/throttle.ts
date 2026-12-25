@@ -12,10 +12,11 @@ type Runner = { execute: (query: SQL) => PromiseLike<{ rowCount: number | null }
 
 /** Counts an attempt, or throws 429 when `max` attempts already happened within the window. */
 export async function throttle(db: Runner, key: string, limit: Limit, now: Date): Promise<void> {
-  if (!(await countAttempt(db, key, limit, now))) {
-    throw new AppError(429, 'TOO_MANY_REQUESTS', 'Zu viele Versuche. Bitte später erneut versuchen.')
-  }
+  if (!(await countAttempt(db, key, limit, now))) throw tooManyAttempts()
 }
+
+export const tooManyAttempts = () =>
+  new AppError(429, 'TOO_MANY_REQUESTS', 'Zu viele Versuche. Bitte später erneut versuchen.')
 
 /** Counts an attempt, or returns false when `max` attempts already happened within the window. */
 export async function countAttempt(db: Runner, key: string, { max, windowMs }: Limit, now: Date): Promise<boolean> {
