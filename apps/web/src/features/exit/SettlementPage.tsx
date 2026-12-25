@@ -50,6 +50,10 @@ function Details({ household, mid, settlement, notice, more }: Props & { notice:
   const livesHere = household.me.status === 'active'
   const isMe = people.isMe(mid)
   const base = `/h/${household.id}`
+  const close = useClose(household.id, mid)
+  // The new balance takes the button away, so the reason stands next to the open amount,
+  // until that is settled.
+  const isRefused = balance !== 0 && hasCode(close.error, 'BALANCE_NOT_ZERO')
   const direction = balance < 0 ? 'owes' : balance > 0 ? 'gets' : 'even'
   return (
     <Page
@@ -62,6 +66,7 @@ function Details({ household, mid, settlement, notice, more }: Props & { notice:
         <p>{direction === 'even' ? t('balance.own.even') : people.say(`settlement.${direction}`, mid)}</p>
         {balance !== 0 && <p className="money">{people.money(Math.abs(balance))}</p>}
       </section>
+      {isRefused && <ErrorNotice error={close.error} />}
       {status === 'closed' && <p>{t('settlement.closed')}</p>}
       <div className="sections">
         <section>
@@ -80,7 +85,7 @@ function Details({ household, mid, settlement, notice, more }: Props & { notice:
           )}
           {status === 'movedOut' && isMe && balance > 0 && <Waive to={`${base}/members/${mid}/waive`} />}
           {status === 'movedOut' && livesHere && (
-            <ForResidents household={household} mid={mid} settlement={settlement} people={people} />
+            <ForResidents household={household} mid={mid} settlement={settlement} people={people} close={close} />
           )}
         </section>
         <section>
@@ -118,7 +123,7 @@ function Waive({ to }: { to: string }) {
 }
 
 /** What the people who still live there can do about it. */
-function ForResidents({ household, mid, settlement: { balance }, people }: Props & { people: People }) {
+function ForResidents({ household, mid, settlement: { balance }, people, close }: Props & { people: People; close: Closing }) {
   const members = useQuery(membersQuery(household.id))
   const isAdmin = household.me.role === 'admin'
   const base = `/h/${household.id}/members/${mid}`
@@ -141,7 +146,7 @@ function ForResidents({ household, mid, settlement: { balance }, people }: Props
                 </Link>
               </>
             )}
-            {balance === 0 && (isAdmin ? <Close hid={household.id} mid={mid} name={name} /> : <p>{t('close.adminsOnly')}</p>)}
+            {balance === 0 && (isAdmin ? <Close hid={household.id} name={name} close={close} /> : <p>{t('close.adminsOnly')}</p>)}
             {isAdmin && <Link to={`${base}/exit`}>{t('exit.correct')}</Link>}
           </>
         )
@@ -150,12 +155,17 @@ function ForResidents({ household, mid, settlement: { balance }, people }: Props
   )
 }
 
-function Close({ hid, mid, name }: { hid: string; mid: string; name: string }) {
-  const close = useMutation({
+function useClose(hid: string, mid: string) {
+  return useMutation({
     mutationFn: () =>
       call(client.POST('/api/v1/households/{hid}/members/{mid}/close', { params: { path: { hid, mid } } })),
     meta: { affects: exitKeys(hid) },
   })
+}
+
+type Closing = ReturnType<typeof useClose>
+
+function Close({ hid, name, close }: { hid: string; name: string; close: Closing }) {
   const details =
     close.error instanceof ApiError
       ? (close.error.details as { templates?: { description: string }[] } | undefined)
@@ -165,10 +175,12 @@ function Close({ hid, mid, name }: { hid: string; mid: string; name: string }) {
     <>
       <h2>{t('close.title')}</h2>
       <p>{t('close.explain', { name })}</p>
-      <ErrorNotice
-        error={close.error}
-        texts={{ RECURRING_OPEN: list ? t('close.recurringOpenNamed', { name, list }) : t('error.RECURRING_OPEN') }}
-      />
+      {!hasCode(close.error, 'BALANCE_NOT_ZERO') && (
+        <ErrorNotice
+          error={close.error}
+          texts={{ RECURRING_OPEN: list ? t('close.recurringOpenNamed', { name, list }) : t('error.RECURRING_OPEN') }}
+        />
+      )}
       {hasCode(close.error, 'RECURRING_OPEN') && (
         <Link to={`/h/${hid}/money/recurring`} className="button">
           {t('close.toRecurring')}

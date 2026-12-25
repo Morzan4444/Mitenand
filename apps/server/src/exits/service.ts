@@ -43,8 +43,8 @@ export async function setExit(
   const isOther = me.userId !== target.userId
   if (byAdmin && me.role !== 'admin' && leftOn > target.leftOn!) throw exitSetByAdmin()
   if (byAdmin || isOther) await revokeOpenInvites(tx, target.householdId, now)
-  // Saving the same date again decides nothing.
-  if (leftOn === target.leftOn) return updateMember(tx, target.id, { leftOn }, now)
+  // Saving the same date again decides nothing, unless an admin confirms what the person had entered.
+  if (leftOn === target.leftOn && (byAdmin || !isOther)) return updateMember(tx, target.id, { leftOn }, now)
   // Leaving earlier than an admin said does not make it the person's own decision.
   const staysByAdmin = byAdmin && me.role !== 'admin'
   return updateMember(tx, target.id, { leftOn, exitSetByAdmin: isOther || staysByAdmin, exitSetAt: now }, now)

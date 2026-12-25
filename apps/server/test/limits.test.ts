@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { entries, memberships, sessions } from '../src/db/schema.js'
+import { entries, entryHistory, memberships, sessions } from '../src/db/schema.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
@@ -205,6 +205,31 @@ describe('Gelöschte Buchungen brauchen auch Platz', () => {
     expect((await wg.call('POST', `${caro}/write-off`, writeOff)).statusCode).toBe(200)
     expect((await wg.call('DELETE', `/entries/${last.id}?version=1`)).statusCode).toBe(204)
     expect(await wg.count()).toBe(3 * MAX_ENTRIES)
+  })
+
+  test('Änderungen zählen mit: zuerst endet das Buchen, dann das Ändern, nie das Löschen', async () => {
+    const wg = await setUp()
+    const { id, ...content } = wg.expense()
+    expect((await wg.call('POST', '/expenses', { id, ...content })).statusCode).toBe(201)
+    const edit = (version: number, amount = 300 + version) =>
+      wg.call('PUT', `/entries/${id}`, { ...content, kind: 'expense', version, amount })
+    const editUntil = async (from: number, to: number) => {
+      for (let version = from; version < to; version++) expect((await edit(version)).statusCode).toBe(200)
+    }
+    await editUntil(1, 2 * MAX_ENTRIES)
+    expect(code(await wg.call('POST', '/expenses', wg.expense()))).toEqual(FULL)
+
+    const last = 3 * MAX_ENTRIES
+    await editUntil(2 * MAX_ENTRIES, last)
+    expect(code(await edit(last))).toEqual(TOO_MANY)
+    const payment = { id: randomUUID(), payerId: wg.id('Caro'), toId: wg.id('Anna'), amount: 10 }
+    expect(code(await wg.call('POST', '/payments', payment))).toEqual(TOO_MANY)
+    // Saving without a change stores nothing.
+    expect((await edit(last, 300 + last - 1)).statusCode).toBe(200)
+    expect((await wg.call('DELETE', `/entries/${id}?version=${last}`)).statusCode).toBe(204)
+    // The line about a deletion does not count: there can only be one for each entry.
+    expect(await t.db.$count(entryHistory, eq(entryHistory.entryId, id))).toBe(last)
+    expect(code(await wg.call('POST', '/payments', payment))).toEqual(TOO_MANY)
   })
 
   test('auch automatische Buchungen pausieren dann', async () => {

@@ -162,7 +162,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) =>
       withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        updateEntry(tx, me, req.params.id, req.body, deps.now()),
+        updateEntry(tx, me, req.params.id, req.body, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
       ),
   )
 
