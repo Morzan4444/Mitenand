@@ -6,7 +6,7 @@ import { z } from 'zod'
 /** Describes every route registered after it. The web app generates its typed client from this. */
 export async function registerOpenApi(app: FastifyInstance): Promise<void> {
   await app.register(swagger, {
-    openapi: { openapi: '3.1.0', info: { title: 'WG-App', version: '1' } },
+    openapi: { openapi: '3.1.0', info: { title: 'Mitenand', version: '1' } },
     transform: jsonSchemaTransform,
   })
   app

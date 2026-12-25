@@ -15,6 +15,13 @@ const cachedPaths = (page: Page) =>
     return requests.flat().map(({ url }) => new URL(url).pathname)
   })
 
+test('Titel und installierte App heissen Mitenand', async ({ page }) => {
+  await page.goto('/login')
+  await expect(page).toHaveTitle(/Mitenand/)
+  const manifest = await page.request.get('/manifest.webmanifest')
+  expect(await manifest.json()).toMatchObject({ name: 'Mitenand', short_name: 'Mitenand' })
+})
+
 test('fremder Code im HTML läuft nicht, und der Test merkt es', async ({ page, violations }) => {
   await page.goto('/login')
   await page.evaluate(() => {

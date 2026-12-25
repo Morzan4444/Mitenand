@@ -637,6 +637,14 @@ describe('Passwort vergessen', () => {
   })
 })
 
+test('die Mails zum Konto nennen die App beim Namen', async () => {
+  const { email } = await registerVerified()
+  await post('register', { email, name: 'Anna', password: PASSWORD })
+  await post('forgot', { email })
+  const texts = (await mailsTo(email)).map((mail) => mail.text)
+  expect(texts).toEqual(Array(3).fill(expect.stringContaining('Mitenand')))
+})
+
 describe('Schutz vor Mailfluten', () => {
   test('höchstens 5 Mails pro Stunde an eine Adresse, egal ob bekannt', async () => {
     const { user } = await createUser(t.app, 'Anna')

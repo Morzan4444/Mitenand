@@ -88,7 +88,7 @@ const production = {
   NODE_ENV: 'production',
   PUBLIC_URL: 'https://wg.example.com',
   SMTP_URL: 'smtps://user:pass@mail.example.com',
-  MAIL_FROM: 'WG-App <wg@example.com>',
+  MAIL_FROM: 'Mitenand <wg@example.com>',
 }
 
 test('eine vollständige Konfiguration für Produktion ist gültig', () => {

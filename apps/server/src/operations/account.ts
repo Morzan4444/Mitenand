@@ -30,7 +30,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     await throttle(deps.db, `export:account:${id}`, EXPORTS, deps.now())
     const data = await exportAccount(deps, id)
     const day = data.exportedAt.toISOString().slice(0, 10)
-    reply.header('content-disposition', `attachment; filename="wg-app-export-${day}.json"`)
+    reply.header('content-disposition', `attachment; filename="mitenand-export-${day}.json"`)
     return data
   })
 
