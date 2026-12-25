@@ -315,7 +315,7 @@ test.describe('Fotos unterwegs', () => {
     await expect(notice).toContainText('a.png')
     // The second one went on by itself.
     await expect.poll(() => db('select id from receipts where household_id = $1', [hid])).toHaveLength(1)
-    await page.getByRole('link', { name: 'WG-App' }).or(page.getByRole('link', { name: 'Dein Konto' })).first().click()
+    await page.getByRole('link', { name: 'Mitenand' }).or(page.getByRole('link', { name: 'Dein Konto' })).first().click()
     await expect(notice).toBeVisible()
     await page.getByRole('button', { name: 'a.png nochmals hochladen' }).click()
     await expect(notice).toHaveCount(0)

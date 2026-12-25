@@ -30,10 +30,15 @@ const LOGINS_PER_ACCOUNT_AND_NETWORK = { max: 10, windowMs: 15 * MINUTE }
 /** Against guesses from many networks. */
 const LOGINS_PER_ACCOUNT = { max: 100, windowMs: 15 * MINUTE }
 const LOGINS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
+/** High enough for neighbours not to lock each other out, and too low to reach LOGINS_PER_ACCOUNT alone. */
+const LOGINS_SITE_SHARE = 4
 const VERIFICATIONS_PER_TOKEN = { max: 10, windowMs: 15 * MINUTE }
 const VERIFICATIONS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
 const MAILS_PER_ADDRESS = { max: 5, windowMs: HOUR }
+/** Resets come before all other mails, so a few accounts must not use up the mails of everybody. */
+const RESETS_PER_ADDRESS = { max: 5, windowMs: DAY }
 const MAILS_PER_IP = { max: 20, windowMs: HOUR }
+const MAILS_SITE_SHARE = 2
 /** What one IP address may use of the daily limit for all mails. */
 const IP_SHARE = 0.2
 /** What all registrations together may use of it, however many addresses they come from. */
@@ -51,11 +56,13 @@ const MIN_DURATION = 150
 /** Followed by the network, or by "all". */
 const accountKey = (email: string) => `login:account:${email}:`
 const mailKey = (email: string) => `mail:address:${email}`
+const resetKey = (email: string) => `mail:reset:${email}`
 
 /** The counters contain the address of an account that is about to be deleted. */
 export async function forgetThrottlesOf(tx: Tx, email: string): Promise<void> {
   await resetThrottles(tx, accountKey(email))
   await resetThrottle(tx, mailKey(email))
+  await resetThrottle(tx, resetKey(email))
 }
 
 /** Stands in for a name that somebody else may have chosen. */
@@ -146,9 +153,13 @@ export async function login(
   ip: string,
 ): Promise<{ user: User; session: string }> {
   // The address first: a blocked client must not use up the attempts of an account.
-  await throttle(db, `login:ip:${ipKey(ip)}`, LOGINS_PER_IP, now())
-  const [ofNetwork, ofAll] = [`${accountKey(email)}${ipKey(ip)}`, `${accountKey(email)}all`]
-  await throttle(db, ofNetwork, LOGINS_PER_ACCOUNT_AND_NETWORK, now())
+  const networks = networksOf(ip, LOGINS_SITE_SHARE)
+  const throttleNetworks = async (prefix: string, { max, windowMs }: typeof LOGINS_PER_IP) => {
+    for (const { key, share } of networks) await throttle(db, prefix + key, { max: max * share, windowMs }, now())
+  }
+  await throttleNetworks('login:ip:', LOGINS_PER_IP)
+  await throttleNetworks(accountKey(email), LOGINS_PER_ACCOUNT_AND_NETWORK)
+  const ofAll = `${accountKey(email)}all`
   await throttle(db, ofAll, LOGINS_PER_ACCOUNT, now())
 
   const [found] = await db.select().from(users).where(eq(users.email, email))
@@ -166,7 +177,7 @@ export async function login(
       .where(and(eq(users.id, found.id), eq(users.passwordHash, passwordHash)))
       .for('share')
     if (!user) throw invalidCredentials()
-    await resetThrottle(tx, ofNetwork)
+    for (const { key } of networks) await resetThrottle(tx, accountKey(email) + key)
     // Only this attempt: whoever is guessing elsewhere must not start again from zero.
     await forgetAttempt(tx, ofAll)
     return { user, session: await createSession(tx, user.id, now()) }
@@ -196,10 +207,10 @@ export async function requestReset(deps: AppDeps, email: string, ip: string): Pr
       if (!user) return
       const priority = user.emailVerifiedAt ? 'confirmed' : 'account'
       // It would not go out today, and by tomorrow the link has expired.
-      const mayGoOut = user.emailVerifiedAt
-        ? !(await isQueueFull(tx, config, priority))
-        : await countUnconfirmed(tx, config, now())
-      if (!mayGoOut) return
+      if (await isQueueFull(tx, config, priority)) return
+      // The links that were already sent keep working.
+      if (!(await countAttempt(tx, resetKey(email), RESETS_PER_ADDRESS, now()))) return
+      if (!user.emailVerifiedAt && !(await countUnconfirmed(tx, config, now()))) return
       const { token, expiresAt } = await createEmailToken(tx, user.id, 'reset', now())
       await enqueueMail(tx, { to: email, ...resetMail(config, token), priority, expiresAt })
     })
@@ -268,7 +279,7 @@ async function deleteUnconfirmed({ db, now }: Pick<AppDeps, 'db' | 'now'>): Prom
 
 async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Promise<void> {
   const limit = config.LIMIT_EMAILS_PER_DAY
-  for (const { key, share } of networksOf(ip)) {
+  for (const { key, share } of networksOf(ip, MAILS_SITE_SHARE)) {
     await throttle(db, `mail:ip:${key}`, { ...MAILS_PER_IP, max: MAILS_PER_IP.max * share }, now())
     if (limit === 0) continue
     // At least a few, so that a small limit does not lock out a whole household.

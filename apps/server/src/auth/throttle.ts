@@ -64,15 +64,16 @@ export function ipKey(ip: string): string {
 
 /**
  * The networks behind an address, for limits that must not be avoided by changing it. A home
- * connection with IPv6 often has a /56, a company a /48, which may therefore do `share` times as much.
+ * connection with IPv6 often has a /56. A /48 can be a company, but also many customers of one
+ * provider, and may therefore do `siteShare` times as much.
  */
-export function networksOf(ip: string): { key: string; share: number }[] {
+export function networksOf(ip: string, siteShare: number): { key: string; share: number }[] {
   const key = ipKey(ip)
   if (asIPv4(ip)) return [{ key, share: 1 }]
   const [a, b, c, d] = key.split(':')
   const site = `${a}:${b}:${c}`
   return [
     { key: `${site}:${Number.parseInt(d!, 16) >> 8}/56`, share: 1 },
-    { key: `${site}/48`, share: 2 },
+    { key: `${site}/48`, share: siteShare },
   ]
 }

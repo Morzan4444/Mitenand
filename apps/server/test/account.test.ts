@@ -304,7 +304,7 @@ describe('Export', () => {
     const res = await exportOf(wg.members.Ben.headers)
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toMatch('application/json')
-    expect(res.headers['content-disposition']).toBe('attachment; filename="wg-app-export-2027-01-10.json"')
+    expect(res.headers['content-disposition']).toBe('attachment; filename="mitenand-export-2027-01-10.json"')
     expect(res.headers['cache-control']).toBe('no-store')
 
     const [annas, bens] = [await rowOf(wg.members.Anna.userId), await rowOf(wg.members.Ben.userId)]

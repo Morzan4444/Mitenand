@@ -2,7 +2,7 @@ import { formatAmount } from '@wg-app/money'
 
 /** All texts of the app. Swiss spelling: never "ß". Placeholders are written as {name}. */
 const de = {
-  'app.name': 'WG-App',
+  'app.name': 'Mitenand',
 
   'common.back': 'Zurück',
   'common.cancel': 'Abbrechen',

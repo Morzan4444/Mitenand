@@ -12,7 +12,8 @@ afterAll(async () => {
 test('beschreibt alle Routen der Schnittstelle', async () => {
   const res = await t.app.inject('/api/v1/openapi.json')
   expect(res.statusCode).toBe(200)
-  const { paths } = res.json()
+  const { info, paths } = res.json()
+  expect(info.title).toBe('Mitenand')
   const documented = Object.entries<object>(paths).flatMap(([path, operations]) =>
     Object.keys(operations).map((method) => `${method.toUpperCase()} ${path}`),
   )

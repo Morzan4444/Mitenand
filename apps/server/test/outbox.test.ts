@@ -219,7 +219,7 @@ test('mit SMTP_URL geht die Mail mit MAIL_FROM an den Mailserver', async () => {
   await once(server, 'listening')
   const { port } = server.address() as AddressInfo
 
-  const mailer = createMailer({ ...t.config, SMTP_URL: `smtp://127.0.0.1:${port}`, MAIL_FROM: 'WG-App <wg@example.com>' })
+  const mailer = createMailer({ ...t.config, SMTP_URL: `smtp://127.0.0.1:${port}`, MAIL_FROM: 'Mitenand <wg@example.com>' })
   await mailer({ to: 'anna@example.com', subject: 'Betreff', text: 'Inhalt der Mail' })
   expect(received).toContain('MAIL FROM:<wg@example.com>')
   expect(received).toContain('RCPT TO:<anna@example.com>')

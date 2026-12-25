@@ -11,7 +11,7 @@ export const verificationMail = (config: Config, token: string, inviteCode?: str
   subject: 'Bestätige deine E-Mail-Adresse',
   text: `Hallo
 
-Jemand hat sich mit deiner E-Mail-Adresse bei der WG-App registriert. Warst du das? Dann öffne diesen Link und gib das Passwort ein, das du bei der Registrierung gewählt hast:
+Jemand hat sich mit deiner E-Mail-Adresse bei Mitenand registriert. Warst du das? Dann öffne diesen Link und gib das Passwort ein, das du bei der Registrierung gewählt hast:
 
 ${link(config, '/verify', { token, ...(inviteCode && { invite: inviteCode }) })}
 
@@ -24,7 +24,7 @@ export const alreadyRegisteredMail = (config: Config) => ({
   subject: 'Du hast bereits ein Konto',
   text: `Hallo
 
-Jemand wollte sich mit deiner E-Mail-Adresse bei der WG-App registrieren. Du hast dort bereits ein Konto, und daran hat sich nichts geändert.
+Jemand wollte sich mit deiner E-Mail-Adresse bei Mitenand registrieren. Du hast dort bereits ein Konto, und daran hat sich nichts geändert.
 
 Warst du das? Dann melde dich einfach an oder wähle «Passwort vergessen»:
 
@@ -38,7 +38,7 @@ export const resetMail = (config: Config, token: string) => ({
   subject: 'Neues Passwort setzen',
   text: `Hallo
 
-Mit diesem Link setzt du ein neues Passwort für die WG-App:
+Mit diesem Link setzt du ein neues Passwort für Mitenand:
 
 ${link(config, '/reset', { token })}
 

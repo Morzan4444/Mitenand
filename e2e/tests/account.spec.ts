@@ -20,7 +20,7 @@ test('die eigenen Daten als Datei herunterladen', async ({ page }) => {
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Daten herunterladen' }).click()
   const file = await download
-  expect(file.suggestedFilename()).toMatch(/^wg-app-export-\d{4}-\d\d-\d\d\.json$/)
+  expect(file.suggestedFilename()).toMatch(/^mitenand-export-\d{4}-\d\d-\d\d\.json$/)
   expect(JSON.parse(await readFile(await file.path(), 'utf8'))).toMatchObject({ profile: { email, name: 'Anna' }, households: [] })
   await expect(page.getByText('Die Datei ist bei deinen Downloads.')).toBeVisible()
   await check(page, 'account-export')
