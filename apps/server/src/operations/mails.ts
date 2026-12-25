@@ -1,3 +1,4 @@
+import { formatAmount } from '@wg-app/money'
 import type { Config } from '../config.js'
 
 interface InactivityWarning {
@@ -5,21 +6,28 @@ interface InactivityWarning {
   householdName: string
   /** YYYY-MM-DD */
   deletedOn: string
+  currency: string
   hasOpenBalances: boolean
+  /** Of the person who gets the mail, in cents; positive: they get money. */
+  balance: number
   /** Not for people whose settlement is closed. */
   mayOpen: boolean
 }
 
 export function inactivityMail(config: Config, warning: InactivityWarning) {
-  const { householdId, householdName, deletedOn, hasOpenBalances, mayOpen } = warning
+  const { householdId, householdName, deletedOn, currency, hasOpenBalances, balance, mayOpen } = warning
   const account = `${config.PUBLIC_URL}/account`
+  const amount = `Du ${balance > 0 ? 'bekommst' : 'schuldest'} noch ${formatAmount(Math.abs(balance), currency)}. `
+  const loss = hasOpenBalances
+    ? `Achtung: Es gibt noch offene Salden. Auch sie gehen dabei verloren. ${balance === 0 ? '' : amount}Danach zeigt die App nicht mehr, wer wem noch wie viel schuldet.\n\n`
+    : ''
   // Opening exactly this address counts as activity, unlike the start page, which may show another household.
   const whatToDo = mayOpen
-    ? `${hasOpenBalances ? 'Achtung: Es gibt noch offene Salden. Auch sie gehen dabei verloren.\n\n' : ''}Braucht ihr die WG noch? Dann öffne sie einfach einmal:
+    ? `${loss}Braucht ihr die WG noch? Dann öffne sie einfach einmal:
 
 ${config.PUBLIC_URL}/h/${householdId}
 
-Wenn du deine Daten behalten möchtest, kannst du sie vorher in deinem Konto exportieren:`
+Wenn du deine Daten behalten möchtest${balance === 0 ? '' : ', zum Beispiel als Beleg für den offenen Betrag'}, kannst du sie vorher in deinem Konto exportieren:`
     : `Deine Abrechnung in dieser WG ist abgeschlossen, darum kannst du die WG nicht mehr öffnen. Wenn du deine Buchungen behalten möchtest, kannst du sie vorher in deinem Konto exportieren:`
   return {
     subject: 'Eine unbenutzte WG wird bald gelöscht',

@@ -22,8 +22,15 @@ const FINAL_STAGE = 3
 const DELETED_AFTER_MONTHS = 12
 /** Shortest time between the delivery of the last warning and the deletion. */
 const NOTICE_PERIOD = 14 * DAY
-/** After this time, a warning that could not be delivered to anybody is replaced by a new one. */
+/** After this time, a warning that could not be delivered is replaced by a new one. */
 const REPEATED_AFTER = 7 * DAY
+/**
+ * After this time since the first attempt, the deletion no longer waits for a person whom no mail has
+ * reached, provided that somebody else was warned. That is about eight mails with eight attempts each:
+ * enough for a full mailbox or a long holiday of a mail server, but an address that is gone does not
+ * keep the data for ever.
+ */
+const LONGEST_WAIT = 60 * DAY
 /** After a longer break of the server, the last warnings are sent again. */
 const LONGEST_BREAK = 3 * DAY
 /** Shorter than ten months, however long these are; what is really due is decided in `handle`. */
@@ -79,41 +86,68 @@ async function handle({ config, now }: Deps, tx: Tx, householdId: string): Promi
     return true
   }
 
+  const balances = await loadBalances(tx, householdId)
+  const recipients = findRecipients(people, balances, todayIn(locked.timezone, time))
   const warnings = await tx
     .select()
     .from(inactivityWarnings)
     .where(and(eq(inactivityWarnings.householdId, householdId), eq(inactivityWarnings.stage, due.stage)))
-  // Whoever deleted the account since can neither react nor tell the others.
-  const valid = warnings.filter(({ userId }) => people.some((p) => p.member.userId === userId && !p.deletedAt))
-  const delivered = valid.flatMap(({ deliveredAt }) => deliveredAt?.getTime() ?? [])
-  if (delivered.length > 0) {
+  const warningOf = new Map(warnings.map((warning) => [warning.userId, warning]))
+  const waiting = await findWaiting(tx, idsOf(warnings))
+
+  const deliveredAt = ({ userId }: Recipient) => warningOf.get(userId)?.deliveredAt
+  const isTold = (person: Recipient) => deliveredAt(person) != null
+  const isAnybodyTold = recipients.some(isTold)
+  /** Never for the last one: without any delivered warning, nothing is deleted. */
+  const isGivenUp = (person: Recipient) => {
+    const warning = warningOf.get(person.userId)
+    if (!warning || warning.deliveredAt || waiting.has(warning.id)) return false
+    return isAnybodyTold && warning.firstQueuedAt.getTime() + LONGEST_WAIT <= time.getTime()
+  }
+  // One of the residents or last admins is enough, because they speak for the household. Whoever has
+  // an open balance loses money and must know it themselves: the others may prefer to keep quiet.
+  const speakers = recipients.filter((person) => person.isSpeaker)
+  const isUntold = (person: Recipient) =>
+    !isTold(person) && !isGivenUp(person) && (person.hasOpenBalance || !speakers.some(isTold))
+  const untold = recipients.filter(isUntold)
+
+  if (untold.length === 0) {
     // Only the last warning counts: after a long failure of the server, an early one may be the only
     // one, and nobody could have reacted to it.
-    const isAnnounced = due.stage === FINAL_STAGE && Math.min(...delivered) + NOTICE_PERIOD <= time.getTime()
-    if (!isAnnounced || endOfPeriod > time) return false
+    if (due.stage !== FINAL_STAGE || endOfPeriod > time || !isAnybodyTold) return false
+    const hadTime = (person: Recipient) => (deliveredAt(person)?.getTime() ?? Infinity) + NOTICE_PERIOD <= time.getTime()
+    const isAnnounced =
+      recipients.some(hadTime) &&
+      (speakers.some(hadTime) || speakers.every(isGivenUp)) &&
+      recipients.every((person) => !person.hasOpenBalance || hadTime(person) || isGivenUp(person))
+    if (!isAnnounced) return false
     await deleteHousehold(tx, householdId)
     return true
   }
 
-  const isRecent = valid.some(({ queuedAt }) => queuedAt.getTime() + REPEATED_AFTER > time.getTime())
-  if (isRecent || (await isWaiting(tx, idsOf(valid)))) return false
+  const toWarn = untold.filter(({ userId }) => {
+    const warning = warningOf.get(userId)
+    return !warning || (!waiting.has(warning.id) && warning.queuedAt.getTime() + REPEATED_AFTER <= time.getTime())
+  })
+  if (toWarn.length === 0) return false
   // It would only wait there and announce a day that is too early by then. The next run tries again.
   if (await isQueueFull(tx, config, 'notice')) return false
-  await dropWarnings(tx, idsOf(warnings))
+  await dropWarnings(tx, toWarn.flatMap(({ userId }) => warningOf.get(userId)?.id ?? []))
   const earliest = new Date(Math.max(endOfPeriod.getTime(), time.getTime() + NOTICE_PERIOD))
   const content = {
     householdId,
     householdName: locked.name,
+    currency: locked.currency,
     deletedOn: todayIn(locked.timezone, earliest),
-    hasOpenBalances: [...(await loadBalances(tx, householdId)).values()].some((balance) => balance !== 0),
+    hasOpenBalances: [...balances.values()].some((balance) => balance !== 0),
   }
-  // Nobody at all if the remaining accounts have no confirmed address. Then the household stays.
-  for (const { userId, email, mayOpen } of findRecipients(people, todayIn(locked.timezone, time))) {
+  for (const { userId, email, mayOpen, balance } of toWarn) {
+    const firstQueuedAt = warningOf.get(userId)?.firstQueuedAt ?? time
     const [warning] = await tx
       .insert(inactivityWarnings)
-      .values({ householdId, stage: due.stage, userId, queuedAt: time })
+      .values({ householdId, stage: due.stage, userId, queuedAt: time, firstQueuedAt })
       .returning({ id: inactivityWarnings.id })
-    const mail = inactivityMail(config, { ...content, mayOpen })
+    const mail = inactivityMail(config, { ...content, mayOpen, balance })
     await enqueueMail(tx, { to: email, ...mail, priority: 'notice', inactivityWarningId: warning!.id })
   }
   return false
@@ -134,23 +168,44 @@ const listPeople = (tx: Tx, householdId: string) =>
     .innerJoin(users, eq(users.id, memberships.userId))
     .where(eq(memberships.householdId, householdId))
 
-/** Whoever lives there; if everybody has moved out, the admins who left last, or else all others. */
-function findRecipients(people: Person[], today: string) {
-  const reachable = people.flatMap(({ member, email, emailVerifiedAt }) => {
-    if (!email || !emailVerifiedAt) return []
-    const { userId } = member
-    // Somebody who came back may have a closed membership and an open one.
-    const mayOpen = people.some((p) => p.member.userId === userId && p.member.closedAt === null)
-    return [{ member, userId, email, mayOpen }]
-  })
-  const once = (chosen: typeof reachable) => [...new Map(chosen.map((person) => [person.userId, person])).values()]
+interface Recipient {
+  userId: string
+  email: string
+  mayOpen: boolean
+  /** One of those who live there or were the last to look after the household. */
+  isSpeaker: boolean
+  hasOpenBalance: boolean
+  /** Of all their stays together. */
+  balance: number
+}
 
-  const isActive = ({ member }: Pick<Person, 'member'>) => memberStatus(member, today) === 'active'
-  if (people.some(isActive)) return once(reachable.filter(isActive))
-  const isAdmin = ({ member }: Pick<Person, 'member'>) => member.role === 'admin'
+/**
+ * Whoever lives there; if everybody has moved out, the admins who left last, or else all others. And
+ * always everybody with an open balance, also after moving out. Only people with a confirmed address:
+ * nobody at all if there are none, and then the household stays.
+ */
+function findRecipients(people: Person[], balances: Map<string, number>, today: string): Recipient[] {
+  const reachable = people.filter(({ email, emailVerifiedAt }) => email && emailVerifiedAt)
+  const isActive = ({ member }: Person) => memberStatus(member, today) === 'active'
+  const isAdmin = ({ member }: Person) => member.role === 'admin'
   const lastDay = people.filter(isAdmin).map(({ member }) => member.leftOn ?? '').sort().at(-1)
   const lastAdmins = reachable.filter((person) => isAdmin(person) && person.member.leftOn === lastDay)
-  return once(lastAdmins.length > 0 ? lastAdmins : reachable)
+  const speakers = people.some(isActive) ? reachable.filter(isActive) : lastAdmins.length > 0 ? lastAdmins : reachable
+
+  // Somebody who came back has several memberships.
+  return [...Map.groupBy(reachable, ({ member }) => member.userId)]
+    .map(([userId, own]) => {
+      const amounts = own.map(({ member }) => balances.get(member.id) ?? 0)
+      return {
+        userId,
+        email: own[0]!.email!,
+        mayOpen: own.some(({ member }) => member.closedAt === null),
+        isSpeaker: own.some((person) => speakers.includes(person)),
+        hasOpenBalance: amounts.some((amount) => amount !== 0),
+        balance: amounts.reduce((sum, amount) => sum + amount, 0),
+      }
+    })
+    .filter((person) => person.isSpeaker || person.hasOpenBalance)
 }
 
 /** Needs the lock on the household. Its warnings and their waiting mails go with it. */
@@ -163,13 +218,11 @@ export async function deleteHousehold(tx: Tx, householdId: string): Promise<void
   await tx.delete(households).where(eq(households.id, householdId))
 }
 
-async function isWaiting(tx: Tx, warningIds: string[]): Promise<boolean> {
-  const waiting = and(
-    inArray(emailOutbox.inactivityWarningId, warningIds),
-    isNull(emailOutbox.sentAt),
-    isNotNull(emailOutbox.text),
-  )
-  return (await tx.$count(emailOutbox, waiting)) > 0
+/** Those of the warnings whose mails are still to be sent. */
+async function findWaiting(tx: Tx, warningIds: string[]): Promise<Set<string | null>> {
+  const { inactivityWarningId: id, sentAt, text } = emailOutbox
+  const rows = await tx.select({ id }).from(emailOutbox).where(and(inArray(id, warningIds), isNull(sentAt), isNotNull(text)))
+  return new Set(rows.map((row) => row.id))
 }
 
 /** Once a household is used again, it starts from the beginning. */

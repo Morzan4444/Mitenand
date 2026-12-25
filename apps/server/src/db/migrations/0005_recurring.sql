@@ -1,3 +1,5 @@
+-- There is no migration 0004: the number was skipped during development, nothing is missing.
+
 -- Templates from which the job runner books expenses.
 create table recurring_expenses (
   id uuid primary key default gen_random_uuid(),

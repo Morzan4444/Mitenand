@@ -376,6 +376,130 @@ describe('Inaktive WG', () => {
     })
   })
 
+  describe('mit offenem Saldo', () => {
+    /** Caro paid 500.00 for Anna and moved out; Ben also lives there and has nothing to do with it. */
+    async function setUpCredit() {
+      const wg = await setUp(['Anna', 'Ben', 'Caro'])
+      const split = { mode: 'equal', memberIds: [wg.members.Anna.membershipId] }
+      const payload = { id: randomUUID(), description: 'Kaution', amount: 50_000, payerId: wg.members.Caro.membershipId, split }
+      const url = `/api/v1/households/${wg.householdId}/expenses`
+      const res = await t.app.inject({ method: 'POST', url, headers: wg.members.Caro.headers, payload })
+      expect(res.statusCode).toBe(201)
+      await wg.leave('Caro', '2027-02-01')
+      const caro = await wg.emailOf('Caro')
+      const toCaro = () => sent.filter((mail) => mail.to === caro)
+      /** Delivers to everybody but these. */
+      const except = (...addresses: string[]) => async (mail: Mail) => {
+        if (addresses.includes(mail.to)) throw new Error('kaputt')
+        return deliver(mail)
+      }
+      return { ...wg, caro, toCaro, except }
+    }
+    /** Every day from the one to the other, like the server. */
+    async function runDaily(from: string, to: string, mailer = deliver) {
+      for (let time = at(from).getTime(); time <= at(to).getTime(); time += 24 * 3_600_000) {
+        await run(new Date(time).toISOString().slice(0, 10), mailer)
+      }
+    }
+
+    test('wird auch gewarnt, wer ausgezogen ist, mit dem Betrag und dem Weg zum Export', async () => {
+      const wg = await setUpCredit()
+      for (const day of [FIRST, SECOND, THIRD]) expect(await run(day)).toHaveLength(3)
+      expect(wg.toCaro()).toHaveLength(3)
+      expect(wg.toCaro()[0]!.text).toContain('Du bekommst noch CHF 500.00')
+      expect(wg.toCaro()[0]!.text).toContain(`${t.config.PUBLIC_URL}/account\n`)
+      const textTo = async (name: 'Anna' | 'Ben') => {
+        const email = await wg.emailOf(name)
+        return sent.find((mail) => mail.to === email)!.text
+      }
+      expect(await textTo('Anna')).toContain('Du schuldest noch CHF 500.00')
+      expect(await textTo('Ben')).toContain('offene Salden')
+      expect(await textTo('Ben')).not.toContain('500.00')
+      await run(END)
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('hat jede dieser Personen ihre eigenen 14 Tage; die anderen erhalten keine zweite Warnung', async () => {
+      silenceErrors()
+      const wg = await setUpCredit()
+      await runDaily(THIRD, '2028-01-11', wg.except(wg.caro))
+      expect(sent).toHaveLength(2)
+      expect(await wg.exists()).toBe(true)
+      await runDaily('2028-01-12', '2028-01-20')
+      expect(wg.toCaro()).toHaveLength(1)
+      expect(sent).toHaveLength(3)
+      const [warning] = await t.db.select().from(inactivityWarnings).where(eq(inactivityWarnings.userId, wg.members.Caro.userId))
+      const end = new Date(warning!.deliveredAt!.getTime() + 14 * 24 * 3_600_000).toISOString().slice(0, 10)
+      const dayBefore = new Date(at(end).getTime() - 24 * 3_600_000).toISOString().slice(0, 10)
+      await run(dayBefore)
+      expect(await wg.exists()).toBe(true)
+      await run(end)
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('hält eine nie erreichbare Adresse die Löschung 60 Tage auf, nicht für immer', async () => {
+      silenceErrors()
+      const wg = await setUpCredit()
+      await runDaily(THIRD, '2028-02-22', wg.except(wg.caro))
+      expect(await wg.exists()).toBe(true)
+      // The last attempts may still be running on the 60th day.
+      await runDaily('2028-02-23', '2028-03-08', wg.except(wg.caro))
+      expect(await wg.exists()).toBe(false)
+      expect(sent).toHaveLength(2)
+    })
+
+    test('wird nichts gelöscht, solange niemand eine Warnung erhalten hat', async () => {
+      silenceErrors()
+      const wg = await setUpCredit()
+      const nobody = async () => {
+        throw new Error('kaputt')
+      }
+      await runDaily(THIRD, '2028-03-20', nobody)
+      expect(await wg.exists()).toBe(true)
+    })
+
+    test('reicht eine Warnung nur an die Person mit Saldo nicht, solange die anderen noch erreichbar sein könnten', async () => {
+      silenceErrors()
+      const wg = await setUpCredit()
+      await runDaily(THIRD, '2028-01-20', wg.except(await wg.emailOf('Anna'), await wg.emailOf('Ben')))
+      expect(wg.toCaro()).toHaveLength(1)
+      expect(await wg.exists()).toBe(true)
+    })
+
+    test.each([
+      ['ohne Konto', async (wg: Awaited<ReturnType<typeof setUpCredit>>) => wg.deleteAccount('Caro')],
+      [
+        'ohne bestätigte Adresse',
+        async (wg: Awaited<ReturnType<typeof setUpCredit>>) => {
+          await t.db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, wg.members.Caro.userId))
+        },
+      ],
+    ])('wird auf eine Person %s nicht gewartet', async (_, change) => {
+      const wg = await setUpCredit()
+      t.setNow(at('2027-02-02'))
+      await change(wg)
+      await t.db.update(households).set({ lastActivityAt: START }).where(eq(households.id, wg.householdId))
+      for (const day of [FIRST, SECOND, THIRD]) await run(day)
+      expect(wg.toCaro()).toEqual([])
+      await run(END)
+      expect(await wg.exists()).toBe(false)
+    })
+
+    test('bekommt eine eigene Warnung, wessen Saldo erst nach der letzten Warnung entstand', async () => {
+      const wg = await setUpCredit()
+      for (const day of [FIRST, SECOND, THIRD]) await run(day)
+      // Like an automatic booking, which is no activity.
+      await wg.leave('Ben', '2027-12-26')
+      await t.db.update(entries).set({ payerId: wg.members.Ben.membershipId }).where(eq(entries.householdId, wg.householdId))
+      await t.db.delete(inactivityWarnings).where(eq(inactivityWarnings.userId, wg.members.Ben.userId))
+      expect(await run(END)).toHaveLength(1)
+      expect(sent.at(-1)).toMatchObject({ to: await wg.emailOf('Ben'), text: expect.stringContaining('24.01.2028') })
+      expect(await wg.exists()).toBe(true)
+      await run('2028-01-24')
+      expect(await wg.exists()).toBe(false)
+    })
+  })
+
   describe('der Server stand still', () => {
     test('mehr als 3 Tage: die letzte Warnung wird erneuert', async () => {
       const wg = await setUp(['Anna'])
