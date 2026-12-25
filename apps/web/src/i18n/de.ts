@@ -572,9 +572,9 @@ const de = {
   'error.PAYER_LEFT': 'Am nächsten Termin wohnt die zahlende Person nicht hier. Wähle jemand anderen.',
   'error.SPLIT_INVALID': 'Am nächsten Termin wohnen nicht alle Beteiligten hier. Ändere die Aufteilung.',
   'error.ENTRY_LIMIT':
-    'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Auch gelöschte brauchen Platz. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
+    'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Auch gelöschte und geänderte brauchen Platz. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
   'error.TOO_MANY_ENTRIES':
-    'Der Platz für Buchungen ist ganz aufgebraucht, auch für Zahlungen. Gelöschte Buchungen zählen mit. Die Person, die den Server betreibt, muss die Grenze erhöhen.',
+    'Der Platz für Buchungen ist ganz aufgebraucht, auch für Zahlungen und Änderungen. Gelöschte Buchungen und frühere Fassungen zählen mit. Löschen geht weiterhin. Die Person, die den Server betreibt, muss die Grenze erhöhen.',
   'error.ENTRY_CHANGED': 'Jemand anderes hat die Buchung inzwischen geändert.',
   'error.ENTRY_LOCKED':
     'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen. Darum geht das hier nicht mehr.',

@@ -93,6 +93,26 @@ test('den Auszug durch eine Admin-Person nimmt Caro nicht selbst zurück', async
   await expect(page.getByRole('button', { name: 'Auszug zurücknehmen' })).toBeVisible()
 })
 
+test('nach einem abgelehnten Abschluss steht der Grund beim offenen Betrag', async ({ page, newPerson }) => {
+  const { url, anna, caro, moveOut, expense } = await flat(page, newPerson)
+  await moveOut(caro)
+  await page.goto(url(`/members/${caro.id}/settlement`))
+  await page.getByRole('button', { name: 'Abrechnung abschliessen' }).click()
+  // Meanwhile, somebody adds what was forgotten.
+  await expense(anna, 6000, 'Strom', { date: day(-10) })
+  await page.getByRole('button', { name: 'Endgültig abschliessen?' }).click()
+  const balance = page.getByRole('region', { name: 'Saldo' })
+  await expect(balance).toContainText('CHF 20.00')
+  await expect(page.getByRole('button', { name: 'Abrechnung abschliessen' })).toBeHidden()
+  await expect(page.getByRole('alert')).toContainText('Abschliessen geht erst, wenn alles ausgeglichen ist')
+  await expect(page.getByRole('alert')).toBeInViewport()
+  await check(page, 'settlement-close-refused')
+
+  await page.getByRole('button', { name: 'Caro zahlt dir CHF 20.00: als bezahlt markieren' }).click()
+  await expect(page.getByRole('button', { name: 'Abrechnung abschliessen' })).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
 test('eine lange Schlussabrechnung kommt in Seiten; auf die Person selbst lässt sich nichts verteilen', async ({ page, newPerson }) => {
   const { hid, url, anna, caro, moveOut, expense } = await flat(page, newPerson)
   await expense(anna, 6000, 'Die älteste', { date: day(-30) })

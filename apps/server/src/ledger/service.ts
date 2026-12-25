@@ -67,29 +67,39 @@ export function createExpense(tx: Tx, input: New<ExpenseContent>, actorId: strin
 }
 
 /**
- * How many more entries fit. The limit is for valid ones and stops new expenses. Deleted ones take up
- * space too, so there is a second one: with them, expenses end at twice the limit. What settles a debt
- * only ends at three times the limit, so that there is always room for it after the last expense.
+ * How many more entries fit. The limit is for valid ones and stops new expenses. Deleted ones and what
+ * the history keeps of every change take up space too, so there is a second one: with them, expenses
+ * end at twice the limit. What settles a debt, and changes, only end at three times the limit. Deleting
+ * always works, and its line in the history does not count: there can only be one for each entry.
  */
 export async function roomForEntries(tx: Tx, limit: number, purpose: 'expense' | 'settling'): Promise<number> {
   if (limit === 0) return Infinity
+  // Every change and the deletion raise the version by one, which saves counting the history.
   const [found] = await tx
-    .select({ stored: count(), valid: sql<number>`count(*) filter (where ${entries.deletedAt} is null)`.mapWith(Number) })
+    .select({
+      versions: sql<number>`coalesce(sum(${entries.version}), 0)`.mapWith(Number),
+      all: count(),
+      valid: count(sql`case when ${entries.deletedAt} is null then 1 end`),
+    })
     .from(entries)
     .where(eq(entries.householdId, currentHousehold))
-  const { stored, valid } = found!
+  const { versions, all, valid } = found!
+  const stored = versions - (all - valid)
   return Math.max(0, purpose === 'settling' ? 3 * limit - stored : Math.min(limit - valid, 2 * limit - stored))
 }
 
 async function assertRoom(tx: Tx, limit: number, kind: Draft['kind']): Promise<void> {
   if (kind === 'expense' && (await roomForEntries(tx, limit, 'expense')) > 0) return
-  if ((await roomForEntries(tx, limit, 'settling')) === 0) {
-    const message = 'Diese WG hat die höchste Zahl von Buchungen erreicht, auch für Zahlungen. Gelöschte zählen mit.'
-    throw new AppError(409, 'TOO_MANY_ENTRIES', message)
-  }
+  await assertRoomToSettle(tx, limit)
   if (kind === 'expense') {
     throw new AppError(409, 'LIMIT_REACHED', 'Diese WG hat die höchste Zahl von Buchungen erreicht.')
   }
+}
+
+async function assertRoomToSettle(tx: Tx, limit: number): Promise<void> {
+  if ((await roomForEntries(tx, limit, 'settling')) > 0) return
+  const message = 'Diese WG hat keinen Platz mehr für Zahlungen und Änderungen. Auch Gelöschtes und frühere Fassungen zählen.'
+  throw new AppError(409, 'TOO_MANY_ENTRIES', message)
 }
 
 /**
@@ -185,6 +195,7 @@ export async function updateEntry(
   me: Membership,
   entryId: string,
   input: { version: number } & (({ kind: 'expense' } & ExpenseContent) | ({ kind: 'payment' } & PaymentContent)),
+  limit: number,
   now: Date,
 ): Promise<StoredEntry> {
   const household = await lockForWriting(tx, me.id, now)
@@ -198,6 +209,7 @@ export async function updateEntry(
   const after = { ...draft, date: input.date }
   await assertUnlocked(tx, [...participants(before), ...participants(after)])
   if (isDeepStrictEqual(before, after)) return entry
+  await assertRoomToSettle(tx, limit)
   await assertAllowed(tx, kind, after, todayIn(household.timezone, now))
 
   const { shares, ...columns } = after

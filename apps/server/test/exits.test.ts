@@ -143,6 +143,21 @@ describe('Ein Auszug, den ein Admin eingetragen hat', () => {
     expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
   })
 
+  test('wird es auch, wenn die Person dasselbe Datum schon selbst eingetragen hat', async () => {
+    const wg = await setUp()
+    await wg.setExit('Ben', EXIT, 'Ben')
+    const { code: invite } = await wg.ok('POST', '/invites')
+    expect((await wg.setExit('Ben', EXIT)).json()).toMatchObject({ exitSetByAdmin: true })
+    expect(await wg.ok('GET', '/invites')).toEqual([])
+    const accepted = await t.app.inject({ method: 'POST', url: `/api/v1/invites/${invite}/accept`, headers: wg.members.Ben.headers })
+    expect(code(accepted)).toEqual([410, 'INVITE_INVALID'])
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+    expect(code(await wg.setExit('Ben', '2027-02-10', 'Ben'))).toEqual(FORBIDDEN)
+    // Saving once more takes nothing back.
+    expect((await wg.setExit('Ben', EXIT, 'Ben')).json()).toMatchObject({ exitSetByAdmin: true })
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+  })
+
   test('den eigenen nimmt jede Person selbst zurück, auch nach einem zurückgenommenen fremden', async () => {
     const wg = await setUp()
     await wg.setExit('Ben', EXIT)
