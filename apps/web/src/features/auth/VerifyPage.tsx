@@ -26,18 +26,20 @@ function Verify({ token, invite }: { token: string | null; invite: string | unde
     mutationFn: async (body: { token: string; password: string }) => {
       const user = await call(client.POST('/api/v1/auth/verify', { body }))
       await signIn(queryClient, user)
-      if (!invite) return navigate('/', { replace: true })
+      if (!invite) return { to: '/' }
       try {
         const path = { code: invite }
         const household = await call(client.POST('/api/v1/invites/{code}/accept', { params: { path } }))
         storeHousehold(queryClient, household)
-        return navigate(`/h/${household.id}`, { replace: true })
+        return { to: `/h/${household.id}` }
       } catch {
         // The account exists now. The page of the invite explains what is wrong, or lets them try again.
-        return navigate(`/invite/${invite}`, { replace: true, state: { confirmed: true } })
+        return { to: `/invite/${invite}`, state: { confirmed: true } }
       }
     },
   })
+  /** Only while the page is on the screen. */
+  const onSuccess = ({ to, state }: { to: string; state?: object }) => navigate(to, { replace: true, state })
 
   if (!token || hasCode(verify.error, 'INVALID_TOKEN')) {
     return (
@@ -53,7 +55,7 @@ function Verify({ token, invite }: { token: string | null; invite: string | unde
   }
   return (
     <Page title={t('verify.title')} lead={t('verify.lead')}>
-      <Form onSubmit={({ password = '' }) => verify.mutate({ token, password })}>
+      <Form onSubmit={({ password = '' }) => verify.mutate({ token, password }, { onSuccess })}>
         <TextField
           label={t('field.password')}
           name="password"

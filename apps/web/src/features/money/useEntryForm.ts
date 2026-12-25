@@ -21,6 +21,9 @@ interface Options<Draft> {
   toDraft: (entry: Entry) => Draft
   /** Can refuse with errors like those of the server. */
   read: (draft: Draft) => Content
+  /** What belongs to saving. Always called, also if the form was left in the meantime. */
+  onStored?: (entry: Entry) => void
+  /** Where to go next. Only called while the form is on the screen. */
   onSaved: (entry: Entry) => unknown
 }
 
@@ -29,7 +32,7 @@ interface Options<Draft> {
  * this remembers what it has sent: finding exactly that on the server is no reason to stop, but
  * nothing that somebody else has done is ever overwritten.
  */
-export function useEntryForm<Draft extends object>({ household, id, entry, read, onSaved, ...options }: Options<Draft>) {
+export function useEntryForm<Draft extends object>({ household, id, entry, read, onStored, onSaved, ...options }: Options<Draft>) {
   const hid = household.id
   const path = { hid, id }
   const queryClient = useQueryClient()
@@ -85,9 +88,10 @@ export function useEntryForm<Draft extends object>({ household, id, entry, read,
     onSuccess: (saved) => {
       // So that the next page does not start with the old amount.
       queryClient.setQueryData(entryQuery(hid, id).queryKey, saved)
-      return onSaved(saved)
+      onStored?.(saved)
     },
   })
+  const submit = () => save.mutate(undefined, { onSuccess: (saved) => onSaved(saved) })
 
   /** Takes over what others have changed and keeps what was entered here. */
   const catchUp = useMutation({
@@ -108,7 +112,7 @@ export function useEntryForm<Draft extends object>({ household, id, entry, read,
       save.reset()
     },
   })
-  return { draft, setDraft, missed, save, catchUp }
+  return { draft, setDraft, missed, save, submit, catchUp }
 }
 
 /** What an entry says, from a request, the history or the entry itself. */

@@ -16,15 +16,14 @@ export function CreateHouseholdPage() {
   const create = useMutation({
     mutationFn: (body: { name: string; currency: Household['currency'] }) =>
       call(client.POST('/api/v1/households', { body })),
-    onSuccess: (household) => {
-      storeHousehold(queryClient, household)
-      return navigate(`/h/${household.id}`, { replace: true })
-    },
+    onSuccess: (household) => storeHousehold(queryClient, household),
   })
+  /** Only while the form is on the screen. */
+  const onSuccess = ({ id }: Household) => navigate(`/h/${id}`, { replace: true })
   return (
     <Page title={t('create.title')} back="/">
       <Form
-        onSubmit={({ name = '', currency }) => create.mutate({ name, currency: currency as Household['currency'] })}
+        onSubmit={({ name = '', currency }) => create.mutate({ name, currency: currency as Household['currency'] }, { onSuccess })}
       >
         <TextField label={t('create.name')} hint={t('create.nameHint')} name="name" autoComplete="off" {...NAME_RULES} />
         <SelectField label={t('settings.currency')} name="currency">

@@ -20,12 +20,11 @@ function Reset({ token }: { token: string | null }) {
   const navigate = useNavigate()
   const reset = useMutation({
     mutationFn: (body: { token: string; password: string }) => call(client.POST('/api/v1/auth/reset', { body })),
-    onSuccess: async () => {
-      // The server has ended all sessions, including one in this browser.
-      await signOut(queryClient)
-      return navigate('/login', { replace: true, state: { passwordReset: true } })
-    },
+    // The server has ended all sessions, including one in this browser.
+    onSuccess: () => signOut(queryClient),
   })
+  /** Only while the page is on the screen. */
+  const onSuccess = () => navigate('/login', { replace: true, state: { passwordReset: true } })
   if (!token || hasCode(reset.error, 'INVALID_TOKEN')) {
     return (
       <Page title={t('link.title')} lead={t('link.reset')}>
@@ -37,7 +36,7 @@ function Reset({ token }: { token: string | null }) {
   }
   return (
     <Page title={t('reset.title')} lead={t('reset.lead')}>
-      <Form onSubmit={({ password = '' }) => reset.mutate({ token, password })}>
+      <Form onSubmit={({ password = '' }) => reset.mutate({ token, password }, { onSuccess })}>
         <NewPasswordField label={t('field.newPassword')} />
         <ErrorNotice error={reset.error} />
         <SubmitButton pending={reset.isPending}>{t('reset.submit')}</SubmitButton>

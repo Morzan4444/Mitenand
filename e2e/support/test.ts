@@ -28,8 +28,14 @@ export async function mailLink(email: string): Promise<string> {
   return pathname + hash
 }
 
-/** Every test comes from the same IP address and would otherwise soon run into the limits per address. */
-const forgetIpLimits = () => db(`delete from throttles where key like '%:ip:%' or key like '%:ip-day:%'`)
+/**
+ * Every test comes from the same IP address and would otherwise soon run into the limits per address.
+ * Passes over rows that somebody else is just using: tests that wait for each other's rows in a
+ * different order would block each other for ever.
+ */
+const forgetIpLimits = () =>
+  db(`delete from throttles where key in (
+    select key from throttles where key like '%:ip:%' or key like '%:ip-day:%' for update skip locked)`)
 
 /** Calls the API as this browser context; fails on error responses. */
 export async function api<T = unknown>(context: BrowserContext, method: string, path: string, data?: unknown) {

@@ -29,7 +29,7 @@ export function NewPaymentPage() {
     <Page title={t('payment.new')} lead={t('payment.lead')} back={money}>
       <Loaded query={useQuery(membersQuery(household.id))}>
         {(members) => (
-          <Form onSubmit={() => form.save.mutate()}>
+          <Form onSubmit={() => form.submit()}>
             <PaymentFields household={household} members={members} value={form.draft} onChange={form.setDraft} />
             <EntryFormEnd form={form} household={household} members={members} />
           </Form>

@@ -65,7 +65,6 @@ function ReceiptDialog({ hid, id, alt, editable, onClose }: DialogProps) {
       }
     },
     meta: { affects: photoKeys(hid) },
-    onSuccess: onClose,
   })
   return (
     <dialog ref={dialog} className="receipt" aria-label={alt} onCancel={onClose}>
@@ -80,7 +79,8 @@ function ReceiptDialog({ hid, id, alt, editable, onClose }: DialogProps) {
             label={t('photos.delete')}
             confirmLabel={t('common.deleteConfirm')}
             disabled={remove.isPending}
-            onConfirm={() => remove.mutate()}
+            // Not if this photo was closed in the meantime: another one may be open in its place.
+            onConfirm={() => remove.mutate(undefined, { onSuccess: onClose })}
           />
         )}
       </div>

@@ -157,7 +157,6 @@ export function DeleteEntry({ hid, entry, next, children }: DeleteProps) {
       return call(client.DELETE('/api/v1/households/{hid}/entries/{id}', { params }))
     },
     meta: { affects: entryKeys(hid) },
-    onSuccess: () => navigate(next),
   })
   return (
     <>
@@ -168,7 +167,7 @@ export function DeleteEntry({ hid, entry, next, children }: DeleteProps) {
           label={t('common.delete')}
           confirmLabel={t('common.deleteConfirm')}
           disabled={remove.isPending}
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => remove.mutate(undefined, { onSuccess: () => navigate(next) })}
         />
       </div>
     </>

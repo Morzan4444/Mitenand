@@ -92,11 +92,15 @@ function NewTemplate({ household, members }: { household: Household; members: Me
       return 'adopted'
     },
     meta: { affects: recurringKeys(hid) },
-    onSuccess: (result) => (result === 'done' ? navigate(list, { replace: true }) : undefined),
   })
+  // Only while the form is on the screen.
+  const submit = () =>
+    save.mutate(undefined, {
+      onSuccess: (result) => (result === 'done' ? navigate(list, { replace: true }) : undefined),
+    })
   return (
     <Page title={t('recurring.new')} back={list}>
-      <Form onSubmit={() => save.mutate()}>
+      <Form onSubmit={submit}>
         <TemplateFields household={household} members={members} value={draft} onChange={setDraft} />
         {stored ? <Notice>{t(`recurring.stored.${stored.reason}`)}</Notice> : <AlreadyDue draft={draft} today={today} />}
         <FormEnd>

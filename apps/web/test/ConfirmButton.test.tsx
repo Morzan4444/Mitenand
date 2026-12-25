@@ -37,3 +37,12 @@ test('solange die Aktion läuft, behält der Knopf den Fokus und tut nichts', ()
   expect(pending.textContent).toBe('Löschen')
   expect(document.activeElement).toBe(pending)
 })
+
+test('eine gehaltene Taste löst nichts aus, erst ein neuer Druck', () => {
+  render(<ConfirmButton label="Löschen" confirmLabel="Wirklich?" onConfirm={() => {}} />)
+  const button = screen.getByRole('button')
+  // Browsers turn every key press that is not prevented into a click, also a repeated one.
+  expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+  expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false)
+  expect(fireEvent.keyDown(button, { key: 'Tab', repeat: true })).toBe(true)
+})

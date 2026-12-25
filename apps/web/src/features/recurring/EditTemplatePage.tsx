@@ -55,7 +55,8 @@ function EditTemplate({ household, members, template }: { household: Household; 
   const isPaused = template.pausedReason !== null
   const missedOn = isPaused ? missedDates(template, todayIn(household.timezone)) : []
 
-  const done = () => navigate(list, { replace: true })
+  /** Only while the form is on the screen. */
+  const onSuccess = () => navigate(list, { replace: true })
   const save = useMutation({
     mutationFn: async () => {
       const content = changes.toSend(readTemplate(draft, residents))
@@ -65,7 +66,6 @@ function EditTemplate({ household, members, template }: { household: Household; 
       await call(client.PATCH('/api/v1/households/{hid}/recurring/{id}', { params: { path }, body }))
     },
     meta: { affects: recurringKeys(hid) },
-    onSuccess: done,
   })
   const remove = useMutation({
     mutationFn: async () => {
@@ -77,7 +77,6 @@ function EditTemplate({ household, members, template }: { household: Household; 
       }
     },
     meta: { affects: recurringKeys(hid) },
-    onSuccess: done,
   })
 
   return (
@@ -89,7 +88,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
           <p>{t(template.pausedReason === 'ENTRY_LIMIT' ? 'recurring.howToResumeLimit' : 'recurring.howToResume')}</p>
         </section>
       )}
-      <Form onSubmit={() => save.mutate()}>
+      <Form onSubmit={() => save.mutate(undefined, { onSuccess })}>
         <TemplateFields household={household} members={members} value={draft} onChange={setDraft} />
         {missedOn.length > 0 && (
           <Choice
@@ -127,7 +126,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
           label={t('common.delete')}
           confirmLabel={t('common.deleteConfirm')}
           disabled={remove.isPending}
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => remove.mutate(undefined, { onSuccess })}
         />
       </section>
     </Page>

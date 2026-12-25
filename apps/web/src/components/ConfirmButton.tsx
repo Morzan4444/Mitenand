@@ -33,6 +33,10 @@ export function ConfirmButton({ label, confirmLabel, about, disabled, onConfirm 
       aria-busy={disabled || undefined}
       aria-disabled={disabled || (asking && !ready) || undefined}
       onBlur={() => setAsking(false)}
+      onKeyDown={(event) => {
+        // Holding Enter down repeats the click, and would answer the question that it has just asked.
+        if (event.repeat && event.key === 'Enter') event.preventDefault()
+      }}
       onClick={() => {
         if (disabled || (asking && !ready)) return
         if (asking) onConfirm()

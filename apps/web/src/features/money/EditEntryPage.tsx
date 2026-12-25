@@ -60,7 +60,7 @@ function EditExpense({ household, members, entry }: Props) {
   })
   return (
     <Page title={t('expense.edit')} back={page}>
-      <Form onSubmit={() => form.save.mutate()}>
+      <Form onSubmit={() => form.submit()}>
         <ExpenseFields household={household} members={members} value={form.draft} onChange={form.setDraft} />
         <EntryFormEnd
           form={form}
@@ -87,7 +87,7 @@ function EditPayment({ household, members, entry }: Props) {
   })
   return (
     <Page title={t('payment.edit')} back={page}>
-      <Form onSubmit={() => form.save.mutate()}>
+      <Form onSubmit={() => form.submit()}>
         <PaymentFields household={household} members={members} value={form.draft} onChange={form.setDraft} />
         <EntryFormEnd form={form} household={household} members={members} />
       </Form>

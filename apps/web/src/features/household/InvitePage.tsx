@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { call, client, hasCode } from '../../api/client'
-import { inviteQuery, meQuery, storeHousehold, type User } from '../../api/queries'
+import { inviteQuery, meQuery, storeHousehold, type Household, type User } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Loaded } from '../../components/Loading'
 import { Notice } from '../../components/Notice'
@@ -58,11 +58,10 @@ function Join({ code, user }: { code: string; user: User }) {
   const navigate = useNavigate()
   const join = useMutation({
     mutationFn: () => call(client.POST('/api/v1/invites/{code}/accept', { params: { path: { code } } })),
-    onSuccess: (household) => {
-      storeHousehold(queryClient, household)
-      return navigate(`/h/${household.id}`, { replace: true })
-    },
+    onSuccess: (household) => storeHousehold(queryClient, household),
   })
+  /** Only while the page is on the screen. */
+  const onSuccess = ({ id }: Household) => navigate(`/h/${id}`, { replace: true })
   return (
     <>
       <p>{t('invite.signedInAs', { name: user.name })}</p>
@@ -72,7 +71,7 @@ function Join({ code, user }: { code: string; user: User }) {
           {t('common.toStart')}
         </Link>
       ) : (
-        <button type="button" className="button primary" disabled={join.isPending} onClick={() => join.mutate()}>
+        <button type="button" className="button primary" disabled={join.isPending} onClick={() => join.mutate(undefined, { onSuccess })}>
           {t('invite.join')}
         </button>
       )}

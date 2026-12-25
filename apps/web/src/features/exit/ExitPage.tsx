@@ -69,20 +69,23 @@ function ExitForm({ household, members, member, isMe }: Props) {
     mutationFn: () =>
       call(client.PUT('/api/v1/households/{hid}/members/{mid}/exit', { params: { path }, body: { leftOn } })),
     meta: { affects: exitKeys(household.id) },
-    onSuccess: async ({ status }) => {
-      // The server deletes a household that was never used together with the last exit.
-      const left = await queryClient.fetchQuery(householdsQuery).catch(() => undefined)
-      if (left && !left.some(({ id }) => id === household.id)) return navigate('/households', { replace: true })
-      const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
-      // An admin knows the links, so they also end when one leaves.
-      const linksRevoked = !isMe || household.me.role === 'admin'
-      return navigate(`${base}/${next}`, { replace: true, state: linksRevoked ? { linksRevoked } : null })
-    },
   })
+  /** Only called while the form is on the screen. */
+  const goOn = async ({ status }: Pick<Member, 'status'>) => {
+    const form = window.location.pathname
+    const next = `${base}/${status === 'active' ? 'household' : `members/${member.id}/settlement`}`
+    // The server deletes a household that was never used together with the last exit.
+    const left = await queryClient.fetchQuery(householdsQuery).catch(() => undefined)
+    // Somebody may have gone elsewhere since. To the settlement, HouseholdLayout leads by itself.
+    if (![form, next].includes(window.location.pathname)) return
+    if (left && !left.some(({ id }) => id === household.id)) return navigate('/households', { replace: true })
+    // An admin knows the links, so they also end when one leaves.
+    const linksRevoked = !isMe || household.me.role === 'admin'
+    return navigate(next, { replace: true, state: linksRevoked ? { linksRevoked } : null })
+  }
   const withdraw = useMutation({
     mutationFn: () => call(client.DELETE('/api/v1/households/{hid}/members/{mid}/exit', { params: { path } })),
     meta: { affects: exitKeys(household.id) },
-    onSuccess: () => navigate(`${base}/household`, { replace: true }),
   })
 
   // Whoever has to leave may only go earlier.
@@ -97,7 +100,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
       <p>{isMe ? t('exit.explain.you') : t('exit.explain.other', { name: member.name })}</p>
       {setBy && <p>{t(`exit.setByAdmin.${setBy}`)}</p>}
       <OpenTasks hid={household.id} memberId={member.id} />
-      <Form onSubmit={() => save.mutate()}>
+      <Form onSubmit={() => save.mutate(undefined, { onSuccess: goOn })}>
         <TextField
           label={t('exit.leftOn')}
           hint={t(member.status === 'movedOut' ? 'exit.leftOnHintMovedOut' : 'exit.leftOnHint')}
@@ -129,7 +132,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
             label={t('exit.withdraw')}
             confirmLabel={t('exit.withdrawConfirm')}
             disabled={withdraw.isPending}
-            onConfirm={() => withdraw.mutate()}
+            onConfirm={() => withdraw.mutate(undefined, { onSuccess: () => navigate(`${base}/household`, { replace: true }) })}
           />
         </>
       )}

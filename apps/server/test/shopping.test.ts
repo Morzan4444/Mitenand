@@ -4,7 +4,7 @@ import { households, memberships, sessions, shoppingItems } from '../src/db/sche
 import { withHousehold } from '../src/households/access.js'
 import { purgeRemovedItems } from '../src/shopping/service.js'
 import { DAY, MINUTE } from '../src/units.js'
-import { createHousehold, createTestApp, whileLocked } from './helpers.js'
+import { createHousehold, createTestApp, TEST_PASSWORD, whileLocked } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 
@@ -265,6 +265,28 @@ describe('Grenzen', () => {
     expect(await wg.names()).toHaveLength(2)
   })
 
+  test('sinkt die Grenze unter die Zahl der Einträge, bleiben sie nutzbar, und neue gehen erst wieder darunter', async () => {
+    const wg = await setUp()
+    const ids = []
+    for (const name of ['Milch', 'Brot', 'Eier', 'Käse']) ids.push(await wg.add(name))
+    const [milk, bread, eggs] = ids as [string, string, string]
+    // Two marks of removed items, which must not count for the places.
+    for (const name of ['Alt', 'Älter']) await wg.remove(await wg.add(name))
+    setLimit(2)
+    const salt = { id: randomUUID(), name: 'Salz' }
+    const addSalt = async () => (await wg.call('POST', '', salt)).statusCode
+    expect(await addSalt()).toBe(409)
+    expect((await wg.call('POST', '', { id: milk, name: 'Milch' })).statusCode).toBe(200)
+    await wg.change(milk, { checked: true })
+    await wg.change(bread, { name: 'Ruchbrot' })
+    expect((await wg.names()).sort()).toEqual(['Eier', 'Käse', 'Milch', 'Ruchbrot'])
+    await wg.remove(milk, bread)
+    expect(await addSalt()).toBe(409)
+    await wg.remove(eggs)
+    expect(await addSalt()).toBe(201)
+    expect((await wg.names()).sort()).toEqual(['Käse', 'Salz'])
+  })
+
   test('auch Entferntes ist begrenzt', async () => {
     setLimit(1)
     const wg = await setUp()
@@ -316,6 +338,20 @@ describe('WG', () => {
       await write()
       expect(await wg.lastActivity()).toEqual(t.now())
     }
+  })
+
+  test('nach dem Löschen eines Kontos bleiben die Einträge, aber ohne den Namen', async () => {
+    const wg = await setUp()
+    await wg.add('Milch', {}, 'Ben')
+    await wg.change(await wg.add('Brot'), { checked: true }, 'Ben')
+    const { headers } = wg.members.Ben
+    const deletion = { method: 'DELETE', url: '/api/v1/me', headers, payload: { password: TEST_PASSWORD } } as const
+    expect((await t.app.inject(deletion)).statusCode).toBe(204)
+    expect(await wg.list()).toMatchObject([
+      { name: 'Milch', addedByName: 'Ehemaliges Mitglied', checkedByName: null },
+      { name: 'Brot', addedByName: 'Anna', checkedByName: 'Ehemaliges Mitglied' },
+    ])
+    expect((await wg.call('GET', '')).body).not.toContain('Ben')
   })
 
   test('IDs gelten nur in der eigenen WG', async () => {

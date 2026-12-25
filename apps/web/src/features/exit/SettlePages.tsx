@@ -188,16 +188,17 @@ function Settle({ household, mid, kind, max, others, chosen, people, preview }: 
       )
     },
     meta: { affects: entryKeys(hid) },
-    onSuccess: () => navigate(back, { replace: true }),
   })
 
   if (decision) {
+    // Only while the page is on the screen.
+    const onSuccess = () => navigate(back, { replace: true })
     return (
       <Page title={t(`${kind}.check`)} lead={t(`${kind}.checkLead`)}>
         {preview(decision)}
         <ErrorNotice error={book.error} texts={{ ID_IN_USE: t('settle.alreadyBooked') }} />
         <div className="actions">
-          <button type="button" className="button primary" disabled={book.isPending} onClick={() => book.mutate(decision)}>
+          <button type="button" className="button primary" disabled={book.isPending} onClick={() => book.mutate(decision, { onSuccess })}>
             {t(`${kind}.submit`, { amount: people.money(decision.amount) })}
           </button>
           <button type="button" className="button" disabled={book.isPending} onClick={() => setDecision(undefined)}>

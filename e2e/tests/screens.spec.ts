@@ -7,6 +7,7 @@ import { check } from '../support/screens.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
 
 test('Seiten ohne Anmeldung', async ({ page, newPerson }) => {
+  test.slow()
   const anna = (await newPerson()).context()
   await signUp(anna, 'Anna')
   const { code } = await createInvite(anna, (await createHousehold(anna, 'WG Sonnenweg')).id)

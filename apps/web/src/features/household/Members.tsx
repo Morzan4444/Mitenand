@@ -120,11 +120,15 @@ function MemberForm({ household, member, onLinksRevoked, onClose }: FormProps) {
       if (opened.role === 'admin' && role === 'member') onLinksRevoked()
       // The own role is part of the list of households.
       await refreshed(queryClient, membersQuery(household.id).queryKey, householdsQuery.queryKey)
-      onClose()
     },
   })
   return (
-    <Form onSubmit={({ role, joinedOn = '' }) => update.mutate({ role: role as Member['role'], joinedOn })}>
+    <Form
+      onSubmit={({ role, joinedOn = '' }) =>
+        // Not if this form was closed in the meantime: another one may be open in its place.
+        update.mutate({ role: role as Member['role'], joinedOn }, { onSuccess: onClose })
+      }
+    >
       <SelectField label={t('members.role')} hint={t('members.roleHint')} name="role" defaultValue={opened.role} autoFocus>
         <option value="member">{t('members.role.member')}</option>
         <option value="admin">{t('members.role.admin')}</option>
