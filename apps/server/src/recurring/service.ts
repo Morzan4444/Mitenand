@@ -3,7 +3,6 @@ import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { AppDeps } from '../app.js'
-import type { Config } from '../config.js'
 import type { Tx } from '../db/client.js'
 import { entries, households, memberships, recurringExpenses, recurringRequests } from '../db/schema.js'
 import { AppError, loggable, notFound } from '../errors.js'
@@ -18,7 +17,11 @@ export type TemplateContent = Pick<
   Template,
   'description' | 'amount' | 'payerId' | 'split' | 'rhythm' | 'startOn' | 'endOn'
 >
-type Limits = Pick<Config, 'LIMIT_ENTRIES_PER_HOUSEHOLD' | 'LIMIT_TEMPLATES_PER_HOUSEHOLD'>
+/** From the configuration; 0 switches one off. */
+interface Limits {
+  LIMIT_ENTRIES_PER_HOUSEHOLD: number
+  LIMIT_TEMPLATES_PER_HOUSEHOLD: number
+}
 
 /**
  * Books everything that is due in all households, including what was missed while the server was

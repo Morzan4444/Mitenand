@@ -239,6 +239,7 @@ describe('Austritt', () => {
       code: 'EXPENSES_AFTER_EXIT',
       message: expect.any(String),
       entries: [paid, shared],
+      more: false,
     })
     expect((await wg.setExit('Caro', '2027-01-08')).json().error.entries).toEqual([paid])
     // Neither the deleted expense nor the payment counts.

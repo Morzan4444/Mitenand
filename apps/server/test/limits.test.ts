@@ -223,4 +223,15 @@ describe('Ohne Grenze', () => {
     }
     expect(statements.filter((text) => /insert into "?(entries|entry_shares)/.test(text)).length).toBeLessThanOrEqual(2)
   })
+
+  test('nennt höchstens 50 Ausgaben, die einem Auszug im Weg stehen', async () => {
+    const { householdId, members } = await yearlyTemplate()
+    const url = `/api/v1/households/${householdId}/members/${members.Ben.membershipId}/exit`
+    const leave = async (leftOn: string) =>
+      (await open.app.inject({ method: 'PUT', url, headers: members.Ben.headers, payload: { leftOn } })).json().error
+    const all = await leave('2025-12-31')
+    expect([all.code, all.entries.length, all.more]).toEqual(['EXPENSES_AFTER_EXIT', 50, true])
+    const some = await leave('2026-12-31')
+    expect([some.entries.length, some.more]).toEqual([2, false])
+  })
 })

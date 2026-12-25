@@ -64,10 +64,10 @@ async function assertDates(tx: Tx, target: Membership, joinedOn: string, leftOn:
     const message = 'Die Person hat in diesem Zeitraum bereits eine andere Mitgliedschaft in dieser WG.'
     throw new AppError(409, 'MEMBERSHIPS_OVERLAP', message)
   }
-  const entries = await listExpensesOutside(tx, target.id, joinedOn, leftOn)
+  const { entries, more } = await listExpensesOutside(tx, target.id, joinedOn, leftOn)
   if (entries.length > 0) {
     const message = 'Es gibt Ausgaben mit dieser Person ausserhalb der Zeit, in der sie in der WG wohnt.'
-    throw new AppError(409, 'EXPENSES_AFTER_EXIT', message, undefined, { entries })
+    throw new AppError(409, 'EXPENSES_AFTER_EXIT', message, undefined, { entries, more })
   }
 }
 

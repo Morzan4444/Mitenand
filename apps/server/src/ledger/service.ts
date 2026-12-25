@@ -19,6 +19,7 @@ import {
 import { todayIn } from '../households/dates.js'
 import { assertBelow, listMembers } from '../households/service.js'
 import { deleteReceiptsOf, type StoredFile } from '../receipts/store.js'
+import { assertReadable } from '../validation.js'
 
 // Everything here runs inside of withHousehold.
 
@@ -166,6 +167,7 @@ export async function updateEntry(
   if (entry.kind !== input.kind) {
     throw new AppError(409, 'KIND_FIXED', 'Die Art einer Buchung ist nicht änderbar.')
   }
+  if (input.description !== entry.description) assertReadable(input.description)
   const { kind, ...draft } = input.kind === 'expense' ? expenseDraft(input) : paymentDraft(input)
   const before = contentOf(entry)
   const after = { ...draft, date: input.date }
@@ -356,7 +358,7 @@ export async function loadPosition(tx: Tx, householdId: string, memberId: string
   return { balance: balances.get(memberId) ?? 0, transfers, memberIds: [...memberIds], ...(await listEntries(tx, after, mine)) }
 }
 
-/** Expenses with this member before the first or after the last day, as the API shows entries. */
+/** Expenses with this member before the first or after the last day, as the API shows entries; at most one page. */
 export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: string, leftOn: string | null) {
   const rows = await selectEntries(
     tx,
@@ -366,8 +368,10 @@ export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: st
       or(eq(entries.payerId, memberId), isSharedBy([memberId])),
       or(lt(entries.date, joinedOn), leftOn === null ? undefined : gt(entries.date, leftOn)),
     ),
-  ).orderBy(desc(entries.date), desc(entries.seq))
-  return rows.map(entryView)
+  )
+    .orderBy(desc(entries.date), desc(entries.seq))
+    .limit(PAGE_SIZE + 1)
+  return { entries: rows.slice(0, PAGE_SIZE).map(entryView), more: rows.length > PAGE_SIZE }
 }
 
 /** Valid entries in which one of these members takes part, newest first. */

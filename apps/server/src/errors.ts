@@ -25,6 +25,12 @@ export const errorBody = (code: string, message: string, details?: Record<string
 /** Also used where somebody must not learn that a thing exists. */
 export const notFound = () => new AppError(404, 'NOT_FOUND', 'Nicht gefunden.')
 
+/** Nobody can see what is wrong with such a text, so it has a code of its own. */
+export const unreadableText = () => {
+  const message = 'Der Text braucht ein sichtbares Zeichen und darf keine unsichtbaren Steuerzeichen enthalten.'
+  return new AppError(400, 'UNREADABLE_TEXT', message)
+}
+
 export function sendNotFound(reply: FastifyReply) {
   const { statusCode, code, message } = notFound()
   return reply.status(statusCode).send(errorBody(code, message))
@@ -68,6 +74,9 @@ export function errorHandler(error: FastifyError | MoneyError, req: FastifyReque
   if (hasZodFastifySchemaValidationErrors(error)) {
     // Nothing can exist under a malformed id.
     if (error.validationContext === 'params') return sendNotFound(reply)
+    const { code, message } = unreadableText()
+    // The rule for texts names this code as its message, see validation.ts.
+    if (error.validation.every((issue) => issue.message === code)) return reply.status(400).send(errorBody(code, message))
     const fields = error.validation.map((v) => v.instancePath.slice(1) || error.validationContext)
     return reply.status(400).send(errorBody('VALIDATION_ERROR', `Ungültige Eingabe: ${fields.join(', ')}`))
   }

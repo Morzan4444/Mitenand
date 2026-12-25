@@ -1,8 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
-import { cents, description, id, split } from '../ledger/routes.js'
-import { calendarDay } from '../validation.js'
+import { cents, id, split } from '../ledger/routes.js'
+import { calendarDay, readableText } from '../validation.js'
 import { createTemplate, deleteTemplate, listTemplates, resumeTemplate, updateTemplate } from './service.js'
 
 const [equal, weights, exact] = split.options
@@ -18,7 +18,7 @@ const recurringSplit = z.discriminatedUnion('mode', [
 const rhythm = z.object({ unit: z.enum(['week', 'month', 'year']), interval: z.int().min(1).max(120) })
 
 const content = z.object({
-  description: description.min(1),
+  description: readableText.min(1),
   amount: cents,
   payerId: id,
   split: recurringSplit,
