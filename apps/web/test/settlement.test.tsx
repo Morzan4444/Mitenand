@@ -101,7 +101,7 @@ describe('gleiche Namen', () => {
   test('auch bei gleichem Datum bleiben sie verschieden, in jeder Reihenfolge gleich', () => {
     const members = [stay('1', 'Anna', '2026-03-01'), stay('2', 'Anna', '2026-03-01')]
     expect(namesOf(members)).toEqual(['Anna (seit 1. März 2026, Nr. 1)', 'Anna (seit 1. März 2026, Nr. 2)'])
-    expect(namesOf(members.toReversed())).toEqual(['Anna (seit 1. März 2026, Nr. 2)', 'Anna (seit 1. März 2026, Nr. 1)'])
+    expect(namesOf([...members].reverse())).toEqual(['Anna (seit 1. März 2026, Nr. 2)', 'Anna (seit 1. März 2026, Nr. 1)'])
   })
 
   test('ohne Zeitraum bleibt der Name, wie er ist', () => {

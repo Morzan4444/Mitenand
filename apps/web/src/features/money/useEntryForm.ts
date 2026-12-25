@@ -98,7 +98,7 @@ export function useEntryForm<Draft extends object>({ household, id, entry, read,
       // was taken back afterwards would look as if nobody had touched it.
       const first = base ? [] : [changes[0]?.before ?? current]
       const own = [...first, ...changes.filter((change) => isOwn(sent, change)).map(({ after }) => after!)]
-      const arrived = own.map((content) => findSent(sent, content)).findLast((attempt) => attempt !== undefined)
+      const arrived = own.map((content) => findSent(sent, content)).filter((attempt) => attempt !== undefined).at(-1)
       const before = arrived?.draft ?? base?.draft ?? options.toDraft(current)
       const now = options.toDraft(current)
       setDraft((mine) => mergeDraft(mine, before, now))

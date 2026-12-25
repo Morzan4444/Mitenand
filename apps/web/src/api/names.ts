@@ -11,10 +11,10 @@ export function withDistinctNames<T extends { id: string; name: string }>(
   members: T[],
   stayOf: (member: T) => Stay | undefined,
 ): T[] {
-  const byName = Map.groupBy(members, ({ name }) => name)
+  const sameName = ({ name }: T) => members.filter((other) => other.name === name)
   const describe = (member: T): string => {
     const stay = stayOf(member)
-    const others = byName.get(member.name)!.filter(({ id }) => id !== member.id)
+    const others = sameName(member).filter(({ id }) => id !== member.id)
     if (!stay || others.length === 0) return ''
     if (stay.status !== 'active' && stay.leftOn) return t('name.until', { date: formatDay(stay.leftOn) })
     // Whoever lives here is the one that everybody means by the name.
@@ -25,7 +25,7 @@ export function withDistinctNames<T extends { id: string; name: string }>(
   return members.map((member) => {
     const label = labels.get(member.id)!
     if (label === '') return member
-    const same = byName.get(member.name)!.filter(({ id }) => labels.get(id) === label).map(({ id }) => id).sort()
+    const same = sameName(member).filter(({ id }) => labels.get(id) === label).map(({ id }) => id).sort()
     const number = same.length > 1 ? `, ${t('name.number', { number: String(same.indexOf(member.id) + 1) })}` : ''
     return { ...member, name: `${member.name} (${label}${number})` }
   })
