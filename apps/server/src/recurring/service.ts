@@ -9,7 +9,7 @@ import { AppError, loggable, notFound } from '../errors.js'
 import { assertBelow } from '../households/service.js'
 import { currentHousehold, isMemberOn, lockHousehold, withHouseholdAsSystem, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { bookRecurring, lockForWriting, roomForExpenses, sorted } from '../ledger/service.js'
+import { bookRecurring, lockForWriting, roomForEntries, sorted } from '../ledger/service.js'
 
 type Template = typeof recurringExpenses.$inferSelect
 type PausedReason = NonNullable<Template['pausedReason']>
@@ -169,7 +169,10 @@ export async function deleteTemplate(tx: Tx, me: Membership, id: string, now: Da
   if (!rowCount) throw notFound()
 }
 
-/** Ends a pause and books the dates since then, or with `skipMissed` only those from today on. */
+/**
+ * Ends a pause and books the dates since then, or with `skipMissed` only those from today on. If there
+ * was no room, it leaves out the one of today as well: otherwise it could not go on today.
+ */
 export async function resumeTemplate(
   tx: Tx,
   me: Membership,
@@ -185,8 +188,9 @@ export async function resumeTemplate(
 
   const resumed = { ...paused, pausedReason: null }
   if (skipMissed) {
-    resumed.missedOn = paused.missedOn.filter((date) => date >= today)
-    resumed.lastBookedOn = latest(paused.lastBookedOn, dayBefore(today))
+    const lastSkipped = paused.pausedReason === 'ENTRY_LIMIT' ? today : dayBefore(today)
+    resumed.missedOn = paused.missedOn.filter((date) => date > lastSkipped)
+    resumed.lastBookedOn = latest(paused.lastBookedOn, lastSkipped)
   }
   assertBookable(resumed, await loadMembers(tx))
   await assertRoom(tx, resumed, today, limit)
@@ -195,18 +199,27 @@ export async function resumeTemplate(
 
 /**
  * Before the settlement of `leaving` is closed, everything due must be booked: afterwards the others
- * would pay that person's share. No limit stands in the way of settling. Needs the lock on the
- * household.
+ * would pay that person's share. The limit for expenses does not count for the dates on which they
+ * lived here, not even if it has paused the template already. Needs the lock on the household.
  */
-export async function bookBeforeClosing(tx: Tx, leaving: Membership, today: string, now: Date): Promise<void> {
+export async function bookBeforeClosing(
+  tx: Tx,
+  leaving: Membership & { leftOn: string },
+  today: string,
+  limit: number,
+  now: Date,
+): Promise<void> {
   const blocking = []
   for (let template of await loadTemplates(tx)) {
-    if (!template.pausedReason) {
-      template = await save(tx, (await bookOpenDates(tx, template, today, 0, now)).template)
-    }
-    // Whatever is still open now belongs to a paused template.
     const { id, description, payerId, split } = template
     const concerned = isForAll(split) || [payerId, ...chosenMembers(split)].includes(leaving.id)
+    const canBook = () => template.pausedReason === null || template.pausedReason === 'ENTRY_LIMIT'
+    if (concerned && canBook()) {
+      template = (await bookOpenDates(tx, template, leaving.leftOn, limit, now, 'settling')).template
+    }
+    if (canBook()) template = (await bookOpenDates(tx, template, today, limit, now)).template
+    await save(tx, template)
+    // Whatever is still open now belongs to a paused template.
     if (concerned && openDates(template, today).some((date) => isMemberOn(leaving, date))) {
       blocking.push({ id, description })
     }
@@ -219,13 +232,20 @@ export async function bookBeforeClosing(tx: Tx, leaving: Membership, today: stri
 
 /**
  * Books in order up to the first date that is not possible, and pauses there, as it does when the
- * household has `limit` entries: nothing may be left out without anybody noticing. Returns the template
+ * household has no room for more: nothing may be left out without anybody noticing. Returns the template
  * as it stands then, still to be saved. Needs the lock on the household.
  */
-async function bookOpenDates(tx: Tx, template: Template, today: string, limit: number, now: Date) {
+async function bookOpenDates(
+  tx: Tx,
+  template: Template,
+  today: string,
+  limit: number,
+  now: Date,
+  purpose: 'expense' | 'settling' = 'expense',
+) {
   const dates = openDates(template, today)
   const members = await loadMembers(tx)
-  const room = dates.length > 0 ? await roomForExpenses(tx, limit) : 0
+  const room = dates.length > 0 ? await roomForEntries(tx, limit, purpose) : 0
   let { lastBookedOn } = template
   let pausedReason: PausedReason | null = null
   const due = []
@@ -332,7 +352,7 @@ function assertBookable(template: Schedule & Pick<Template, 'payerId' | 'split'>
 /** What is due by now can be booked, at least the first date. */
 async function assertRoom(tx: Tx, template: Schedule, today: string, limit: number): Promise<void> {
   const next = nextOpenDate(template)
-  if (next && next <= today && (await roomForExpenses(tx, limit)) === 0) {
+  if (next && next <= today && (await roomForEntries(tx, limit, 'expense')) === 0) {
     throw new AppError(409, 'ENTRY_LIMIT', problemMessages.ENTRY_LIMIT)
   }
 }

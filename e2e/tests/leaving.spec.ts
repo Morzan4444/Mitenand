@@ -43,6 +43,21 @@ test('ein Auszug durch eine Admin-Person beendet alte Links und bietet einen neu
   await expect(caro.page.getByRole('heading', { name: 'WG Sonnenweg' })).toBeVisible()
 })
 
+test('auch beim eigenen Auszug erfährt eine Admin-Person, dass alle Links enden, und wer ihn eingetragen hat', async ({ page, newPerson }) => {
+  const { hid, url, anna, ben, caro, moveOut } = await flat(page, newPerson)
+  for (const { id } of [ben, caro]) await api(page.context(), 'PATCH', `/households/${hid}/members/${id}`, { role: 'admin' })
+  await page.goto(url(`/members/${anna.id}/exit`))
+  await page.getByLabel('Letzter Tag in der WG').fill(day(3))
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByText('Alle bisherigen Einladungslinks gelten nicht mehr')).toBeVisible()
+
+  await moveOut(ben, day(5))
+  await ben.page.goto(url(`/members/${ben.id}/exit`))
+  await expect(ben.page.getByText('Eine andere Admin-Person hat deinen Auszug eingetragen')).toBeVisible()
+  await expect(ben.page.getByRole('button', { name: 'Auszug zurücknehmen' })).toBeVisible()
+  await check(ben.page, 'exit-set-by-other-admin')
+})
+
 test('auch wer die Adminrolle verliert, kennt danach keinen gültigen Link', async ({ page, newPerson }) => {
   const { hid, url, ben } = await flat(page, newPerson)
   await api(page.context(), 'PATCH', `/households/${hid}/members/${ben.id}`, { role: 'admin' })

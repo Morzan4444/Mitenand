@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
+import { AppError } from '../errors.js'
 import { withHousehold } from '../households/access.js'
 import { member, status } from '../households/routes.js'
 import { cents, cursor, entry, formatCursor, id, split, transfer } from '../ledger/routes.js'
@@ -70,19 +71,25 @@ export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/members/:mid/write-off', { schema: { params, body: settling, response: booked } }, async (req, reply) => {
     const result = await withHousehold(deps, { ...req.household, admin: true }, (tx, me) =>
-      writeOff(tx, me, req.params.mid, req.body, deps.now()),
+      writeOff(tx, me, req.params.mid, req.body, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
     )
     return reply.status(result.created ? 201 : 200).send(result.entry)
   })
 
   app.post('/members/:mid/waive', { schema: { params, body: settling, response: booked } }, async (req, reply) => {
     const result = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me) =>
-      waive(tx, me, req.params.mid, req.body, deps.now()),
+      waive(tx, me, req.params.mid, req.body, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
     )
     return reply.status(result.created ? 201 : 200).send(result.entry)
   })
 
-  app.post('/members/:mid/close', { schema: { params, response: { 200: member } } }, async (req) =>
-    withHousehold(deps, { ...req.household, admin: true }, (tx) => closeSettlement(tx, req.params.mid, deps.now())),
-  )
+  app.post('/members/:mid/close', { schema: { params, response: { 200: member } } }, async (req) => {
+    const closed = await withHousehold(deps, { ...req.household, admin: true }, (tx) =>
+      closeSettlement(tx, req.params.mid, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
+    )
+    if (!closed) {
+      throw new AppError(409, 'BALANCE_NOT_ZERO', 'Die Abrechnung lässt sich erst mit Saldo 0 abschliessen.')
+    }
+    return closed
+  })
 }

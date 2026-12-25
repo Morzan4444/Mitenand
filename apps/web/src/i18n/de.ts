@@ -330,7 +330,7 @@ const de = {
   'recurring.pausedSince': 'Nicht gebucht seit dem {date}.',
   'recurring.correct': '{description} korrigieren',
   'recurring.howToResume': 'Korrigiere unten die Angaben. Danach läuft es weiter.',
-  'recurring.howToResumeLimit': 'Sobald wieder Platz ist, kannst du sie unten fortsetzen. Auslassen geht jederzeit.',
+  'recurring.howToResumeLimit': 'Sobald wieder Platz ist, kannst du sie unten fortsetzen. Auslassen geht auch ohne Platz.',
   'recurring.limit': 'Ihr habt so viele wiederkehrende Ausgaben, wie dieser Server erlaubt. Lösche zuerst eine alte.',
   'recurring.absent': '{name} wohnt nicht mehr hier und ist darum nicht mehr dabei.',
   'recurring.startOn': 'Erste Buchung am',
@@ -381,7 +381,10 @@ const de = {
     'Dein Saldo bleibt bestehen. Nach dem Auszug siehst du nur noch deine Schlussabrechnung und gleichst dort aus, was offen ist.',
   'exit.explain.other':
     'Der Saldo von {name} bleibt bestehen. Die Schlussabrechnung zeigt danach, wer wem noch wie viel zahlt.',
-  'exit.setByAdmin':
+  'exit.setByAdmin.other': 'Eine Admin-Person hat diesen Auszug eingetragen. Zurücknehmen oder verschieben können ihn nur Admins.',
+  'exit.setByAdmin.youAsAdmin':
+    'Eine andere Admin-Person hat deinen Auszug eingetragen. Als Admin kannst du ihn trotzdem ändern oder zurücknehmen.',
+  'exit.setByAdmin.you':
     'Eine Admin-Person hat deinen Auszug eingetragen. Zurücknehmen oder verschieben können ihn nur Admins. Früher ausziehen kannst du selbst eintragen.',
   'exit.leftOn': 'Letzter Tag in der WG',
   'exit.leftOnHint': 'Ausgaben bis und mit diesem Tag können weiterhin geteilt werden.',
@@ -568,7 +571,9 @@ const de = {
   'error.PAYER_LEFT': 'Am nächsten Termin wohnt die zahlende Person nicht hier. Wähle jemand anderen.',
   'error.SPLIT_INVALID': 'Am nächsten Termin wohnen nicht alle Beteiligten hier. Ändere die Aufteilung.',
   'error.ENTRY_LIMIT':
-    'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
+    'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Auch gelöschte brauchen Platz. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
+  'error.TOO_MANY_ENTRIES':
+    'Der Platz für Buchungen ist ganz aufgebraucht, auch für Zahlungen. Gelöschte Buchungen zählen mit. Die Person, die den Server betreibt, muss die Grenze erhöhen.',
   'error.ENTRY_CHANGED': 'Jemand anderes hat die Buchung inzwischen geändert.',
   'error.ENTRY_LOCKED':
     'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen. Darum geht das hier nicht mehr.',

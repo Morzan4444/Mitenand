@@ -129,18 +129,37 @@ describe('Mit der höchsten Zahl von Buchungen', () => {
     })
   })
 
-  test('hält eine pausierte Ausgabe den Abschluss auf, bis über die Termine entschieden ist', async () => {
+  test('geht niemand ohne den eigenen Anteil: beim Abschliessen wird er noch gebucht', async () => {
     const wg = await setUp()
-    const { id } = (await wg.call('POST', '/recurring', wg.template())).json()
+    // Due on Caro's last day and once more after it.
+    await wg.call('POST', '/recurring', wg.template())
     await wg.fill()
-    t.setNow(noon('2027-01-13'))
+    t.setNow(noon('2027-01-20'))
     expect(await bookDueExpenses(t)).toBe(0)
     const caro = `/members/${wg.id('Caro')}`
     await wg.call('PUT', `${caro}/exit`, { leftOn: '2027-01-12' })
-    expect(code(await wg.call('POST', `${caro}/close`))).toEqual([409, 'RECURRING_OPEN'])
-    // Leaving the dates out needs no room.
-    expect((await wg.call('POST', `/recurring/${id}/resume`, { skipMissed: true })).statusCode).toBe(200)
+    const settlement = async () => (await wg.call('GET', `${caro}/settlement`)).json()
+    expect(await settlement()).toMatchObject({ balance: -1500 })
+    // Refused, but now everybody sees what is open.
     expect(code(await wg.call('POST', `${caro}/close`))).toEqual([409, 'BALANCE_NOT_ZERO'])
+    expect(await settlement()).toMatchObject({ balance: -4500 })
+    expect((await settlement()).entries[0]).toMatchObject({ date: '2027-01-12', amount: 9000 })
+    // The date after the exit still waits for room.
+    expect(await wg.templates()).toMatchObject([{ pausedReason: 'ENTRY_LIMIT', nextDueOn: '2027-01-19' }])
+    const pay = { id: randomUUID(), payerId: wg.id('Caro'), toId: wg.id('Anna'), amount: 4500 }
+    expect((await wg.call('POST', '/payments', pay)).statusCode).toBe(201)
+    expect((await wg.call('POST', `${caro}/close`)).statusCode).toBe(200)
+    expect(await wg.count()).toBe(MAX_ENTRIES + 2)
+  })
+
+  test('lässt sich auch der Termin von heute auslassen', async () => {
+    const wg = await setUp()
+    const { id } = (await wg.call('POST', '/recurring', wg.template())).json()
+    await wg.fill()
+    t.setNow(noon('2027-01-12'))
+    expect(await bookDueExpenses(t)).toBe(0)
+    const resumed = await wg.call('POST', `/recurring/${id}/resume`, { skipMissed: true })
+    expect([resumed.statusCode, resumed.json()]).toMatchObject([200, { pausedReason: null, nextDueOn: '2027-01-19' }])
   })
 
   test('geht eine neue Vorlage nur, wenn sie nicht sofort bucht', async () => {
@@ -149,6 +168,51 @@ describe('Mit der höchsten Zahl von Buchungen', () => {
     expect(code(await wg.call('POST', '/recurring', wg.template({ startOn: TODAY })))).toEqual([409, 'ENTRY_LIMIT'])
     expect(await wg.templates()).toEqual([])
     expect((await wg.call('POST', '/recurring', wg.template())).statusCode).toBe(201)
+  })
+})
+
+describe('Gelöschte Buchungen brauchen auch Platz', () => {
+  const TOO_MANY = [409, 'TOO_MANY_ENTRIES']
+
+  /** Books and deletes until so many are stored. */
+  async function churn(count: number) {
+    const wg = await setUp()
+    for (let i = 0; i < count; i++) {
+      const { id } = (await wg.call('POST', '/expenses', wg.expense())).json()
+      expect((await wg.call('DELETE', `/entries/${id}?version=1`)).statusCode).toBe(204)
+    }
+    return wg
+  }
+
+  test('ab dem Doppelten keine Ausgabe mehr, ab dem Dreifachen auch keine Zahlung', async () => {
+    const wg = await churn(2 * MAX_ENTRIES - 1)
+    const last = wg.expense()
+    expect((await wg.call('POST', '/expenses', last)).statusCode).toBe(201)
+    expect(code(await wg.call('POST', '/expenses', wg.expense()))).toEqual(FULL)
+
+    const payment = () => ({ id: randomUUID(), payerId: wg.id('Caro'), toId: wg.id('Anna'), amount: 10 })
+    for (let i = 1; i < MAX_ENTRIES; i++) expect((await wg.call('POST', '/payments', payment())).statusCode).toBe(201)
+    const caro = `/members/${wg.id('Caro')}`
+    await wg.call('PUT', `${caro}/exit`, { leftOn: '2027-01-09' })
+    const debt = () => ({ id: randomUUID(), amount: 10, split: { mode: 'equal', memberIds: [wg.id('Ben')] } })
+    const writeOff = debt()
+    expect((await wg.call('POST', `${caro}/write-off`, writeOff)).statusCode).toBe(201)
+
+    expect(code(await wg.call('POST', `${caro}/write-off`, debt()))).toEqual(TOO_MANY)
+    expect(code(await wg.call('POST', '/payments', payment()))).toEqual(TOO_MANY)
+    expect(code(await wg.call('POST', '/expenses', wg.expense()))).toEqual(TOO_MANY)
+    // What is stored already can still be repeated and deleted.
+    expect((await wg.call('POST', `${caro}/write-off`, writeOff)).statusCode).toBe(200)
+    expect((await wg.call('DELETE', `/entries/${last.id}?version=1`)).statusCode).toBe(204)
+    expect(await wg.count()).toBe(3 * MAX_ENTRIES)
+  })
+
+  test('auch automatische Buchungen pausieren dann', async () => {
+    const wg = await churn(2 * MAX_ENTRIES)
+    await wg.call('POST', '/recurring', wg.template())
+    t.setNow(noon('2027-01-12'))
+    expect(await bookDueExpenses(t)).toBe(0)
+    expect(await wg.templates()).toMatchObject([{ pausedReason: 'ENTRY_LIMIT' }])
   })
 })
 

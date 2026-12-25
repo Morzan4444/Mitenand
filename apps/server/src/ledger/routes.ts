@@ -141,7 +141,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const result = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me, status) =>
-        reportPayment(tx, me, status, req.body, deps.now()),
+        reportPayment(tx, me, status, req.body, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
     },

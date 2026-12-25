@@ -134,6 +134,15 @@ describe('Ein Auszug, den ein Admin eingetragen hat', () => {
     expect(code(await wg.setExit('Ben', '2027-01-21', 'Ben'))).toEqual(FORBIDDEN)
   })
 
+  test('bleibt es, wenn die Person als Admin dasselbe Datum nochmals speichert', async () => {
+    const wg = await setUp()
+    await promote(wg, 'Ben')
+    await wg.setExit('Ben', EXIT)
+    expect((await wg.setExit('Ben', EXIT, 'Ben')).json()).toMatchObject({ exitSetByAdmin: true })
+    await wg.ok('PATCH', `/members/${wg.id.Ben}`, { role: 'member' })
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+  })
+
   test('den eigenen nimmt jede Person selbst zurück, auch nach einem zurückgenommenen fremden', async () => {
     const wg = await setUp()
     await wg.setExit('Ben', EXIT)

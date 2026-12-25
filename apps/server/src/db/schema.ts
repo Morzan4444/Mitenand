@@ -97,8 +97,10 @@ export const memberships = pgTable('memberships', {
   role: text('role', { enum: ['admin', 'member'] }).notNull(),
   joinedOn: date('joined_on').notNull(),
   leftOn: date('left_on'),
-  /** The user who entered the exit. */
-  exitSetBy: uuid('exit_set_by'),
+  /** An admin entered it for somebody else. */
+  exitSetByAdmin: boolean('exit_set_by_admin').notNull().default(false),
+  /** When the exit was entered or its date last changed; null also for those from before this column. */
+  exitSetAt: instant('exit_set_at'),
   closedAt: instant('closed_at'),
 })
 

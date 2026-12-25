@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { resolveSplit, suggestTransfers, type Share, type Split } from '@wg-app/money'
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { entries, entryHistory, entryShares, households, memberships, users, type EntryContent } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
@@ -17,7 +17,7 @@ import {
   type Membership,
 } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { assertBelow, listMembers } from '../households/service.js'
+import { listMembers } from '../households/service.js'
 import { deleteReceiptsOf, type StoredFile } from '../receipts/store.js'
 import { assertReadable } from '../validation.js'
 
@@ -66,13 +66,31 @@ export function createExpense(tx: Tx, input: New<ExpenseContent>, actorId: strin
   return createEntry(tx, input.id, expenseDraft(input), actorId, now, limit)
 }
 
-/** How many more expenses fit. Payments and write-offs count, but nothing ever stands in their way. */
-export async function roomForExpenses(tx: Tx, limit: number): Promise<number> {
-  return limit === 0 ? Infinity : Math.max(0, limit - (await countEntries(tx)))
+/**
+ * How many more entries fit. The limit is for valid ones and stops new expenses. Deleted ones take up
+ * space too, so there is a second one: with them, expenses end at twice the limit. What settles a debt
+ * only ends at three times the limit, so that there is always room for it after the last expense.
+ */
+export async function roomForEntries(tx: Tx, limit: number, purpose: 'expense' | 'settling'): Promise<number> {
+  if (limit === 0) return Infinity
+  const [found] = await tx
+    .select({ stored: count(), valid: sql<number>`count(*) filter (where ${entries.deletedAt} is null)`.mapWith(Number) })
+    .from(entries)
+    .where(eq(entries.householdId, currentHousehold))
+  const { stored, valid } = found!
+  return Math.max(0, purpose === 'settling' ? 3 * limit - stored : Math.min(limit - valid, 2 * limit - stored))
 }
 
-const countEntries = (tx: Tx) =>
-  tx.$count(entries, and(eq(entries.householdId, currentHousehold), isNull(entries.deletedAt)))
+async function assertRoom(tx: Tx, limit: number, kind: Draft['kind']): Promise<void> {
+  if (kind === 'expense' && (await roomForEntries(tx, limit, 'expense')) > 0) return
+  if ((await roomForEntries(tx, limit, 'settling')) === 0) {
+    const message = 'Diese WG hat die höchste Zahl von Buchungen erreicht, auch für Zahlungen. Gelöschte zählen mit.'
+    throw new AppError(409, 'TOO_MANY_ENTRIES', message)
+  }
+  if (kind === 'expense') {
+    throw new AppError(409, 'LIMIT_REACHED', 'Diese WG hat die höchste Zahl von Buchungen erreicht.')
+  }
+}
 
 /**
  * Books what a recurring expense has due, all at once, because the household is locked meanwhile.
@@ -98,28 +116,35 @@ export async function bookRecurring(
 }
 
 /** Like `createExpense`, for money that one member gave another. */
-export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string, now: Date) {
-  return createEntry(tx, input.id, paymentDraft(input), actorId, now)
+export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string, limit: number, now: Date) {
+  return createEntry(tx, input.id, paymentDraft(input), actorId, now, limit)
 }
 
 /**
  * For payments that people report themselves: whoever moved out may only do so for payments of their
  * own. `status` is the one of `me`.
  */
-export async function reportPayment(tx: Tx, me: Membership, status: MemberStatus, input: New<PaymentContent>, now: Date) {
+export async function reportPayment(
+  tx: Tx,
+  me: Membership,
+  status: MemberStatus,
+  input: New<PaymentContent>,
+  limit: number,
+  now: Date,
+) {
   if (status !== 'active') {
     const involved = await findMembers(tx, [input.payerId, input.toId])
     if (!involved.some((m) => m.userId === me.userId)) throw movedOut()
   }
-  return createPayment(tx, input, me.id, now)
+  return createPayment(tx, input, me.id, limit, now)
 }
 
 /** Like `createExpense`. Who may do it is up to the caller; the state of the member is checked here. */
-export function createWriteOff(tx: Tx, input: WriteOff, actorId: string, now: Date) {
+export function createWriteOff(tx: Tx, input: WriteOff, actorId: string, limit: number, now: Date) {
   const { id, memberId, direction, amount, split } = input
   const shares = resolveSplit(amount, split)
   const draft = { date: undefined, description: '', amount, payerId: memberId, toId: null, direction, shares }
-  return createEntry(tx, id, { ...draft, kind: 'writeOff', split: sorted(split) }, actorId, now)
+  return createEntry(tx, id, { ...draft, kind: 'writeOff', split: sorted(split) }, actorId, now, limit)
 }
 
 async function createEntry(
@@ -128,7 +153,7 @@ async function createEntry(
   { kind, ...draft }: Draft,
   actorId: string,
   now: Date,
-  limit = 0,
+  limit: number,
 ): Promise<{ entry: StoredEntry; created: boolean }> {
   const household = await lockForWriting(tx, actorId, now)
   const existing = await findEntry(tx, id)
@@ -142,7 +167,7 @@ async function createEntry(
     return { entry: existing, created: false }
   }
 
-  if (limit > 0) assertBelow(limit, await countEntries(tx), 'Diese WG hat die höchste Zahl von Buchungen erreicht.')
+  await assertRoom(tx, limit, kind)
   const today = todayIn(household.timezone, now)
   const content = { ...draft, date: draft.date ?? today }
   await assertUnlocked(tx, participants(content))

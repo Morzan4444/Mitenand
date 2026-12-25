@@ -69,7 +69,9 @@ function ExitForm({ household, members, member, isMe }: Props) {
     meta: { affects: exitKeys(household.id) },
     onSuccess: ({ status }) => {
       const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
-      return navigate(`${base}/${next}`, { replace: true, state: isMe ? null : { linksRevoked: true } })
+      // An admin knows the links, so they also end when one leaves.
+      const linksRevoked = !isMe || household.me.role === 'admin'
+      return navigate(`${base}/${next}`, { replace: true, state: linksRevoked ? { linksRevoked } : null })
     },
   })
   const withdraw = useMutation({
@@ -80,6 +82,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
 
   // Whoever has to leave may only go earlier.
   const isFixed = isMe && member.exitSetByAdmin && household.me.role !== 'admin'
+  const setBy = !member.exitSetByAdmin ? null : !isMe ? 'other' : isFixed ? 'you' : 'youAsAdmin'
 
   const staying = members.filter(
     (other) => other.id !== member.id && other.status === 'active' && (other.leftOn === null || other.leftOn > leftOn),
@@ -87,7 +90,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
   return (
     <>
       <p>{isMe ? t('exit.explain.you') : t('exit.explain.other', { name: member.name })}</p>
-      {isFixed && <p>{t('exit.setByAdmin')}</p>}
+      {setBy && <p>{t(`exit.setByAdmin.${setBy}`)}</p>}
       <Form onSubmit={() => save.mutate()}>
         <TextField
           label={t('exit.leftOn')}

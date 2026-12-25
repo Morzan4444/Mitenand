@@ -2814,7 +2814,7 @@ export interface paths {
                         /** @description Beendet in demselben Schritt auch die Pause: beides oder nichts */
                         resume?: {
                             /**
-                             * @description Ausgelassene Termine vor heute nicht nachtragen
+                             * @description Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht
                              * @default false
                              */
                             skipMissed?: boolean;
@@ -2900,7 +2900,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description Ausgelassene Termine vor heute nicht nachtragen
+                         * @description Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht
                          * @default false
                          */
                         skipMissed?: boolean;

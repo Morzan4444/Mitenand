@@ -27,7 +27,7 @@ const content = z.object({
   endOn: calendarDay.nullable().describe('Letzter möglicher Termin'),
 })
 const resume = z.object({
-  skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen'),
+  skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht'),
 })
 const template = z.object({
   id: z.uuid(),

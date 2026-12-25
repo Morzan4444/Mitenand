@@ -22,7 +22,7 @@ export async function findMember(tx: Tx, membershipId: string): Promise<Membersh
 export async function updateMember(
   tx: Tx,
   membershipId: string,
-  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn' | 'exitSetBy'>>,
+  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn' | 'exitSetByAdmin' | 'exitSetAt'>>,
   now: Date,
 ) {
   const household = await lockHousehold(tx, currentHousehold)

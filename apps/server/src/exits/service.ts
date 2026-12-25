@@ -14,7 +14,7 @@ import {
 } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember, getMember, listMemberships, membershipClosed, updateMember } from '../households/members.js'
-import { assertFreePlace, isExitSetByAdmin, revokeOpenInvites } from '../households/service.js'
+import { assertFreePlace, revokeOpenInvites } from '../households/service.js'
 import { createWriteOff, loadBalances, loadPosition, type Cursor } from '../ledger/service.js'
 import { bookBeforeClosing } from '../recurring/service.js'
 
@@ -39,12 +39,15 @@ export async function setExit(
   if (memberStatus(target, today) === 'movedOut' && leftOn >= today) {
     assertFreePlace(await listMemberships(tx), memberLimit, today)
   }
-  const byAdmin = isExitSetByAdmin(target)
+  const byAdmin = target.exitSetByAdmin
+  const isOther = me.userId !== target.userId
   if (byAdmin && me.role !== 'admin' && leftOn > target.leftOn!) throw exitSetByAdmin()
-  if (byAdmin || me.userId !== target.userId) await revokeOpenInvites(tx, target.householdId, now)
+  if (byAdmin || isOther) await revokeOpenInvites(tx, target.householdId, now)
+  // Saving the same date again decides nothing.
+  if (leftOn === target.leftOn) return updateMember(tx, target.id, { leftOn }, now)
   // Leaving earlier than an admin said does not make it the person's own decision.
-  const exitSetBy = byAdmin && me.role !== 'admin' ? target.exitSetBy : me.userId
-  return updateMember(tx, target.id, { leftOn, exitSetBy }, now)
+  const staysByAdmin = byAdmin && me.role !== 'admin'
+  return updateMember(tx, target.id, { leftOn, exitSetByAdmin: isOther || staysByAdmin, exitSetAt: now }, now)
 }
 
 export async function withdrawExit(tx: Tx, me: Membership, membershipId: string, now: Date): Promise<void> {
@@ -54,8 +57,8 @@ export async function withdrawExit(tx: Tx, me: Membership, membershipId: string,
   if (status === 'movedOut') {
     throw new AppError(409, 'ALREADY_MOVED_OUT', 'Die Person ist bereits ausgezogen.')
   }
-  if (isExitSetByAdmin(target) && me.role !== 'admin') throw exitSetByAdmin()
-  await updateMember(tx, target.id, { leftOn: null, exitSetBy: null }, now)
+  if (target.exitSetByAdmin && me.role !== 'admin') throw exitSetByAdmin()
+  await updateMember(tx, target.id, { leftOn: null, exitSetByAdmin: false, exitSetAt: null }, now)
 }
 
 const exitSetByAdmin = () =>
@@ -100,37 +103,40 @@ export interface Settling {
 }
 
 /** Spreads what somebody still owes over others. The caller must be an admin. */
-export async function writeOff(tx: Tx, me: Membership, membershipId: string, input: Settling, now: Date) {
+export async function writeOff(tx: Tx, me: Membership, membershipId: string, input: Settling, limit: number, now: Date) {
   const { id: memberId, userId } = await findMember(tx, membershipId)
   // Whoever moved back in may be an admin now, but it is still their own debt.
   if (userId === me.userId) {
     throw new AppError(403, 'OWN_DEBT', 'Die eigenen Schulden kann nur jemand anderes abschreiben.')
   }
-  return createWriteOff(tx, { ...input, memberId, direction: 'debt' }, me.id, now)
+  return createWriteOff(tx, { ...input, memberId, direction: 'debt' }, me.id, limit, now)
 }
 
 /** Gives up one's own credit in favour of others. */
-export async function waive(tx: Tx, me: Membership, membershipId: string, input: Settling, now: Date) {
+export async function waive(tx: Tx, me: Membership, membershipId: string, input: Settling, limit: number, now: Date) {
   const { id: memberId, userId } = await findMember(tx, membershipId)
   if (userId !== me.userId) {
     throw new AppError(403, 'NOT_YOUR_CREDIT', 'Auf ein Guthaben kann nur die Person selbst verzichten.')
   }
-  return createWriteOff(tx, { ...input, memberId, direction: 'credit' }, me.id, now)
+  return createWriteOff(tx, { ...input, memberId, direction: 'credit' }, me.id, limit, now)
 }
 
-/** Locks all entries with this member for good. The caller must be an admin. */
-export async function closeSettlement(tx: Tx, membershipId: string, now: Date) {
+/**
+ * Locks all entries with this member for good. The caller must be an admin. Returns null if the
+ * balance is not 0. That is no error in here, because what was still due has just been booked and has
+ * to stay: only then can everybody see what is open.
+ */
+export async function closeSettlement(tx: Tx, membershipId: string, limit: number, now: Date) {
   const { id: householdId, timezone } = await lockHousehold(tx, currentHousehold)
   const target = await findMember(tx, membershipId)
   const today = todayIn(timezone, now)
   const status = memberStatus(target, today)
   if (status === 'closed') throw membershipClosed()
   if (status === 'active') throw new AppError(409, 'NOT_MOVED_OUT', 'Die Person ist noch nicht ausgezogen.')
-  await bookBeforeClosing(tx, target, today, now)
+  // Whoever is not active and not closed has left.
+  await bookBeforeClosing(tx, { ...target, leftOn: target.leftOn! }, today, limit, now)
   const balance = (await loadBalances(tx, householdId)).get(target.id) ?? 0
-  if (balance !== 0) {
-    throw new AppError(409, 'BALANCE_NOT_ZERO', 'Die Abrechnung lässt sich erst mit Saldo 0 abschliessen.')
-  }
+  if (balance !== 0) return null
   await tx
     .update(memberships)
     .set({ closedAt: now })

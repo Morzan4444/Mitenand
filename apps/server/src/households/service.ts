@@ -90,9 +90,12 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
       throw new AppError(409, 'ALREADY_MEMBER', 'Du bist bereits Mitglied dieser WG.')
     }
     // Links from before the exit may still be known to the person. Only somebody who knows about the
-    // exit can invite them back, so the link must come from a later day.
+    // exit can invite them back, so the link must come from a later day, and from after the exit was
+    // entered: its date may lie in the past.
     const invitedOn = todayIn(household.timezone, invite.createdAt)
-    if (all.some((m) => m.userId === userId && m.leftOn !== null && invitedOn <= m.leftOn)) {
+    const isTooOld = ({ leftOn, exitSetAt }: Membership) =>
+      leftOn !== null && (invitedOn <= leftOn || (exitSetAt !== null && invite.createdAt < exitSetAt))
+    if (all.some((m) => m.userId === userId && isTooOld(m))) {
       const message = 'Die Einladung stammt aus der Zeit vor deinem Auszug. Für die Rückkehr braucht es eine neue.'
       throw new AppError(410, 'INVITE_BEFORE_EXIT', message)
     }
@@ -145,12 +148,9 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
     joinedOn: m.joinedOn,
     leftOn: m.leftOn,
     status: memberStatus(m, todayIn(timezone, now)),
-    exitSetByAdmin: isExitSetByAdmin(m),
+    exitSetByAdmin: m.exitSetByAdmin,
   }))
 }
-
-/** Only admins can enter an exit for somebody else. */
-export const isExitSetByAdmin = ({ exitSetBy, userId }: Membership) => exitSetBy !== null && exitSetBy !== userId
 
 /** Without the user ids: they would tell which memberships of somebody else belong together. */
 export async function listMembersFor(tx: Tx, me: Membership, now: Date) {

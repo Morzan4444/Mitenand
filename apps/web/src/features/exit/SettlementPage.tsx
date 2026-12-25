@@ -30,7 +30,7 @@ export function SettlementPage() {
           household={household}
           mid={mid}
           settlement={settlement}
-          notice={linksRevoked && <LinksRevoked to={`/h/${household.id}/household`} />}
+          notice={linksRevoked && household.me.status === 'active' && <LinksRevoked to={`/h/${household.id}/household`} />}
           more={<MoreButton query={query} />}
         />
       )}

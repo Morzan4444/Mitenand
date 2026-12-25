@@ -90,6 +90,17 @@ describe('Wer aus der WG entfernt wurde', () => {
     expect(await wg.accept(old, 'Ben')).toEqual(INVALID)
   })
 
+  test('auch nicht, wenn die Person ihren Auszug nachträglich mit einem früheren Datum einträgt', async () => {
+    const wg = await setUp()
+    t.setNow(noon('2027-01-07'))
+    const old = await wg.invite()
+    t.setNow(noon('2027-01-10'))
+    await wg.setExit('Ben', '2027-01-05', 'Ben')
+    expect(await wg.accept(old, 'Ben')).toEqual(TOO_OLD)
+    t.setNow(new Date('2027-01-10T12:00:01Z'))
+    expect(await wg.accept(await wg.invite(), 'Ben')).toEqual(JOINED)
+  })
+
   test('es zählt der Tag in der Zeitzone der WG', async () => {
     const wg = await setUp()
     await wg.setExit('Ben', '2027-01-12')
