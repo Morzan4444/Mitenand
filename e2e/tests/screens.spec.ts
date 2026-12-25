@@ -102,6 +102,8 @@ test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
   await check(page, 'outdated')
   await page.unroute('**/api/**')
   await page.route('**/api/v1/households', (route) => route.abort())
+  // On a device that knows nothing yet; otherwise the shopping list would open.
+  await page.evaluate(() => localStorage.clear())
   await page.goto('/')
   await expect(page.getByRole('alert')).toBeVisible()
   await check(page, 'offline')
