@@ -15,6 +15,19 @@ const cachedPaths = (page: Page) =>
     return requests.flat().map(({ url }) => new URL(url).pathname)
   })
 
+test('fremder Code im HTML läuft nicht, und der Test merkt es', async ({ page, violations }) => {
+  await page.goto('/login')
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<img src="/nichts" onerror="window.hacked = true">')
+    const script = document.createElement('script')
+    script.textContent = 'window.hacked = true'
+    document.body.append(script)
+  })
+  await expect.poll(() => violations.length).toBeGreaterThanOrEqual(2)
+  expect(await page.evaluate(() => 'hacked' in window)).toBe(false)
+  violations.length = 0
+})
+
 test('speichert nur die App-Hülle und startet damit auch ohne Verbindung', async ({ page, context }) => {
   await signUp(context, 'Anna')
   await createHousehold(context, 'WG Sonnenweg')

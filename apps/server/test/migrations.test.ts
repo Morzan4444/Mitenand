@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runMigrations } from '../src/db/client.js'
@@ -47,4 +47,25 @@ test('eine fehlerhafte Datei wird ganz zurückgerollt und nicht vermerkt', async
   await migration('0002_broken.sql', 'insert into log values (2);')
   await runMigrations(t.db, dir)
   expect(await logged()).toEqual([2])
+})
+
+test('0010 zählt die Fotos, die es schon gibt', async () => {
+  const own = await createTestApp()
+  onTestFinished(() => own.close())
+  const source = join(import.meta.dirname, '../src/db/migrations')
+  const files = (await readdir(source)).filter((name) => name < '0010')
+  for (const name of files) await cp(join(source, name), join(dir, name))
+  await own.db.$client.query('drop schema public cascade; create schema public')
+  await runMigrations(own.db, dir)
+  const client = await own.db.$client.connect()
+  // Only the photos matter here, so nothing checks for their entries.
+  await client.query(`
+    set session_replication_role = replica;
+    insert into receipts (id, household_id, entry_id, file_id, bytes, created_by, created_at)
+    select gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), bytes, gen_random_uuid(), now()
+    from unnest(array[100, 23, 2000000000, 2000000000]) as bytes`)
+  client.release(true)
+  await runMigrations(own.db)
+  const { rows } = await own.db.$client.query('select receipt_bytes from storage_usage')
+  expect(rows).toEqual([{ receipt_bytes: '4000000123' }])
 })

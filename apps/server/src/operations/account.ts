@@ -4,12 +4,13 @@ import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import { verifyPassword } from '../auth/passwords.js'
 import { requireUser } from '../auth/sessions.js'
-import { accountKey, mailKey } from '../auth/service.js'
+import { forgetThrottlesOf } from '../auth/service.js'
 import { resetThrottle, throttle } from '../auth/throttle.js'
 import type { Tx } from '../db/client.js'
 import { emailOutbox, emailTokens, households, memberships, sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { setExit } from '../exits/service.js'
+import { clearBrowserCache } from '../headers.js'
 import { inHousehold, memberStatus, type Household } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember } from '../households/members.js'
@@ -29,10 +30,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     await throttle(deps.db, `export:account:${id}`, EXPORTS, deps.now())
     const data = await exportAccount(deps, id)
     const day = data.exportedAt.toISOString().slice(0, 10)
-    reply.headers({
-      'content-disposition': `attachment; filename="wg-app-export-${day}.json"`,
-      'cache-control': 'no-store',
-    })
+    reply.header('content-disposition', `attachment; filename="wg-app-export-${day}.json"`)
     return data
   })
 
@@ -48,6 +46,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
       const { id } = await requireUser(req)
       await deleteAccount(deps, id, req.body.password)
       req.setSessionCookie(null)
+      clearBrowserCache(reply)
       return reply.status(204).send()
     },
   )
@@ -92,7 +91,7 @@ async function deleteAccount(deps: AppDeps, userId: string, password: string): P
     await tx.delete(emailOutbox).where(and(eq(emailOutbox.to, email), isNull(emailOutbox.sentAt)))
     // Mails that went out still count for the daily limit.
     await tx.update(emailOutbox).set({ to: '', lastError: null }).where(eq(emailOutbox.to, email))
-    for (const key of [accountKey(email), mailKey(email)]) await resetThrottle(tx, key)
+    await forgetThrottlesOf(tx, email)
     await tx
       .update(users)
       .set({ name: 'Ehemaliges Mitglied', email: null, passwordHash: null, emailVerifiedAt: null, deletedAt: now() })

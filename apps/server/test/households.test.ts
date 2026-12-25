@@ -395,7 +395,12 @@ describe('Grenzen', () => {
   })
 
   test('0 schaltet die Grenzen aus', async () => {
-    const off = { LIMIT_MEMBERS: 0, LIMIT_HOUSEHOLDS_PER_USER: 0, LIMIT_HOUSEHOLDS_TOTAL: 0 }
+    const off = {
+      LIMIT_MEMBERS: 0,
+      LIMIT_HOUSEHOLDS_PER_USER: 0,
+      LIMIT_HOUSEHOLDS_TOTAL: 0,
+      LIMIT_HOUSEHOLD_CREATIONS_PER_DAY: 0,
+    }
     const own = await appWith({ env: off })
     await createHousehold(own.app, Array.from({ length: 16 }, (_, i) => `P${i}`))
     const { headers } = await createUser(own.app, 'Anna')

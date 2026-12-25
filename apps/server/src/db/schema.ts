@@ -43,13 +43,16 @@ export const emailOutbox = pgTable('email_outbox', {
   to: text('to').notNull(),
   subject: text('subject').notNull(),
   text: text('text'),
-  priority: text('priority', { enum: ['account', 'notice'] }).notNull(),
+  /** In the order of sending: for confirmed accounts, for registrations, and everything else. */
+  priority: text('priority', { enum: ['confirmed', 'account', 'notice'] }).notNull(),
   createdAt: instant('created_at').notNull().defaultNow(),
   attempts: integer('attempts').notNull().default(0),
   lockedUntil: instant('locked_until'),
   nextAttemptAt: instant('next_attempt_at'),
   lastError: text('last_error'),
   sentAt: instant('sent_at'),
+  /** Of the link in the mail. */
+  expiresAt: instant('expires_at'),
   inactivityWarningId: uuid('inactivity_warning_id'),
 })
 

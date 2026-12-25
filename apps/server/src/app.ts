@@ -8,6 +8,7 @@ import { registerSessionCookie } from './auth/sessions.js'
 import type { Config } from './config.js'
 import type { Db } from './db/client.js'
 import { AppError, errorHandler, sendNotFound } from './errors.js'
+import { registerHeaders, setHeaders } from './headers.js'
 import { loggerOptions } from './logging.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
@@ -15,6 +16,7 @@ import { registerOpenApi } from './openapi.js'
 import { accountRoutes } from './operations/account.js'
 import { operatorRoutes } from './operations/operator.js'
 import { registerRequestLimit } from './operations/request-limit.js'
+import { registerSlots } from './operations/slots.js'
 
 export interface AppDeps {
   config: Config
@@ -43,6 +45,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
     trustProxy: (_address: string, hop: number) => hop < config.TRUST_PROXY,
     // Undecodable addresses and overlong ids, for which Fastify would answer in its own format.
     frameworkErrors: (_error, _req, reply) => {
+      setHeaders(config, reply)
       sendNotFound(reply)
     },
   })
@@ -50,6 +53,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   app.setValidatorCompiler(validatorCompiler)
   app.setSerializerCompiler(serializerCompiler)
   app.setErrorHandler(errorHandler)
+  registerHeaders(app)
   if (onRoute) app.addHook('onRoute', onRoute)
   app.setNotFoundHandler((_req, reply) => sendNotFound(reply))
 
@@ -70,6 +74,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   await app.register(cookie)
   registerSessionCookie(app)
   registerRequestLimit(app)
+  registerSlots(app)
   await app.register(authRoutes, { prefix: '/api/v1' })
   await app.register(accountRoutes, { prefix: '/api/v1' })
   await app.register(operatorRoutes, { prefix: '/api/v1' })

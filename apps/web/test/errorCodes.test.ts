@@ -9,7 +9,7 @@ const sources = import.meta.glob<string>(['../../server/src/**/*.ts', '../../../
 /** In capitals between quotes, but no code of an error. */
 const NO_CODES = [
   ...['CHF', 'EUR', 'USD', 'GBP'],
-  ...['GET', 'HEAD', 'OPTIONS', 'SIGINT', 'SIGTERM', 'ENOENT', 'NFKC'],
+  ...['GET', 'HEAD', 'OPTIONS', 'SIGINT', 'SIGTERM', 'ENOENT', 'NFKC', 'UTC'],
   ...['MAIL_FROM', 'PUBLIC_URL', 'SMTP_URL'],
 ]
 /** The general text says everything there is to say, or the server never sends them. */
