@@ -27,6 +27,8 @@ export async function addReceipt(
   actor: Actor,
   target: Target,
   receive: (path: string) => Promise<void>,
+  /** Wraps the slow part, which does not need the database. */
+  aside: <T>(fn: () => Promise<T>) => Promise<T>,
 ): Promise<{ receipt: Receipt; created: boolean }> {
   // Everything that can be refused is refused before the upload is read.
   const { existing, householdId } = await withHousehold(deps, actor, async (tx, me) => {
@@ -40,10 +42,12 @@ export async function addReceipt(
   if (existing) return { receipt: existing, created: false }
 
   const photo = await limitUploads(actor.userId, () =>
-    withTemporaryFile(deps, householdId, async (path) => {
-      await receive(path)
-      return convertImage(path, actor.userId)
-    }),
+    aside(() =>
+      withTemporaryFile(deps, householdId, async (path) => {
+        await receive(path)
+        return convertImage(path, actor.userId)
+      }),
+    ),
   )
   const file = await writePhoto(deps, householdId, photo)
   try {

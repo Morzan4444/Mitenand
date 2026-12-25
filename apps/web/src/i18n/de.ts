@@ -391,7 +391,7 @@ const de = {
   'exit.leftOnHintMovedOut': 'War das Datum falsch? Mit einem Tag ab heute gilt die Person wieder als hier wohnhaft.',
   'exit.last.title': 'Danach wohnt niemand mehr hier.',
   'exit.last.text':
-    'Nach diesem Tag kann niemand mehr Abrechnungen abschliessen, Schulden abschreiben oder Leute einladen. Erledige das vorher.',
+    'Nach diesem Tag kann niemand mehr Abrechnungen abschliessen, Schulden abschreiben oder Leute einladen. Erledige das vorher. Eine WG, in der nie etwas gebucht wurde, wird dann gelöscht.',
   'exit.lastAdmin.you':
     'Du bist die letzte Admin-Person. Mach zuerst jemand anderen zum Admin, der länger bleibt, und trag dann deinen Auszug ein.',
   'exit.lastAdmin.other':
@@ -517,6 +517,7 @@ const de = {
     'E-Mail oder Passwort stimmt nicht. Hast du dein Konto neu erstellt? Dann öffne zuerst den Link in der E-Mail.',
   'error.INVALID_TOKEN': 'Dieser Link ist abgelaufen oder wurde schon benutzt.',
   'error.TOO_MANY_REQUESTS': 'Das war zu viel auf einmal. Bitte warte eine Weile und versuche es dann nochmals.',
+  'error.REGISTRATIONS_PAUSED': 'Heute haben sich schon zu viele neu registriert. Versuche es bitte morgen nochmals.',
   'error.REGISTRATION_DISABLED': 'Hier kannst du nur mit einer gültigen Einladung ein Konto erstellen.',
   'error.UNAUTHENTICATED': 'Bitte melde dich neu an.',
   'error.FOREIGN_ORIGIN':
@@ -583,6 +584,7 @@ const de = {
   'error.NOT_ALLOWED': 'Löschen können ein Foto nur Admins und wer es hochgeladen hat.',
   'error.NOT_AN_EXPENSE': 'Fotos gibt es nur bei Ausgaben.',
   'error.TOO_MANY_RECEIPTS': 'Mehr als 10 Fotos pro Ausgabe gehen nicht.',
+  'error.SERVER_BUSY': 'Der Server ist gerade ausgelastet. Versuche es gleich nochmals.',
   'error.SERVER_STORAGE_FULL': 'Auf diesem Server ist kein Platz mehr für Fotos.',
   'error.FILE_MISSING': 'Das Foto ist nicht angekommen. Versuche es nochmals.',
   'error.UNSUPPORTED_IMAGE': 'Das lässt sich nicht als Foto lesen. Möglich sind JPEG, PNG oder WebP.',
@@ -608,7 +610,10 @@ export const formatMoney = (cents: number, currency: string) => formatAmount(cen
 
 const number = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 1 })
 export const formatNumber = (value: number) => number.format(value).replaceAll("'", '’')
-export const formatBytes = (bytes: number) => `${formatNumber(bytes / 1024 / 1024)}\u00a0MB`
+export function formatBytes(bytes: number): string {
+  const megabytes = bytes / 1024 / 1024
+  return megabytes < 1024 ? `${formatNumber(megabytes)}\u00a0MB` : `${formatNumber(megabytes / 1024)}\u00a0GB`
+}
 
 export const hasErrorText = (code: string) => Object.hasOwn(de, `error.${code}`)
 

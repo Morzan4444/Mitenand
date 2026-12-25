@@ -1,0 +1,104 @@
+# The app and its database on one server. Settings come from the file .env, see .env.example.
+name: mitenand
+
+services:
+  app:
+    # The published image, or with compose.build.yaml the one built from this folder.
+    # Without either, the name of an image that never exists says what is missing.
+    image: ${APP_IMAGE:-localhost/set-app_image-or-compose_file-in-env-file}
+    # Not "unless-stopped": after a reboot, common versions of Podman only start "always".
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://wgapp:${POSTGRES_PASSWORD:?is missing in the file .env}@db:5432/wgapp
+      PUBLIC_URL: ${PUBLIC_URL:?is missing in the file .env}
+      SMTP_URL: ${SMTP_URL:?is missing in the file .env}
+      MAIL_FROM: ${MAIL_FROM:?is missing in the file .env}
+      # An empty value means the default of the app.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      REGISTRATION_ENABLED: ${REGISTRATION_ENABLED:-}
+      OPERATOR_EMAILS: ${OPERATOR_EMAILS:-}
+      LIMIT_RECEIPT_MB_PER_HOUSEHOLD: ${LIMIT_RECEIPT_MB_PER_HOUSEHOLD:-}
+      LIMIT_RECEIPT_GB_TOTAL: ${LIMIT_RECEIPT_GB_TOTAL:-}
+      LIMIT_MEMBERS: ${LIMIT_MEMBERS:-}
+      LIMIT_HOUSEHOLDS_PER_USER: ${LIMIT_HOUSEHOLDS_PER_USER:-}
+      LIMIT_HOUSEHOLDS_TOTAL: ${LIMIT_HOUSEHOLDS_TOTAL:-}
+      LIMIT_EMAILS_PER_DAY: ${LIMIT_EMAILS_PER_DAY:-}
+      LIMIT_REQUESTS_PER_MINUTE: ${LIMIT_REQUESTS_PER_MINUTE:-}
+    ports:
+      # Only for the reverse proxy on the same server, which adds HTTPS.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    networks:
+      - default
+      - database
+    volumes:
+      - uploads:/data/uploads
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    # Equal values: no swap.
+    mem_limit: 1g
+    memswap_limit: 1g
+    # The same as in the Dockerfile. Images built with Podman may lack it.
+    healthcheck:
+      test: ["CMD", "node", "--eval", "fetch('http://127.0.0.1:3000/healthz').then((res) => process.exit(res.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      start_interval: 2s
+    logging: &logging
+      options:
+        max-size: 10m
+
+  db:
+    # Stay on the same Debian release: another one may sort texts differently and damage indexes.
+    image: docker.io/library/postgres:17-trixie
+    restart: always
+    environment:
+      POSTGRES_DB: wgapp
+      # For the user of the app, see database/create-user.sh.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing in the file .env}
+    # No ports, and no way out: only the app can reach the database.
+    networks:
+      - database
+    volumes:
+      - db:/var/lib/postgresql/data
+      # z: readable with SELinux as well.
+      - ./database/create-user.sh:/docker-entrypoint-initdb.d/create-user.sh:ro,z
+    # What the start script needs to prepare the volume and to change to the user "postgres".
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    memswap_limit: 512m
+    security_opt:
+      - no-new-privileges
+    healthcheck:
+      # Over TCP: during its first start, PostgreSQL only listens on its socket.
+      # Signs in as the user of the app, to notice if it could not be created.
+      test: ["CMD", "psql", "--host", "127.0.0.1", "--username", "wgapp", "--dbname", "wgapp", "--command", "select 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging: *logging
+
+networks:
+  default:
+  database:
+    internal: true
+
+volumes:
+  db:
+  uploads:

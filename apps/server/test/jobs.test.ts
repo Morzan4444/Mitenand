@@ -95,7 +95,7 @@ test('Mails warten höchstens 5 Sekunden', () => {
   expect(mails).toMatchObject({ tickMs: 5000, jobs: [{ everyMs: 0 }] })
 })
 
-test.each(['removeOrphanedFiles', 'cleanUpInactive'])('%s läuft täglich', (name) => {
+test.each(['removeOrphanedFiles', 'cleanUpInactive', 'deleteUnusedHouseholds', 'recountStorage'])('%s läuft täglich', (name) => {
   const all = RUNNERS.flatMap((runner) => runner.jobs)
   expect(all).toContainEqual(expect.objectContaining({ name, everyMs: 24 * 60 * MINUTE }))
 })

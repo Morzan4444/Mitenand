@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { unauthenticated } from '../auth/sessions.js'
+import { throttle } from '../auth/throttle.js'
 import { createToken } from '../auth/tokens.js'
 import type { Tx } from '../db/client.js'
 import { LOCKS } from '../db/locks.js'
@@ -9,7 +10,8 @@ import { AppError, notFound } from '../errors.js'
 import { currentMembership, lockHousehold, memberStatus, type Household, type Membership } from './access.js'
 import { todayIn } from './dates.js'
 
-const INVITE_LIFETIME = 7 * 24 * 60 * 60 * 1000
+const DAY = 24 * 60 * 60 * 1000
+const INVITE_LIFETIME = 7 * DAY
 /** Enough for every day; a single one serves any number of people. */
 const MAX_OPEN_INVITES = 10
 
@@ -40,6 +42,9 @@ export async function createHousehold({ config, db, now }: AppDeps, userId: stri
       const message = 'Auf diesem Server können zurzeit keine weiteren WGs erstellt werden.'
       assertBelow(config.LIMIT_HOUSEHOLDS_TOTAL, await tx.$count(households), message)
     }
+    const max = config.LIMIT_HOUSEHOLD_CREATIONS_PER_DAY
+    // Last, and undone together with the rest, so that only households that really came about count.
+    if (max > 0) await throttle(tx, `household:created:${userId}`, { max, windowMs: DAY }, time)
     const [household] = await tx
       .insert(households)
       .values({ ...settings, lastActivityAt: time })

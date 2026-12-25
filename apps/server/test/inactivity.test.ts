@@ -188,6 +188,22 @@ describe('Inaktive WG', () => {
     expect(await run('2028-10-26')).toHaveLength(1)
   })
 
+  test('wartet schon ein ganzer Tag an Mails, kommt keine Warnung dazu; sie folgt später', async () => {
+    const wg = await setUp(['Anna'])
+    t.config.LIMIT_EMAILS_PER_DAY = 2
+    onTestFinished(() => void (t.config.LIMIT_EMAILS_PER_DAY = 0))
+    const mail = { to: 'x@example.com', subject: 'x', text: 'x', priority: 'notice' as const }
+    await t.db.insert(emailOutbox).values([mail, mail])
+    t.setNow(at(FIRST))
+    await cleanUpInactive(t)
+    const toAnna = eq(emailOutbox.to, await wg.emailOf('Anna'))
+    expect(await t.db.$count(emailOutbox, toAnna)).toBe(0)
+    await t.db.delete(emailOutbox)
+    await cleanUpInactive(t)
+    expect(await t.db.$count(emailOutbox, toAnna)).toBe(1)
+    expect(await wg.exists()).toBe(true)
+  })
+
   test('nach langem Ausfall des Servers kommt zuerst eine Warnung, dann 14 Tage Frist ab dem Versand', async () => {
     const wg = await setUp(['Anna'])
     await run(FIRST)

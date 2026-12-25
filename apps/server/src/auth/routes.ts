@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
+import { clearBrowserCache } from '../headers.js'
 import { displayName } from '../validation.js'
 import { login, register, renameUser, requestReset, resetPassword, verifyEmail } from './service.js'
 import { endSession, requireUser } from './sessions.js'
@@ -60,6 +61,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
     { schema: { response: { 204: empty.describe('Abgemeldet') } } },
     async (req, reply) => {
       await endSession(req)
+      clearBrowserCache(reply)
       return reply.status(204).send()
     },
   )

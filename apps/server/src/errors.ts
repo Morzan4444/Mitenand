@@ -55,6 +55,16 @@ export function loggable(error: unknown): unknown {
   return error
 }
 
+/** Timeout of a lock or of a statement, and deadlock. PostgreSQL then undoes the whole transaction. */
+const BUSY_CODES = ['55P03', '57014', '40P01']
+
+/** The database had no time for the request, which can simply be repeated. */
+function isBusy(error: Error): boolean {
+  const { code, message } = ((error instanceof DrizzleQueryError && error.cause) || error) as Partial<pg.DatabaseError>
+  // The pool has no code for "no connection became free in time".
+  return BUSY_CODES.includes(code ?? '') || message === 'timeout exceeded when trying to connect'
+}
+
 // Errors raised by Fastify and its plugins before a handler runs.
 const clientErrors: Record<number, [code: string, message: string]> = {
   413: ['PAYLOAD_TOO_LARGE', 'Die Anfrage ist zu gross.'],
@@ -84,6 +94,11 @@ export function errorHandler(error: FastifyError | MoneyError, req: FastifyReque
   if (status && status >= 400 && status < 500) {
     const [code, message] = clientErrors[status] ?? ['BAD_REQUEST', 'Ungültige Anfrage.']
     return reply.status(status).send(errorBody(code, message))
+  }
+  if (isBusy(error)) {
+    req.log.warn(loggable(error))
+    const message = 'Der Server ist gerade ausgelastet. Bitte gleich nochmals versuchen.'
+    return reply.status(503).header('retry-after', 2).send(errorBody('SERVER_BUSY', message))
   }
   req.log.error(loggable(error))
   return reply.status(500).send(errorBody('INTERNAL_ERROR', 'Ein unerwarteter Fehler ist aufgetreten.'))

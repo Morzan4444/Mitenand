@@ -34,7 +34,8 @@ export const receiptRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const target = { id: req.query.id, entryId: req.params.id }
       try {
-        const result = await addReceipt(deps, req.household, target, (path) => receiveFile(reply, path))
+        const receive = (path: string) => receiveFile(reply, path)
+        const result = await addReceipt(deps, req.household, target, receive, req.outsideOfSlot)
         return reply.status(result.created ? 201 : 200).send(result.receipt)
       } catch (error) {
         // Server errors are logged by the error handler.
@@ -46,9 +47,21 @@ export const receiptRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.get(
     '/receipts/:rid',
-    { schema: { params: ofReceipt, response: { 200: z.custom<ReadStream>().describe('Das Foto als WebP') } } },
+    {
+      schema: {
+        params: ofReceipt,
+        response: {
+          200: z.custom<ReadStream>().describe('Das Foto als WebP'),
+          304: z.undefined().describe('Unverändert, siehe If-None-Match'),
+        },
+      },
+    },
     async (req, reply) => {
       const found = await withHousehold(deps, req.household, (tx) => getReceipt(tx, req.params.rid))
+      // The browser of a member may keep the photo, but has to ask every time whether it may still show it.
+      const etag = `"${found.fileId}"`
+      const caching = { etag, 'cache-control': 'private, no-cache' }
+      if (req.headers['if-none-match']?.includes(etag)) return reply.headers(caching).status(304).send()
       const photo = await readPhoto(deps, found)
       if (!photo) {
         req.log.error({ fileId: found.fileId }, 'The file of a receipt is missing')
@@ -56,11 +69,9 @@ export const receiptRoutes: FastifyPluginAsyncZod = async (app) => {
       }
       return reply
         .headers({
+          ...caching,
           'content-type': 'image/webp',
           'content-length': found.bytes,
-          // The photo behind an id never changes. Only the browser of the member may keep it.
-          'cache-control': 'private, max-age=2592000, immutable',
-          'x-content-type-options': 'nosniff',
           'content-disposition': 'inline',
         })
         .send(photo)

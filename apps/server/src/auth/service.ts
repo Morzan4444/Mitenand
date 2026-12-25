@@ -1,22 +1,34 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
-import type { Tx } from '../db/client.js'
+import type { Config } from '../config.js'
+import type { Db, Tx } from '../db/client.js'
 import { emailTokens, invites, memberships, operatorWarnings, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { isValidInvite } from '../households/service.js'
-import { cleanUpOutbox, enqueueMail } from '../mail/outbox.js'
+import { cleanUpOutbox, enqueueMail, isQueueFull } from '../mail/outbox.js'
 import { alreadyRegisteredMail, resetMail, verificationMail } from './mails.js'
 import { hashPassword, verifyPassword } from './passwords.js'
 import { createSession, publicUser, unauthenticated, type User } from './sessions.js'
-import { ipKey, resetThrottle, throttle } from './throttle.js'
+import {
+  countAttempt,
+  forgetAttempt,
+  ipKey,
+  networksOf,
+  resetThrottle,
+  resetThrottles,
+  throttle,
+} from './throttle.js'
 import { createToken, hashToken } from './tokens.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-const LOGINS_PER_ACCOUNT = { max: 10, windowMs: 15 * MINUTE }
+/** For each network, so that nobody can lock somebody else out by trying wrong passwords. */
+const LOGINS_PER_ACCOUNT_AND_NETWORK = { max: 10, windowMs: 15 * MINUTE }
+/** Against guesses from many networks. */
+const LOGINS_PER_ACCOUNT = { max: 100, windowMs: 15 * MINUTE }
 const LOGINS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
 const VERIFICATIONS_PER_TOKEN = { max: 10, windowMs: 15 * MINUTE }
 const VERIFICATIONS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
@@ -24,6 +36,8 @@ const MAILS_PER_ADDRESS = { max: 5, windowMs: HOUR }
 const MAILS_PER_IP = { max: 20, windowMs: HOUR }
 /** What one IP address may use of the daily limit for all mails. */
 const IP_SHARE = 0.2
+/** What all registrations together may use of it, however many addresses they come from. */
+const REGISTRATION_SHARE = 0.5
 
 const TOKEN_LIFETIME = { verify: 24 * HOUR, reset: HOUR }
 
@@ -34,8 +48,18 @@ const OPERATOR_WARNINGS_KEPT = 30 * DAY
 /** Longer than the work takes for a known address, so that the duration does not reveal one. */
 const MIN_DURATION = 150
 
-export const accountKey = (email: string) => `login:account:${email}`
-export const mailKey = (email: string) => `mail:address:${email}`
+/** Followed by the network, or by "all". */
+const accountKey = (email: string) => `login:account:${email}:`
+const mailKey = (email: string) => `mail:address:${email}`
+
+/** The counters contain the address of an account that is about to be deleted. */
+export async function forgetThrottlesOf(tx: Tx, email: string): Promise<void> {
+  await resetThrottles(tx, accountKey(email))
+  await resetThrottle(tx, mailKey(email))
+}
+
+/** Stands in for a name that somebody else may have chosen. */
+const NEUTRAL_NAME = 'Ohne Namen'
 
 interface Registration {
   email: string
@@ -49,7 +73,8 @@ export async function register(deps: AppDeps, input: Registration, ip: string): 
   // The address of the client first, so that nobody can try out invite codes without limit.
   await throttleMailsOfIp(deps, ip)
   await assertMayRegister(deps, input.inviteCode)
-  await throttleMailsTo(deps, input.email)
+  await throttle(db, mailKey(input.email), MAILS_PER_ADDRESS, now())
+  await throttleRegistrations(deps)
   await withMinDuration(async () => {
     const { email, name } = input
     const passwordHash = await hashPassword(input.password)
@@ -62,14 +87,17 @@ export async function register(deps: AppDeps, input: Registration, ip: string): 
         .returning({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
       if (!user) throw new Error('user was not created')
       if (user.emailVerifiedAt) {
-        await enqueueMail(tx, { to: email, ...alreadyRegisteredMail(config), priority: 'account' })
+        // Anybody can cause this one, so it has no precedence. It is as outdated as a link after a day.
+        const expiresAt = new Date(now().getTime() + TOKEN_LIFETIME.verify)
+        await enqueueMail(tx, { to: email, ...alreadyRegisteredMail(config), priority: 'account', expiresAt })
         return
       }
       await tx.update(users).set({ name, passwordHash }).where(eq(users.id, user.id))
       // The link carries the data of this registration: if somebody else registers the same address,
       // the owner still activates what they entered themselves.
-      const token = await createEmailToken(tx, user.id, 'verify', now(), { name, passwordHash })
-      await enqueueMail(tx, { to: email, ...verificationMail(config, token, input.inviteCode), priority: 'account' })
+      const { token, expiresAt } = await createEmailToken(tx, user.id, 'verify', now(), { name, passwordHash })
+      const mail = verificationMail(config, token, input.inviteCode)
+      await enqueueMail(tx, { to: email, ...mail, priority: 'account', expiresAt })
     })
   })
 }
@@ -119,7 +147,9 @@ export async function login(
 ): Promise<{ user: User; session: string }> {
   // The address first: a blocked client must not use up the attempts of an account.
   await throttle(db, `login:ip:${ipKey(ip)}`, LOGINS_PER_IP, now())
-  await throttle(db, accountKey(email), LOGINS_PER_ACCOUNT, now())
+  const [ofNetwork, ofAll] = [`${accountKey(email)}${ipKey(ip)}`, `${accountKey(email)}all`]
+  await throttle(db, ofNetwork, LOGINS_PER_ACCOUNT_AND_NETWORK, now())
+  await throttle(db, ofAll, LOGINS_PER_ACCOUNT, now())
 
   const [found] = await db.select().from(users).where(eq(users.email, email))
   const matches = await verifyPassword(found?.passwordHash ?? undefined, password)
@@ -136,7 +166,9 @@ export async function login(
       .where(and(eq(users.id, found.id), eq(users.passwordHash, passwordHash)))
       .for('share')
     if (!user) throw invalidCredentials()
-    await resetThrottle(tx, accountKey(email))
+    await resetThrottle(tx, ofNetwork)
+    // Only this attempt: whoever is guessing elsewhere must not start again from zero.
+    await forgetAttempt(tx, ofAll)
     return { user, session: await createSession(tx, user.id, now()) }
   })
 }
@@ -151,16 +183,27 @@ const invalidCredentials = () =>
 export async function requestReset(deps: AppDeps, email: string, ip: string): Promise<void> {
   const { config, db, now } = deps
   await throttleMailsOfIp(deps, ip)
-  await throttleMailsTo(deps, email)
-  await withMinDuration(() =>
-    db.transaction(async (tx) => {
+  await withMinDuration(async () => {
+    // Without an error: a stranger may have asked for these mails, and their links work as well.
+    if (!(await countAttempt(db, mailKey(email), MAILS_PER_ADDRESS, now()))) return
+    await db.transaction(async (tx) => {
       // Locked, so that the account cannot be deleted before the token refers to it.
-      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).for('key share')
+      const [user] = await tx
+        .select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
+        .from(users)
+        .where(eq(users.email, email))
+        .for('key share')
       if (!user) return
-      const token = await createEmailToken(tx, user.id, 'reset', now())
-      await enqueueMail(tx, { to: email, ...resetMail(config, token), priority: 'account' })
-    }),
-  )
+      const priority = user.emailVerifiedAt ? 'confirmed' : 'account'
+      // It would not go out today, and by tomorrow the link has expired.
+      const mayGoOut = user.emailVerifiedAt
+        ? !(await isQueueFull(tx, config, priority))
+        : await countUnconfirmed(tx, config, now())
+      if (!mayGoOut) return
+      const { token, expiresAt } = await createEmailToken(tx, user.id, 'reset', now())
+      await enqueueMail(tx, { to: email, ...resetMail(config, token), priority, expiresAt })
+    })
+  })
 }
 
 /** Sets a new password and ends all sessions. The link also proves that the address is right. */
@@ -174,12 +217,11 @@ export async function resetPassword(
   const passwordHash = await hashPassword(password)
   await db.transaction(async (tx) => {
     const { userId, email, emailVerifiedAt } = await consumeToken(tx, token, 'reset', now())
-    await tx
-      .update(users)
-      .set({ passwordHash, emailVerifiedAt: emailVerifiedAt ?? now() })
-      .where(eq(users.id, userId))
+    // Until the address is confirmed, anybody may have registered it and chosen the name.
+    const confirmed = emailVerifiedAt ? {} : { emailVerifiedAt: now(), name: NEUTRAL_NAME }
+    await tx.update(users).set({ passwordHash, ...confirmed }).where(eq(users.id, userId))
     await tx.delete(sessions).where(eq(sessions.userId, userId))
-    await resetThrottle(tx, accountKey(email))
+    await resetThrottles(tx, accountKey(email))
   })
 }
 
@@ -225,17 +267,30 @@ async function deleteUnconfirmed({ db, now }: Pick<AppDeps, 'db' | 'now'>): Prom
 }
 
 async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Promise<void> {
-  const key = ipKey(ip)
-  await throttle(db, `mail:ip:${key}`, MAILS_PER_IP, now())
   const limit = config.LIMIT_EMAILS_PER_DAY
-  if (limit === 0) return
-  // At least a few, so that a small limit does not lock out a whole household.
-  const max = Math.max(MAILS_PER_ADDRESS.max, Math.floor(limit * IP_SHARE))
-  await throttle(db, `mail:ip-day:${key}`, { max, windowMs: DAY }, now())
+  for (const { key, share } of networksOf(ip)) {
+    await throttle(db, `mail:ip:${key}`, { ...MAILS_PER_IP, max: MAILS_PER_IP.max * share }, now())
+    if (limit === 0) continue
+    // At least a few, so that a small limit does not lock out a whole household.
+    const max = Math.max(MAILS_PER_ADDRESS.max, Math.floor(limit * IP_SHARE)) * share
+    await throttle(db, `mail:ip-day:${key}`, { max, windowMs: DAY }, now())
+  }
 }
 
-async function throttleMailsTo({ db, now }: AppDeps, email: string): Promise<void> {
-  await throttle(db, mailKey(email), MAILS_PER_ADDRESS, now())
+/** Asked before looking for an account, so that the answer says nothing about it. */
+async function throttleRegistrations({ config, db, now }: AppDeps): Promise<void> {
+  if (await countUnconfirmed(db, config, now())) return
+  const message = 'Heute sind keine weiteren Registrierungen möglich. Bitte morgen erneut versuchen.'
+  throw new AppError(429, 'REGISTRATIONS_PAUSED', message)
+}
+
+/** Counts a mail to somebody without a confirmed account, or returns false if these have used up their share. */
+async function countUnconfirmed(db: Db | Tx, config: Config, now: Date): Promise<boolean> {
+  const limit = config.LIMIT_EMAILS_PER_DAY
+  if (limit === 0) return true
+  if (await isQueueFull(db, config, 'account')) return false
+  const max = Math.ceil(limit * REGISTRATION_SHARE)
+  return countAttempt(db, 'mail:registrations', { max, windowMs: DAY }, now)
 }
 
 async function withMinDuration(work: () => Promise<void>): Promise<void> {
@@ -248,11 +303,11 @@ async function createEmailToken(
   purpose: 'verify' | 'reset',
   now: Date,
   registration?: { name: string; passwordHash: string },
-): Promise<string> {
+): Promise<{ token: string; expiresAt: Date }> {
   const token = createToken()
   const expiresAt = new Date(now.getTime() + TOKEN_LIFETIME[purpose])
   await tx.insert(emailTokens).values({ tokenHash: hashToken(token), userId, purpose, expiresAt, ...registration })
-  return token
+  return { token, expiresAt }
 }
 
 const validToken = (token: string, purpose: 'verify' | 'reset', now: Date) =>

@@ -1,8 +1,9 @@
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, isNotNull } from 'drizzle-orm'
 import { ipKey } from '../src/auth/throttle.js'
 import { deleteExpired } from '../src/auth/service.js'
 import { loadConfig } from '../src/config.js'
 import { emailOutbox, emailTokens, invites, sessions, throttles, users } from '../src/db/schema.js'
+import { sendPendingMails, type Mail } from '../src/mail/outbox.js'
 import { createHousehold, createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -48,8 +49,8 @@ async function latestLink(email: string) {
 }
 const latestToken = async (email: string) => (await latestLink(email)).params.get('token')!
 
-const sessionCookie = (res: Awaited<ReturnType<typeof post>>) => {
-  const cookie = res.cookies.find((c) => c.name === 'wg_session')
+const sessionCookie = (res: Awaited<ReturnType<typeof post>>, name = 'wg_session') => {
+  const cookie = res.cookies.find((c) => c.name === name)
   if (!cookie) throw new Error('no session cookie')
   return cookie
 }
@@ -284,13 +285,49 @@ describe('Anmelden', () => {
       expect((await post('login', { email: user.email, password: 'falsches passwort' })).statusCode).toBe(401)
     }
     const right = { email: user.email, password: TEST_PASSWORD }
-    ip++ // The limit follows the account, not the address of the client.
     const blocked = await post('login', right)
     expect(blocked.statusCode).toBe(429)
     expect(blocked.json().error.code).toBe('TOO_MANY_REQUESTS')
     later(15 * MINUTE)
     expect((await post('login', right)).statusCode).toBe(200)
   })
+
+  test('wer mit falschen Passwörtern probiert, sperrt niemanden in einem anderen Netz aus', async () => {
+    const { user } = await createUser(t.app, 'Ben')
+    const login = (password: string, remoteAddress: string) => {
+      const payload = { email: user.email, password }
+      return t.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload, remoteAddress })
+    }
+    for (let i = 0; i < 10; i++) await login('falsches passwort', '203.0.113.66')
+    expect((await login(TEST_PASSWORD, '203.0.113.66')).statusCode).toBe(429)
+    expect((await login(TEST_PASSWORD, '198.51.100.9')).statusCode).toBe(200)
+    // A success in one network gives nothing back to the other.
+    expect((await login(TEST_PASSWORD, '203.0.113.66')).statusCode).toBe(429)
+  })
+
+  test('verteilte Versuche: nach 100 in 15 Minuten ist ein Konto für alle Netze gesperrt, bis zum Reset', async () => {
+    const { user } = await createUser(t.app, 'Ben')
+    const login = (password: string, remoteAddress: string) => {
+      const payload = { email: user.email, password }
+      return t.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload, remoteAddress })
+    }
+    // Successful ones in between do not count and do not start the counter again.
+    for (let i = 0; i < 3; i++) expect((await login(TEST_PASSWORD, '198.51.100.9')).statusCode).toBe(200)
+    const guesses = Array.from({ length: 99 }, (_, i) => login('falsches passwort', `203.0.113.${i % 10}`))
+    expect((await Promise.all(guesses)).map((r) => r.statusCode)).toEqual(Array(99).fill(401))
+    expect((await login(TEST_PASSWORD, '198.51.100.9')).statusCode).toBe(200)
+    expect((await login('falsches passwort', '203.0.113.200')).statusCode).toBe(401)
+    expect((await login(TEST_PASSWORD, '198.51.100.9')).statusCode).toBe(429)
+
+    await post('forgot', { email: user.email })
+    const token = await latestToken(user.email)
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+    const keys = (await t.db.select().from(throttles)).map((row) => row.key)
+    expect(keys.filter((key) => key.includes(user.email) && key.startsWith('login:'))).toEqual([])
+    for (const address of ['198.51.100.9', '203.0.113.0']) {
+      expect((await login('neues passwort', address)).statusCode).toBe(200)
+    }
+  }, 30_000)
 
   test('gleichzeitige Versuche umgehen die Grenze nicht', async () => {
     const { user } = await createUser(t.app, 'Anna')
@@ -369,11 +406,16 @@ describe('Sitzungen', () => {
     onTestFinished(() => https.close())
     const { user: ben } = await createUser(https.app, 'Ben')
     const res = await post('login', { email: ben.email, password: TEST_PASSWORD }, {}, https.app)
-    const { secure, value } = sessionCookie(res)
-    expect(secure).toBe(true)
+    // With this prefix, browsers refuse a cookie that another host of the same domain has set.
+    const { value, ...attributes } = sessionCookie(res, '__Host-wg_session')
+    expect(attributes).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax', path: '/' })
+    expect(attributes).not.toHaveProperty('domain')
+    const me = async (cookie: string) =>
+      (await https.app.inject({ url: '/api/v1/me', headers: { cookie } })).statusCode
+    expect(await me(`wg_session=${value}`)).toBe(401)
 
     const rename = async (origin: string) => {
-      const headers = { cookie: `wg_session=${value}`, origin }
+      const headers = { cookie: `__Host-wg_session=${value}`, origin }
       const payload = { name: 'Ben' }
       return (await https.app.inject({ method: 'PATCH', url: '/api/v1/me', headers, payload })).statusCode
     }
@@ -520,6 +562,20 @@ describe('Passwort vergessen', () => {
     expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
   })
 
+  test('nach dem Reset eines nie bestätigten Kontos bleibt kein fremder Name', async () => {
+    const email = newEmail()
+    await post('register', { email, name: 'Von Fremden gewählt', password: PASSWORD })
+    await post('forgot', { email })
+    await post('reset', { token: await latestToken(email), password: 'neues passwort' })
+    expect((await post('login', { email, password: 'neues passwort' })).json().name).toBe('Ohne Namen')
+
+    // A confirmed name was chosen by the person.
+    const { user } = await createUser(t.app, 'Anna')
+    await post('forgot', { email: user.email })
+    await post('reset', { token: await latestToken(user.email), password: 'neues passwort' })
+    expect((await post('login', { email: user.email, password: 'neues passwort' })).json().name).toBe('Anna')
+  })
+
   test('Bestätigungs- und Reset-Token sind nicht austauschbar', async () => {
     const email = newEmail()
     await post('register', { email, name: 'Anna', password: PASSWORD })
@@ -547,7 +603,8 @@ describe('Schutz vor Mailfluten', () => {
     for (const email of [user.email, newEmail()]) {
       const codes = []
       for (let i = 0; i < 6; i++) codes.push((await post('forgot', { email })).statusCode)
-      expect(codes).toEqual([202, 202, 202, 202, 202, 429])
+      // The sixth sends nothing, but does not say so: a stranger may have used up the others.
+      expect(codes).toEqual([202, 202, 202, 202, 202, 202])
     }
     expect(await mailsTo(user.email)).toHaveLength(5)
   })
@@ -577,6 +634,86 @@ test('eine IP-Adresse verbraucht höchstens einen Fünftel des Tageslimits an Ma
     later(DAY + hour * HOUR)
     expect(await accepted(20)).toBe(20)
   }
+})
+
+describe('Mailkontingent des Servers', () => {
+  const setUp = async (LIMIT_EMAILS_PER_DAY: number) => {
+    const own = await createTestApp({ now: START, env: { LIMIT_EMAILS_PER_DAY } })
+    onTestFinished(() => own.close())
+    const send = (path: string, email: string, remoteAddress: string) => {
+      const payload = path === 'register' ? { email, name: 'X', password: PASSWORD } : { email }
+      return own.app.inject({ method: 'POST', url: `/api/v1/auth/${path}`, payload, remoteAddress })
+    }
+    const deliver = async () => {
+      const sent: Mail[] = []
+      await sendPendingMails({ ...own, mailer: async (mail) => void sent.push(mail) })
+      return sent
+    }
+    return { ...own, send, deliver }
+  }
+  const accepted = (results: { statusCode: number }[]) => results.filter((r) => r.statusCode === 202).length
+
+  test('ein IPv6-Anschluss (/56) zählt wie eine Adresse, ein /48 wie zwei', async () => {
+    const own = await setUp(100)
+    const from = (address: (i: number) => string, count: number) =>
+      Promise.all(Array.from({ length: count }, (_, i) => own.send('forgot', newEmail(), address(i))))
+    // The last two digits of the fourth group are the networks of one connection.
+    expect(accepted(await from((i) => `2001:db8:1:7${(i + 16).toString(16)}::1`, 25))).toBe(20)
+    expect(accepted(await from((i) => `2001:db8:1:${(i + 16).toString(16)}00::1`, 25))).toBe(20)
+    expect(accepted(await from(() => '2001:db8:2::1', 1))).toBe(1)
+  })
+
+  test('Registrierungen brauchen höchstens die Hälfte, Bestätigte erhalten ihre Mail trotzdem zuerst', async () => {
+    const own = await setUp(20)
+    const { user } = await createUser(own.app, 'Ben')
+    const { user: known } = await createUser(own.app, 'Caro')
+    const results = []
+    for (let i = 0; i < 12; i++) results.push(await own.send('register', newEmail(), `203.0.113.${i}`))
+    expect(accepted(results)).toBe(10)
+    // Known or not makes no difference.
+    const [a, b] = [await own.send('register', known.email, '192.0.2.1'), await own.send('register', newEmail(), '192.0.2.2')]
+    expect([a.statusCode, a.body]).toEqual([429, b.body])
+    expect((await own.send('forgot', user.email, '192.0.2.3')).statusCode).toBe(202)
+    const sent = await own.deliver()
+    expect(sent[0]?.to).toBe(user.email)
+    expect(sent).toHaveLength(11)
+  })
+
+  test('auch der Reset nie bestätigter Konten zählt zu den Registrierungen', async () => {
+    const own = await setUp(10)
+    const emails = Array.from({ length: 3 }, newEmail)
+    for (const [i, email] of emails.entries()) await own.send('register', email, `203.0.113.${i}`)
+    for (let i = 0; i < 6; i++) {
+      expect((await own.send('forgot', emails[i % 3]!, `198.51.100.${i}`)).statusCode).toBe(202)
+    }
+    expect(await own.db.$count(emailOutbox)).toBe(5)
+  })
+
+  test('es wartet höchstens ein Tagesbedarf, und die Antwort verrät nichts', async () => {
+    const own = await setUp(3)
+    const people = await Promise.all(Array.from({ length: 4 }, () => createUser(own.app, 'Ben')))
+    for (const [i, { user }] of people.entries()) {
+      expect((await own.send('forgot', user.email, `203.0.113.${i}`)).statusCode).toBe(202)
+    }
+    expect((await own.send('forgot', newEmail(), '203.0.113.9')).statusCode).toBe(202)
+    expect(await own.db.$count(emailOutbox)).toBe(3)
+    // Newcomers wait behind them, so their mail would not go out today.
+    expect((await own.send('register', newEmail(), '203.0.113.10')).statusCode).toBe(429)
+  })
+
+  test('Mails mit abgelaufenem Link gehen nicht mehr hinaus', async () => {
+    const own = await setUp(0)
+    const { user } = await createUser(own.app, 'Ben')
+    await own.send('forgot', user.email, '203.0.113.1')
+    const stranger = newEmail()
+    await own.send('register', stranger, '203.0.113.1')
+    own.setNow(new Date(START.getTime() + HOUR))
+    expect((await own.deliver()).map((mail) => mail.to)).toEqual([stranger])
+    await own.send('register', newEmail(), '203.0.113.1')
+    own.setNow(new Date(START.getTime() + 26 * HOUR))
+    expect(await own.deliver()).toEqual([])
+    expect(await own.db.$count(emailOutbox, isNotNull(emailOutbox.text))).toBe(0)
+  })
 })
 
 test('TRUST_PROXY entscheidet, ob X-Forwarded-For zählt; vorangestellte Adressen helfen nicht', async () => {

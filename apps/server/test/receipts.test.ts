@@ -11,6 +11,7 @@ import sharp from 'sharp'
 import { createSession } from '../src/auth/sessions.js'
 import { households, memberships, receipts } from '../src/db/schema.js'
 import { removeOrphanedFiles } from '../src/receipts/store.js'
+import { recountStorage } from '../src/receipts/usage.js'
 import { uploadDeadline } from '../src/receipts/upload.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
@@ -169,7 +170,7 @@ describe('Hochladen', () => {
       'x-content-type-options': 'nosniff',
       'content-disposition': 'inline',
     })
-    expect(photo.headers['cache-control']).toMatch(/^private, max-age=\d+, immutable$/)
+    expect(photo.headers['cache-control']).toBe('private, no-cache')
     const after = await sharp(photo.rawPayload).metadata()
     expect(after).toMatchObject({ format: 'webp', width: 667, height: 2000 })
     for (const key of ['exif', 'xmp', 'iptc', 'icc', 'orientation'] as const) expect(after[key]).toBeUndefined()
@@ -246,9 +247,9 @@ describe('Hochladen', () => {
     await expectNothingStored(wg)
   })
 
-  test('über 50 Megapixel: 400', async () => {
+  test('über 51 Megapixel: 400', async () => {
     const wg = await setUp()
-    const huge = await sharp({ create: { width: 10_000, height: 5_001, channels: 3, background: 'red' } })
+    const huge = await sharp({ create: { width: 10_000, height: 5_101, channels: 3, background: 'red' } })
       .png()
       .toBuffer()
     expect(huge.length).toBeLessThan(MB)
@@ -314,7 +315,8 @@ describe('Hochladen', () => {
         `select from pg_locks where relation = 'receipts'::regclass and not granted
          and database = (select oid from pg_database where datname = current_database())`,
       )
-      expect(rows).toHaveLength(10)
+      // The others wait until these are done, see operations/slots.ts.
+      expect(rows).toHaveLength(3)
     })
     for (const { req } of uploads) req.destroy()
     await vi.waitFor(async () => {
@@ -324,6 +326,20 @@ describe('Hochladen', () => {
     await other.query('rollback')
     await vi.waitFor(() => wg.uploaded(entryId))
     await vi.waitFor(async () => expect(await wg.files()).toHaveLength(1))
+  })
+
+  test('stockende Uploads halten die übrigen Anfragen der Person nicht auf', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const uploads = await Promise.all(Array.from({ length: 5 }, () => openUpload(wg, entryId)))
+    for (const { req } of uploads) req.write(PART_START + 'x')
+    // All of them have begun, which takes a place for a moment.
+    await vi.waitFor(async () => expect(await wg.files()).toHaveLength(5))
+    const { headers } = wg.members.Anna
+    const loaded = await Promise.all(Array.from({ length: 8 }, () => t.app.inject({ url: wg.base, headers })))
+    expect(loaded.map((res) => res.statusCode)).toEqual(Array(8).fill(200))
+    for (const { req } of uploads) req.destroy()
+    await vi.waitFor(() => expectNothingStored(wg))
   })
 
   test('stockende Uploads enden nach der Frist und geben Platz und Datei frei', async () => {
@@ -350,13 +366,14 @@ describe('Hochladen', () => {
     await wg.uploaded(entryId)
   })
 
-  test('50 Megapixel als JPEG gehen, mit 16 Bit pro Farbe nur halb so viele', async () => {
+  test('Fotos mit 8160 x 6144 Pixeln gehen, mit 16 Bit pro Farbe nur halb so viele', async () => {
     const wg = await setUp()
-    const create = (width: number, channels: 3 | 4) =>
-      sharp({ create: { width, height: 5000, channels, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } })
-    const photo = await create(10_000, 3).jpeg().toBuffer()
+    const create = (width: number, height: number, channels: 3 | 4) =>
+      sharp({ create: { width, height, channels, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } })
+    // The largest format that phones commonly use.
+    const photo = await create(8160, 6144, 3).jpeg().toBuffer()
     expect((await wg.upload(await wg.addExpense(), photo)).statusCode).toBe(201)
-    const deep = await create(5_001, 4).toColourspace('rgb16').png().toBuffer()
+    const deep = await create(5_101, 5_000, 4).toColourspace('rgb16').png().toBuffer()
     expect((await sharp(deep).metadata()).depth).toBe('ushort')
     expect(code(await wg.upload(await wg.addExpense(), deep))).toEqual([400, 'IMAGE_TOO_LARGE'])
   })
@@ -447,6 +464,38 @@ describe('Grenze für den ganzen Server', () => {
     return rows.map((row) => Number(row.bytes))
   }
   const stored = async () => (await t.db.select().from(receipts)).reduce((sum, row) => sum + row.bytes, 0)
+
+  test('einmal am Tag wird nachgezählt und eine Abweichung gemeldet, auch während eines Uploads', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => logged.mockRestore())
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    await wg.occupy(entryId, 5000)
+    await recountStorage(t)
+    expect(logged).not.toHaveBeenCalled()
+
+    await t.db.execute(sql`update storage_usage set receipt_bytes = 7`)
+    const client = await t.db.$client.connect()
+    onTestFinished(() => client.release(true))
+    await client.query('begin')
+    // Like an upload shortly before its end: its photo is counted, but nobody else can see it yet.
+    await client.query(
+      `insert into receipts (id, household_id, entry_id, file_id, bytes, created_by, created_at)
+       select gen_random_uuid(), household_id, entry_id, gen_random_uuid(), 300, created_by, now()
+       from receipts where household_id = $1`,
+      [wg.householdId],
+    )
+    const recounted = recountStorage(t)
+    await vi.waitFor(async () => {
+      const waiting = sql`
+        select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+      expect((await t.db.execute(waiting)).rows).toHaveLength(1)
+    })
+    await client.query('commit')
+    await recounted
+    expect(await counted()).toEqual([5300])
+    expect(logged.mock.calls).toEqual([[expect.stringMatching(/307.*5300/)]])
+  })
 
   test('ist sie erreicht, nimmt keine WG mehr Fotos an, alles andere geht', async () => {
     const [full, other] = [await setUp(), await setUp()]
@@ -595,6 +644,26 @@ describe('Grenzen', () => {
   })
 })
 
+test('der Browser fragt bei jedem Foto nach und lädt es nur einmal; ohne Zugang nützt die Kopie nichts', async () => {
+  const wg = await setUp()
+  const id = await wg.uploaded(await wg.addExpense())
+  const url = `${wg.base}/receipts/${id}`
+  const { headers } = wg.members.Ben
+  const etag = (await t.app.inject({ url, headers })).headers.etag as string
+  expect(etag).toMatch(/^"[\w-]+"$/)
+  const again = (known: string, as = headers) => t.app.inject({ url, headers: { ...as, 'if-none-match': known } })
+  // A proxy that compresses marks it as weak.
+  for (const known of [etag, `W/${etag}`, `"x", ${etag}`]) {
+    const res = await again(known)
+    expect([res.statusCode, res.body]).toEqual([304, ''])
+    expect(res.headers).toMatchObject({ etag, 'cache-control': 'private, no-cache' })
+  }
+  expect((await again('"x"')).statusCode).toBe(200)
+  expect((await again(etag, (await createUser(t.app, 'Fremde')).headers)).statusCode).toBe(404)
+  await wg.call('DELETE', `/receipts/${id}`)
+  expect((await again(etag)).statusCode).toBe(404)
+})
+
 describe('Berechtigungen', () => {
   test('Fremde: 404, und nichts wird gespeichert', async () => {
     const wg = await setUp()
@@ -610,7 +679,7 @@ describe('Berechtigungen', () => {
     for (const method of ['GET', 'DELETE'] as const) {
       const res = await t.app.inject({ method, url: `${wg.base}/receipts/${id}`, headers })
       expect(code(res)).toEqual([404, 'NOT_FOUND'])
-      expect(res.headers['cache-control']).toBeUndefined()
+      expect(res.headers['cache-control']).toBe('no-store')
     }
     expect(await wg.files()).toHaveLength(1)
   })
@@ -726,7 +795,7 @@ describe('Zusammenspiel mit Buchungen', () => {
     await rm(join(uploadDir, wg.householdId), { recursive: true })
     const res = await wg.call('GET', `/receipts/${id}`)
     expect(code(res)).toEqual([404, 'NOT_FOUND'])
-    expect(res.headers['cache-control']).toBeUndefined()
+    expect(res.headers['cache-control']).toBe('no-store')
     // Deleting still works.
     expect((await wg.call('DELETE', `/receipts/${id}`)).statusCode).toBe(204)
   })

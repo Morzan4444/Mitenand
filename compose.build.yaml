@@ -1,0 +1,6 @@
+# In addition to compose.yaml: builds the image from this folder. Chosen by COMPOSE_FILE in .env.
+# On its own, so that nothing built here is ever tagged as the published version in APP_IMAGE.
+services:
+  app:
+    image: localhost/mitenand:latest
+    build: .

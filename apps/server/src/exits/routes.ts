@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { AppError } from '../errors.js'
 import { withHousehold } from '../households/access.js'
+import { deleteAfterExit } from '../households/unused.js'
 import { member, status } from '../households/routes.js'
 import { cents, cursor, entry, formatCursor, id, split, transfer } from '../ledger/routes.js'
 import { calendarDay } from '../validation.js'
@@ -24,10 +25,13 @@ export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
         response: { 200: member },
       },
     },
-    async (req) =>
-      withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
+    async (req) => {
+      const left = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
         setExit(tx, me, req.params.mid, req.body.leftOn, deps.now(), deps.config.LIMIT_MEMBERS),
-      ),
+      )
+      await deleteAfterExit(deps, req.params.hid, req.log)
+      return left
+    },
   )
 
   app.delete(
