@@ -86,7 +86,7 @@ function EditTemplate({ household, members, template }: { household: Household; 
         <section className="notice warning">
           <h2>{t('recurring.isPaused')}</h2>
           <p>{pauseReason(template, new People(members, household).name)}</p>
-          <p>{t('recurring.howToResume')}</p>
+          <p>{t(template.pausedReason === 'ENTRY_LIMIT' ? 'recurring.howToResumeLimit' : 'recurring.howToResume')}</p>
         </section>
       )}
       <Form onSubmit={() => save.mutate()}>

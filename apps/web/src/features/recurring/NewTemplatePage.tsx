@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { ApiError, call, client, hasCode, newId } from '../../api/client'
 import { Changes, sameContent } from '../../api/content'
 import { recurringKeys, recurringQuery, type Template } from '../../api/money'
-import { membersQuery, type Household, type Member } from '../../api/queries'
+import { fetchForWrite, membersQuery, type Household, type Member } from '../../api/queries'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { Form, SubmitButton } from '../../components/Form'
 import { Loaded } from '../../components/Loading'
@@ -78,7 +78,7 @@ function NewTemplate({ household, members }: { household: Household; members: Me
         if (!hasCode(error, 'ID_IN_USE')) throw error
       }
       // An earlier attempt has arrived although its answer got lost.
-      const templates = await queryClient.fetchQuery({ ...recurringQuery(hid), staleTime: 0 })
+      const templates = await fetchForWrite(queryClient, recurringQuery(hid))
       const template = templates.find((other) => other.id === id)
       if (!template) throw new ApiError(404, 'NOT_FOUND')
       const isOwn = [...sent, { content }].some((attempt) => sameContent(attempt.content, contentOf(template)))
@@ -100,7 +100,7 @@ function NewTemplate({ household, members }: { household: Household; members: Me
         <TemplateFields household={household} members={members} value={draft} onChange={setDraft} />
         {stored ? <Notice>{t(`recurring.stored.${stored.reason}`)}</Notice> : <AlreadyDue draft={draft} today={today} />}
         <FormEnd>
-          <ErrorNotice error={save.error} />
+          <ErrorNotice error={save.error} texts={{ LIMIT_REACHED: t('recurring.limit') }} />
           <SubmitButton pending={save.isPending || !addsUp(draft, residents)}>{t('common.save')}</SubmitButton>
         </FormEnd>
       </Form>

@@ -28,6 +28,8 @@ export function missedDates({ rhythm, startOn, endOn, nextDueOn }: Template, tod
 
 export function pauseReason({ pausedReason, payerId, nextDueOn }: Template, nameOf: (id: string) => string): string {
   const reason =
-    pausedReason === 'PAYER_LEFT' ? t('recurring.payerLeft', { name: nameOf(payerId) }) : t('recurring.splitInvalid')
+    pausedReason === 'PAYER_LEFT'
+      ? t('recurring.payerLeft', { name: nameOf(payerId) })
+      : t(pausedReason === 'ENTRY_LIMIT' ? 'error.ENTRY_LIMIT' : 'recurring.splitInvalid')
   return nextDueOn ? `${reason} ${t('recurring.pausedSince', { date: formatDay(nextDueOn) })}` : reason
 }

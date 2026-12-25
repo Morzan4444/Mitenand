@@ -1,4 +1,4 @@
-import { ApiError, errorFrom } from './client'
+import { actingUser, ApiError, errorFrom } from './client'
 
 /** The limits of the server, see apps/server/src/receipts. */
 const MAX_BYTES = 10 * 1024 * 1024
@@ -59,6 +59,7 @@ export function uploadPhoto({ hid, entryId, id, photo, onProgress, signal }: Upl
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     request.open('POST', `/api/v1/households/${hid}/entries/${entryId}/receipts?id=${id}`)
+    for (const [name, value] of Object.entries(actingUser())) request.setRequestHeader(name, value)
     request.upload.onprogress = ({ loaded, total }) => onProgress(Math.round((loaded / total) * 100))
     signal.addEventListener('abort', () => request.abort())
     request.onabort = () => reject(new ApiError(0, 'ABORTED'))

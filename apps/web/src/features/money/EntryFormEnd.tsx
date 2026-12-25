@@ -27,7 +27,7 @@ export function EntryFormEnd({ form: { save, catchUp, missed }, blocked = false,
       <FormEnd>
         <ErrorNotice
           error={catchUp.error ?? save.error}
-          texts={{ ENTRY_CHANGED: t('entry.changed'), NOT_FOUND: t('entry.deletedMeanwhile') }}
+          texts={{ ENTRY_CHANGED: t('entry.changed'), NOT_FOUND: t('entry.deletedMeanwhile'), LIMIT_REACHED: t('error.ENTRY_LIMIT') }}
         />
         {hasCode(save.error, 'ENTRY_CHANGED') && !deleted ? (
           <button type="button" className="button primary" disabled={catchUp.isPending} onClick={() => catchUp.mutate()}>

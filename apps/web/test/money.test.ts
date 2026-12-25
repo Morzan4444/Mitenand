@@ -15,6 +15,7 @@ const member = (id: string, name: string, more: Partial<Member> = {}): Member =>
   joinedOn: '2026-01-01',
   leftOn: null,
   status: 'active',
+  exitSetByAdmin: false,
   isSelf: false,
   ...more,
 })

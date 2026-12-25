@@ -1,7 +1,7 @@
 import { ApiError } from '../src/api/client'
 import { Changes, sameContent } from '../src/api/content'
 import { entryKeys } from '../src/api/money'
-import { createQueryClient, householdsQuery, meQuery, membersQuery, signOut } from '../src/api/queries'
+import { createQueryClient, fetchForWrite, householdsQuery, meQuery, membersQuery, signOut } from '../src/api/queries'
 import { photoQueue, preparePhotos } from '../src/features/money/photoQueue'
 
 const upload = vi.hoisted(() => vi.fn())
@@ -45,6 +45,31 @@ describe('Nach einer Änderung', () => {
     const affects = entryKeys('h')
     expect(await outdatedAfter(() => Promise.resolve(), { affects })).toEqual(['household h balances'])
     expect(await outdatedAfter(failWith(0, 'NETWORK_ERROR'), { affects })).toEqual(['household h balances'])
+  })
+})
+
+describe('Was eine laufende Änderung selbst noch lädt', () => {
+  const options = { queryKey: ['household', 'h', 'entries', 'one', 'e'] }
+
+  test('nimmt ihr keine andere Änderung in derselben WG weg; danach gilt es als veraltet', async () => {
+    const queryClient = createQueryClient()
+    let answer = (_: string) => {}
+    const loading = fetchForWrite(queryClient, { ...options, queryFn: () => new Promise<string>((done) => (answer = done)) })
+    const other = queryClient.getMutationCache().build(queryClient, { mutationFn: () => Promise.resolve() })
+    await other.execute(undefined)
+    answer('alt')
+    await expect(loading).resolves.toBe('alt')
+    // It may be from before the other write.
+    await vi.waitFor(() => expect(queryClient.getQueryState(options.queryKey)).toBeUndefined())
+  })
+
+  test('endet, wenn sich jemand anderes anmeldet', async () => {
+    const queryClient = createQueryClient()
+    queryClient.setQueryData(meQuery.queryKey, anna)
+    const loading = fetchForWrite(queryClient, { ...options, queryFn: () => new Promise<string>(() => {}) })
+    const ended = expect(loading).rejects.toThrow()
+    await signOut(queryClient)
+    await ended
   })
 })
 

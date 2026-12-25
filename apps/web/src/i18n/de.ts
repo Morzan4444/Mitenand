@@ -330,6 +330,8 @@ const de = {
   'recurring.pausedSince': 'Nicht gebucht seit dem {date}.',
   'recurring.correct': '{description} korrigieren',
   'recurring.howToResume': 'Korrigiere unten die Angaben. Danach läuft es weiter.',
+  'recurring.howToResumeLimit': 'Sobald wieder Platz ist, kannst du sie unten fortsetzen. Auslassen geht jederzeit.',
+  'recurring.limit': 'Ihr habt so viele wiederkehrende Ausgaben, wie dieser Server erlaubt. Lösche zuerst eine alte.',
   'recurring.absent': '{name} wohnt nicht mehr hier und ist darum nicht mehr dabei.',
   'recurring.startOn': 'Erste Buchung am',
   'recurring.endOn': 'Endet am',
@@ -379,6 +381,8 @@ const de = {
     'Dein Saldo bleibt bestehen. Nach dem Auszug siehst du nur noch deine Schlussabrechnung und gleichst dort aus, was offen ist.',
   'exit.explain.other':
     'Der Saldo von {name} bleibt bestehen. Die Schlussabrechnung zeigt danach, wer wem noch wie viel zahlt.',
+  'exit.setByAdmin':
+    'Eine Admin-Person hat deinen Auszug eingetragen. Zurücknehmen oder verschieben können ihn nur Admins. Früher ausziehen kannst du selbst eintragen.',
   'exit.leftOn': 'Letzter Tag in der WG',
   'exit.leftOnHint': 'Ausgaben bis und mit diesem Tag können weiterhin geteilt werden.',
   'exit.leftOnHintMovedOut': 'War das Datum falsch? Mit einem Tag ab heute gilt die Person wieder als hier wohnhaft.',
@@ -391,6 +395,7 @@ const de = {
     'Das ist die letzte Admin-Person. Mach zuerst jemand anderen zum Admin, der länger bleibt, und trag dann den Auszug ein.',
   'exit.toMembers': 'Zu den Mitgliedern',
   'exit.expenses': 'Ausgaben nach dem Auszug',
+  'exit.moreExpenses': 'Das sind die neuesten. Es gibt noch weitere.',
   'exit.withdraw': 'Auszug zurücknehmen',
   'exit.withdrawConfirm': 'Wirklich zurücknehmen?',
   'exit.correct': 'Datum des Auszugs korrigieren',
@@ -473,6 +478,9 @@ const de = {
   'invites.title': 'Einladungen',
   'invites.lead': 'Wer den Link hat, kann der WG beitreten. Er gilt 7 Tage.',
   'invites.create': 'Einladungslink erstellen',
+  'invites.limit': 'Mehr als 10 offene Einladungen gehen nicht. Nimm einen der Links oben oder zieh zuerst einen zurück.',
+  'invites.allRevoked': 'Alle bisherigen Einladungslinks gelten nicht mehr. Wer noch einziehen soll, braucht einen neuen.',
+  'invites.makeNew': 'Neue Einladung',
   'invites.link': 'Einladungslink',
   'invites.copy': 'Link kopieren',
   'invites.copied': 'Link kopiert',
@@ -499,6 +507,9 @@ const de = {
   'error.fallback': 'Das hat leider nicht geklappt. Bitte versuche es später nochmals.',
   'error.NETWORK_ERROR': 'Keine Verbindung. Prüfe dein Internet und versuche es nochmals.',
   'error.VALIDATION_ERROR': 'Etwas stimmt mit deinen Eingaben noch nicht. Bitte prüfe sie.',
+  'error.UNREADABLE_TEXT':
+    'Ein Text enthält unsichtbare Zeichen oder sonst nichts, was man sieht. Tippe ihn neu ein, statt ihn einzufügen.',
+  'error.OTHER_USER': 'Hier hat sich inzwischen jemand anderes angemeldet. Deine Änderung wurde nicht gespeichert.',
   'error.INVALID_CREDENTIALS':
     'E-Mail oder Passwort stimmt nicht. Hast du dein Konto neu erstellt? Dann öffne zuerst den Link in der E-Mail.',
   'error.INVALID_TOKEN': 'Dieser Link ist abgelaufen oder wurde schon benutzt.',
@@ -510,8 +521,10 @@ const de = {
   'error.PAYLOAD_TOO_LARGE': 'Das ist zu gross. Versuche es mit einer kleineren Datei.',
   'error.NOT_FOUND': 'Das gibt es nicht oder nicht mehr.',
   'error.MOVED_OUT': 'Du bist aus dieser WG ausgezogen und siehst sie darum nicht mehr.',
+  'error.EXIT_SET_BY_ADMIN': 'Diesen Auszug hat eine Admin-Person eingetragen. Nur Admins können ihn zurücknehmen oder verschieben.',
   'error.ADMIN_REQUIRED': 'Das dürfen nur Admins.',
   'error.INVITE_INVALID': 'Diese Einladung ist abgelaufen oder wurde zurückgezogen.',
+  'error.INVITE_BEFORE_EXIT': 'Dieser Link stammt aus der Zeit vor deinem Auszug. Bitte in der WG um einen neuen, dann kannst du zurückkommen.',
   'error.ALREADY_MEMBER': 'Du bist schon in dieser WG.',
   'error.HOUSEHOLD_WITHOUT_ADMIN':
     'Gerade kann niemand beitreten, weil in dieser WG keine Admin-Person bleibt. Bitte jemanden aus der WG, eine andere Person zum Admin zu machen oder den Auszug der Admin-Person zurückzunehmen.',
@@ -533,6 +546,8 @@ const de = {
   'error.OWN_DEBT': 'Die eigenen Schulden kannst du nicht abschreiben. Das muss eine andere Admin-Person tun.',
   'error.NOT_YOUR_CREDIT': 'Auf ein Guthaben kann nur die Person selbst verzichten.',
   'error.NOT_ACTIVE_MEMBER': 'Jemand davon wohnt nicht mehr hier. Nimm die Person heraus und versuche es nochmals.',
+  'error.SAME_PERSON':
+    'Eine der gewählten Personen ist dieselbe, um deren Geld es geht: Sie ist wieder eingezogen. Nimm sie heraus und versuche es nochmals.',
   'error.AMOUNT_TOO_HIGH': 'So viel ist nicht mehr offen. Gib höchstens den offenen Betrag ein.',
   'error.UNKNOWN_MEMBER': 'Jemand davon gehört nicht zu dieser WG. Lade die Seite neu.',
   'error.NOT_MEMBER_ON_DATE': 'Nicht alle Beteiligten wohnten an diesem Tag hier. Prüfe das Datum und wer dabei ist.',
@@ -552,6 +567,8 @@ const de = {
   'error.END_BEFORE_START': 'Das Ende liegt vor der ersten Buchung.',
   'error.PAYER_LEFT': 'Am nächsten Termin wohnt die zahlende Person nicht hier. Wähle jemand anderen.',
   'error.SPLIT_INVALID': 'Am nächsten Termin wohnen nicht alle Beteiligten hier. Ändere die Aufteilung.',
+  'error.ENTRY_LIMIT':
+    'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
   'error.ENTRY_CHANGED': 'Jemand anderes hat die Buchung inzwischen geändert.',
   'error.ENTRY_LOCKED':
     'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen. Darum geht das hier nicht mehr.',
