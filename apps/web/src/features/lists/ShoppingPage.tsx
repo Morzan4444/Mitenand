@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ConfirmButton } from '../../components/ConfirmButton'
-import { ApiError } from '../../api/client'
 import { TextField } from '../../components/Field'
 import { Form } from '../../components/Form'
 import { Icon } from '../../components/Icon'
@@ -10,6 +9,7 @@ import { Page } from '../../components/Page'
 import { errorText, t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import type { FromShopping } from '../money/NewExpensePage'
+import { TOO_OLD } from './outbox'
 import { useRepeatedTap } from './useRepeatedTap'
 import { useShopping, type Failed, type ItemChanges, type ListItem } from './useShopping'
 
@@ -25,7 +25,7 @@ interface Editing {
 
 export function ShoppingPage() {
   const { id: hid } = useHousehold()
-  const { query, items, failed, add, change, remove } = useShopping(hid)
+  const { query, items, failed, waiting, isOffline, add, change, remove } = useShopping(hid)
   // Up here, so that nothing typed is lost when somebody else checks the item and it moves.
   const [editing, setEditing] = useState<Editing>()
   const closed = useRef<string>(undefined)
@@ -92,10 +92,15 @@ export function ShoppingPage() {
 
   return (
     <Page title={t('shopping.title')}>
-      <Loaded query={query}>
+      <Loaded query={query} quiet>
         {() => (
           <>
             <AddForm onAdd={add} refused={failed?.ids ?? []} />
+            {(waiting > 0 || isOffline) && (
+              <p role="status" className="offline">
+                {waiting === 0 ? t('shopping.offline') : waiting === 1 ? t('shopping.waiting.one') : t('shopping.waiting', { count: String(waiting) })}
+              </p>
+            )}
             {(failed || vanished) && (
               <Messages>
                 {failed && <FailedNotice failed={failed} onDone={title} />}
@@ -188,10 +193,7 @@ function Messages({ children }: { children: ReactNode }) {
 
 /** Says what did not get through. */
 function FailedNotice({ failed: { reasons, retry, dismiss }, onDone }: { failed: Failed; onDone: () => void }) {
-  const textOf = (error: Error | null) => {
-    const code = error instanceof ApiError ? error.code : 'UNKNOWN'
-    return code === 'NOT_FOUND' ? t('shopping.gone') : errorText(code)
-  }
+  const textOf = (code: string) => (code === TOO_OLD ? t('shopping.tooOld') : errorText(code))
   const button = (label: string, action: () => void) => (
     <button
       type="button"
@@ -207,9 +209,9 @@ function FailedNotice({ failed: { reasons, retry, dismiss }, onDone }: { failed:
   )
   return (
     <div role="alert" className="notice error">
-      {reasons.map(({ error, names }, index) => (
-        <div key={index}>
-          <p>{textOf(error)}</p>
+      {reasons.map(({ code, names }) => (
+        <div key={code}>
+          <p>{textOf(code)}</p>
           {/* All of them: what could not be added is written nowhere else. */}
           {names.length > 0 && <p>{t('shopping.failed', { names: names.join(', ') })}</p>}
         </div>

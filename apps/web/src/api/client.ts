@@ -15,7 +15,10 @@ export const actingUser = (): Record<string, string> => (shownUser === null ? {}
 client.use({
   onRequest({ request }) {
     if (request.method === 'GET') return
-    for (const [name, value] of Object.entries(actingUser())) request.headers.set(name, value)
+    for (const [name, value] of Object.entries(actingUser())) {
+      // What waited for a connection says itself whose it is.
+      if (!request.headers.has(name)) request.headers.set(name, value)
+    }
   },
 })
 
@@ -32,6 +35,10 @@ export class ApiError extends Error {
 }
 
 export const hasCode = (error: unknown, code: string) => error instanceof ApiError && error.code === code
+
+/** There was no answer, or one that says that the server is not running properly. */
+export const isUnreachable = (error: unknown) =>
+  error instanceof ApiError && (error.code === 'NETWORK_ERROR' || error.status >= 500)
 
 /** The data of a successful request; throws an ApiError otherwise. */
 export async function call<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {

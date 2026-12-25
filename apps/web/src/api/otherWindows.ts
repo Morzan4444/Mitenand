@@ -6,6 +6,14 @@ const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('session
 /** Says only that the session is a different one, not whose. The sending window does not hear it. */
 export const tellOtherWindows = () => channel?.postMessage('changed')
 
+/** Somebody has signed out on purpose; the end of a session alone does not count. */
+export const tellSignedOut = () => channel?.postMessage('signedOut')
+const onSignOut = new Set<() => void>()
+export const onSignOutInOtherWindow = (listener: () => void) => void onSignOut.add(listener)
+channel?.addEventListener('message', ({ data }) => {
+  if (data === 'signedOut') onSignOut.forEach((listener) => listener())
+})
+
 export function onChangeInOtherWindow(listener: () => void): void {
   if (channel) channel.onmessage = listener
 }

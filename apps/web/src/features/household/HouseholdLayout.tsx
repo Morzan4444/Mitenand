@@ -2,11 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
 import { useLive } from '../../api/live'
-import { householdsQuery, type Household } from '../../api/queries'
+import { householdsQuery, meQuery, type Household } from '../../api/queries'
+import { ErrorNotice } from '../../components/ErrorNotice'
 import { Icon, type IconName } from '../../components/Icon'
 import { Loaded, LoadingPage } from '../../components/Loading'
 import { NotFoundPage } from '../../components/NotFoundPage'
+import { Page } from '../../components/Page'
 import { t, type TextKey } from '../../i18n/de'
+import { orKnown, useLastKnown } from '../lists/lastKnown'
+import { useIsShoppingPage } from '../lists/useIsShoppingPage'
 import { PhotoNotice } from '../money/photos'
 import { lastHousehold } from './lastHousehold'
 
@@ -36,21 +40,31 @@ export function HouseholdLayout() {
   const { hid } = useParams()
   const { pathname } = useLocation()
   const households = useQuery(householdsQuery)
-  const household = households.data?.find(({ id }) => id === hid)
+  // Without a connection, the frame and the shopping list open with what this device knows.
+  const known = useLastKnown()
+  const query = orKnown(households, known.households())
+  const household = query.data?.find(({ id }) => id === hid)
   const id = household?.id
+  // Only households in which the person lives are stored.
+  const movedOut = households.data?.find(({ id, me }) => id === hid && me.status !== 'active')
+  const isShoppingPage = useIsShoppingPage()
+  const isStandIn = query !== households || known.me() !== undefined
   useEffect(() => {
     if (id) lastHousehold.set(id)
   }, [id])
-  useLive(household?.me.status === 'active' ? id : undefined)
+  useLive(movedOut ? undefined : id)
 
   return (
     <>
       <PhotoNotice />
-      <Loaded fullPage query={households}>
+      <Loaded fullPage query={query} quiet={isShoppingPage || isStandIn}>
         {() => {
           // Somebody may just have joined on another device.
-          if (!household) return households.isFetching ? <LoadingPage /> : <NotFoundPage />
-          const settlement = household.me.status === 'active' ? undefined : settlementTab(household)
+          if (!household) {
+            if (isStandIn) return <NoConnection />
+            return households.isFetching ? <LoadingPage /> : <NotFoundPage />
+          }
+          const settlement = movedOut && settlementTab(movedOut)
           return (
             <div className="household">
               <header>
@@ -72,7 +86,9 @@ export function HouseholdLayout() {
                 ))}
               </nav>
               {/* Loading the settlement also tells the server that the household is in use, see HomePage. */}
-              {settlement && !OPEN_AFTER_EXIT.test(pathname) ? (
+              {isStandIn && !isShoppingPage ? (
+                <NoConnection />
+              ) : settlement && !OPEN_AFTER_EXIT.test(pathname) ? (
                 <Navigate to={settlement.path} replace />
               ) : (
                 <Outlet key={household.id} context={household} />
@@ -82,6 +98,19 @@ export function HouseholdLayout() {
         }}
       </Loaded>
     </>
+  )
+}
+
+/** Instead of any page that needs more than this device knows. */
+function NoConnection() {
+  const queries = [useQuery(meQuery), useQuery(householdsQuery)]
+  const failed = queries.filter(({ data }) => data === undefined)
+  const error = failed.find(({ error }) => error)?.error
+  if (!error) return <LoadingPage />
+  return (
+    <Page title={t('common.failed')}>
+      <ErrorNotice error={error} onRetry={() => failed.forEach(({ refetch }) => void refetch())} />
+    </Page>
   )
 }
 

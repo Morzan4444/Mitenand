@@ -756,6 +756,10 @@ td {
   overflow-wrap: anywhere;
 }
 
+.offline {
+  color: var(--ink-soft);
+}
+
 /* Stays in view while the list is scrolled. */
 .messages {
   position: sticky;

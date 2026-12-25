@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { useLocation } from 'react-router'
+import { outbox } from './features/lists/outbox'
 import { photoQueue } from './features/money/photoQueue'
 
 let newVersionReady = false
@@ -25,12 +26,13 @@ export function registerServiceWorker(): void {
 
 /**
  * Loads a new version when the person moves to another page, where no input can get lost. Waits as
- * long as something is being saved or a photo has not arrived.
+ * long as something is being saved, a photo has not arrived, or a change exists only in this window.
  */
 export function useNewVersion(): void {
   const { pathname } = useLocation()
   const queryClient = useQueryClient()
   useEffect(() => {
-    if (newVersionReady && !queryClient.isMutating() && !photoQueue(queryClient).isOpen()) window.location.reload()
+    const isBusy = queryClient.isMutating() > 0 || photoQueue(queryClient).isOpen() || outbox(queryClient).isOpen()
+    if (newVersionReady && !isBusy) window.location.reload()
   }, [pathname, queryClient])
 }

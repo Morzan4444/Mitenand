@@ -49,8 +49,8 @@ test('speichert nur die App-Hülle und startet damit auch ohne Verbindung', asyn
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('Keine Verbindung')
+  // The page notices by itself that the connection is back.
   await context.setOffline(false)
-  await page.getByRole('button', { name: 'Nochmals versuchen' }).click()
   await expect(page.getByRole('heading', { name: 'WG Sonnenweg' })).toBeVisible()
 })
 

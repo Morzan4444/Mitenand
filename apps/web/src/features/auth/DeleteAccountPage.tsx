@@ -11,6 +11,7 @@ import { Loaded } from '../../components/Loading'
 import { Page } from '../../components/Page'
 import { formatDay, t } from '../../i18n/de'
 import { lastHousehold } from '../household/lastHousehold'
+import { lastKnown } from '../lists/lastKnown'
 import { EntryRow } from '../money/EntryRow'
 import { ownBalance, People } from '../money/people'
 import { ExportButton } from './ExportButton'
@@ -27,6 +28,7 @@ export function DeleteAccountPage() {
     onSuccess: async () => {
       lastHousehold.forget()
       await signOut(queryClient)
+      lastKnown(queryClient).forgetAll()
       // A full page load leaves nothing of this person in memory, and "back" does not lead here.
       window.location.replace('/account/deleted')
     },
