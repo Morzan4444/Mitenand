@@ -80,8 +80,8 @@ button {
   outline-offset: 2px;
 }
 
-/* Receives the focus after a change of page; it is not a control. */
-h1:focus {
+/* Receive the focus when what had it is gone; they are no controls. */
+:is(h1, h2):focus {
   outline: none;
 }
 

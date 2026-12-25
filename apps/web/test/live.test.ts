@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react'
 import { useLive } from '../src/api/live'
 import { shoppingQuery, tasksQuery } from '../src/api/lists'
 import { balancesQuery } from '../src/api/money'
-import { createQueryClient, householdsQuery, meQuery } from '../src/api/queries'
+import { createQueryClient, householdsQuery, meQuery, refreshSoon } from '../src/api/queries'
 
 /** What the browser does by itself is left out: every test says what happens. */
 class FakeEventSource extends EventTarget {
@@ -118,6 +118,36 @@ test('dauert das Laden lange, läuft nie mehr als eine Anfrage, und die letzte �
   expect(loads).toEqual(['shopping'])
   await wait(20_000)
   expect(loads).toEqual(['shopping', 'shopping'])
+})
+
+test('bleibt eine Antwort ganz aus, hält das spätere Änderungen nicht für immer auf', async () => {
+  openWindow()
+  latest().opens()
+  await loaded()
+  answer = () => new Promise(() => {})
+  latest().says('change', 'shopping')
+  await wait(1000)
+  answer = () => Promise.resolve()
+  latest().fails()
+  await wait(5000)
+  latest().opens()
+  await wait(10_000)
+  expect(loads.filter((name) => name === 'shopping')).toHaveLength(2)
+})
+
+test('hängt schon das allererste Laden, beginnt die nächste Änderung von vorn', async () => {
+  const queryClient = createQueryClient()
+  const { queryKey } = shoppingQuery('h')
+  const queryFn = () => {
+    loads.push('shopping')
+    return loads.length === 1 ? new Promise<never>(() => {}) : Promise.resolve([])
+  }
+  const observer = new QueryObserver(queryClient, { queryKey, queryFn })
+  observer.subscribe(() => {})
+  refreshSoon(queryClient, queryKey)
+  await wait(1000)
+  expect(loads).toHaveLength(2)
+  expect(observer.getCurrentResult()).toMatchObject({ status: 'success', data: [] })
 })
 
 test('im verborgenen Fenster ist die Verbindung zu, danach wieder offen', async () => {

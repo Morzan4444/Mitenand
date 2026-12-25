@@ -118,6 +118,8 @@ function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEH
 }
 
 const PAUSE_MS = 300
+/** An answer that takes longer may never come and must not hold back what is asked for later. */
+const MAX_WAIT_MS = 10_000
 /** What is to be loaded again, and whether it has changed once more since loading began. */
 const refreshing = new WeakMap<QueryClient, Map<string, { again: boolean }>>()
 
@@ -140,11 +142,19 @@ export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey): void 
     while (state.again) {
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
       state.again = false
+      // An answer that is still on its way may be from before. The very first one would not be replaced.
+      await queryClient.cancelQueries({ queryKey })
       refresh(queryClient, [queryKey])
-      await refreshed(queryClient, queryKey)
+      await atMost(MAX_WAIT_MS, refreshed(queryClient, queryKey))
     }
     running.delete(key)
   })()
+}
+
+async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))])
+  clearTimeout(timer)
 }
 
 /**
