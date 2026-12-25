@@ -3,6 +3,8 @@
 # it, replaces its container and checks that everything is still there.
 #   scripts/smoke.sh            builds the image first
 #   scripts/smoke.sh <image>    tests an existing image
+# An existing image needs a built-in health check. Docker always keeps the one of the Dockerfile, but
+# images that Podman built through compose lack it; there, only compose.yaml checks the health.
 # Works with Docker and Podman; ENGINE=podman chooses one of them. Needs curl on the host.
 set -euo pipefail
 
