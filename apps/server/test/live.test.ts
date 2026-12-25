@@ -4,12 +4,13 @@ import type { AddressInfo } from 'node:net'
 import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises'
 import { eq, sql } from 'drizzle-orm'
 import { buildApp } from '../src/app.js'
-import { households, memberships, sessions } from '../src/db/schema.js'
+import { publicUser } from '../src/auth/sessions.js'
+import { emailOutbox, households, memberships, sessions, users } from '../src/db/schema.js'
 import { withHousehold } from '../src/households/access.js'
 import { announce, busTimes, createBus, type Change } from '../src/live/bus.js'
 import { liveLimits, liveTimes } from '../src/live/routes.js'
 import { DAY } from '../src/units.js'
-import { createHousehold, createTestApp, createUser } from './helpers.js'
+import { createHousehold, createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
 
 let t: Awaited<ReturnType<typeof createTestApp>>
 /** How many streams the server listens for, and what each of them would be told. */
@@ -205,17 +206,49 @@ describe('Zugang', () => {
     await vi.waitFor(() => expect(anna.isOpen).toBe(false))
   })
 
-  test('kann die Datenbank gerade nicht antworten, bleibt die Verbindung bis zur nächsten Prüfung', async () => {
+  test('neues Passwort und gelöschtes Konto beenden die Verbindung ebenso', async () => {
+    liveTimes.check = 100
+    const { householdId, members } = await createHousehold(t.app, ['Anna', 'Ben', 'Caro'])
+    const [anna, ben, caro] = await Promise.all(
+      [members.Anna, members.Ben, members.Caro].map(({ headers }) => listen(householdId, headers)),
+    )
+    const send = async (method: 'POST' | 'DELETE', url: string, payload: object, headers: Headers = {}) => {
+      const res = await t.app.inject({ method, url: `/api/v1${url}`, headers, payload })
+      expect(res.statusCode).toBeLessThan(300)
+    }
+    const [user] = await t.db.select(publicUser).from(users).where(eq(users.id, members.Anna.userId))
+    const { email } = user!
+    await send('POST', '/auth/forgot', { email })
+    const [mail] = await t.db.select().from(emailOutbox).where(eq(emailOutbox.to, email))
+    const token = /token=([\w-]+)/.exec(mail!.text!)![1]
+    expect(anna!.isOpen).toBe(true)
+    await send('POST', '/auth/reset', { token, password: 'ganz-neues-passwort' })
+    await vi.waitFor(() => expect(anna!.isOpen).toBe(false))
+    expect(ben!.isOpen).toBe(true)
+    await send('DELETE', '/me', { password: TEST_PASSWORD }, members.Ben.headers)
+    await vi.waitFor(() => expect(ben!.isOpen).toBe(false))
+    expect(caro!.isOpen).toBe(true)
+  })
+
+  test('erst wenn die Prüfung dreimal nacheinander scheitert, endet die Verbindung', async () => {
     liveTimes.check = 50
     const { householdId, members } = await createHousehold(t.app, ['Anna'])
     const anna = await listen(householdId, members.Anna.headers)
-    const failing = vi.spyOn(t.db, 'transaction').mockRejectedValue(new Error('no connection'))
-    onTestFinished(() => failing.mockRestore())
-    await vi.waitFor(() => expect(failing.mock.calls.length).toBeGreaterThan(1))
+    const original = t.db.transaction.bind(t.db)
+    const checks = vi.spyOn(t.db, 'transaction')
+    onTestFinished(() => checks.mockRestore())
+    const failure = new Error('no connection')
+    checks.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+    checks.mockImplementationOnce(original)
+    checks.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure)
+    await vi.waitFor(() => expect(checks.mock.calls.length).toBeGreaterThan(5))
     expect(anna.isOpen).toBe(true)
-    failing.mockRestore()
-    await moveOut(members.Anna.membershipId)
+
+    checks.mockClear()
+    checks.mockRejectedValue(failure)
     await vi.waitFor(() => expect(anna.isOpen).toBe(false))
+    expect(checks).toHaveBeenCalledTimes(3)
+    expect(anna.events()).toEqual([])
   })
 })
 
@@ -276,12 +309,15 @@ describe('Grenzen', () => {
     expect(ben.isOpen).toBe(true)
   })
 
-  test('wer schon beim Verbinden wieder abbricht, hinterlässt nichts', async () => {
+  test('wer schon beim Verbinden wieder abbricht, verdrängt niemanden und hinterlässt nichts', async () => {
     const { householdId, members } = await createHousehold(t.app, ['Anna'])
-    const req = httpRequest({ port: portOf(), path: pathOf(householdId), headers: members.Anna.headers })
+    const { headers } = members.Anna
+    const streams = []
+    for (let i = 0; i < 5; i++) streams.push(await listen(householdId, headers))
+    const req = httpRequest({ port: portOf(), path: pathOf(householdId), headers })
     req.on('error', () => {})
-    const subscribed = vi.spyOn(t.bus, 'subscribe')
-    onTestFinished(() => subscribed.mockRestore())
+    const checks = vi.spyOn(t.db, 'transaction')
+    onTestFinished(() => checks.mockRestore())
     await t.db.transaction(async (tx) => {
       await tx.execute(sql`lock table memberships in access exclusive mode`)
       req.end()
@@ -293,9 +329,17 @@ describe('Grenzen', () => {
       req.destroy()
       await sleep(50)
     })
-    await vi.waitFor(() => expect(subscribed).toHaveBeenCalled())
-    await vi.waitFor(() => expect(listeners.size).toBe(0))
+    // The second one is the check of the request, which goes on without its client.
+    await vi.waitFor(() => expect(checks.mock.settledResults[1]?.type).toBe('fulfilled'))
+    await sleep(50)
+    expect(streams.map((stream) => [stream.isOpen, stream.events()])).toEqual(Array(5).fill([true, []]))
+    expect(listeners.size).toBe(5)
   })
+})
+
+test('nur diese Route gilt als eine, die der Client beendet', () => {
+  const urls = t.routes.filter(({ config }) => config?.endsWithClient).map(({ url }) => url)
+  expect(urls).toEqual(['/api/v1/households/:hid/events'])
 })
 
 describe('Unterbrüche', () => {

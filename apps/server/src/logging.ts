@@ -1,4 +1,11 @@
-import type { FastifyRequest } from 'fastify'
+import { LogController, type FastifyReply, type FastifyRequest } from 'fastify'
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** The answer has no end of its own: that the client closes the connection is the normal case. */
+    endsWithClient?: boolean
+  }
+}
 
 // Letters, digits, "-" and "_" may be escaped, for example in "/%69nvites/". Everything that
 // separates the parts of an address stays as it is.
@@ -20,3 +27,11 @@ export const loggerOptions = {
     }),
   },
 }
+
+class AppLogController extends LogController {
+  override streamError(error: NodeJS.ErrnoException, req: FastifyRequest, reply: FastifyReply): void {
+    if (error.code === 'ERR_STREAM_PREMATURE_CLOSE' && req.routeOptions.config.endsWithClient) return
+    super.streamError(error, req, reply)
+  }
+}
+export const logController = new AppLogController()

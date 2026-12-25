@@ -9,7 +9,7 @@ import type { Config } from './config.js'
 import type { Db } from './db/client.js'
 import { AppError, errorHandler, sendNotFound } from './errors.js'
 import { registerHeaders, setHeaders } from './headers.js'
-import { loggerOptions } from './logging.js'
+import { logController, loggerOptions } from './logging.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
 import type { Bus } from './live/bus.js'
@@ -41,6 +41,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   const { config, db } = deps
   const app = Fastify({
     logger: config.NODE_ENV !== 'test' && loggerOptions,
+    logController,
     // Without it, a client that stays silent could keep its connection forever.
     requestTimeout: REQUEST_TIMEOUT,
     // Counted from this server outwards: what comes before the entries of our own proxies was
