@@ -78,8 +78,9 @@ export const accountExport = z.object({
 })
 
 /**
- * Everything about one person. Of others it contains only their display names. Closed settlements are
- * included, because these entries were visible to the person until the end.
+ * Everything about one person. Of others it contains only their display names and what they wrote in
+ * entries, templates and lists that concern this person. Closed settlements are included, because these
+ * entries were visible to the person until the end.
  */
 export function exportAccount({ db, now }: AppDeps, userId: string): Promise<z.infer<typeof accountExport>> {
   return db.transaction(

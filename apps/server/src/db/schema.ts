@@ -199,6 +199,7 @@ export const recurringRequests = pgTable(
     householdId: uuid('household_id').notNull(),
     id: uuid('id').notNull(),
     contentHash: text('content_hash').notNull(),
+    createdAt: instant('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )
@@ -259,6 +260,7 @@ export const taskRequests = pgTable(
     householdId: uuid('household_id').notNull(),
     id: uuid('id').notNull(),
     contentHash: text('content_hash').notNull(),
+    createdAt: instant('created_at').notNull(),
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )

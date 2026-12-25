@@ -49,14 +49,20 @@ test('eine fehlerhafte Datei wird ganz zurückgerollt und nicht vermerkt', async
   expect(await logged()).toEqual([2])
 })
 
-test('0010 zählt die Fotos, die es schon gibt', async () => {
+/** A database as it was before this migration. */
+async function databaseBefore(name: string) {
   const own = await createTestApp()
   onTestFinished(() => own.close())
   const source = join(import.meta.dirname, '../src/db/migrations')
-  const files = (await readdir(source)).filter((name) => name < '0010')
-  for (const name of files) await cp(join(source, name), join(dir, name))
+  const files = (await readdir(source)).filter((file) => file < name)
+  for (const file of files) await cp(join(source, file), join(dir, file))
   await own.db.$client.query('drop schema public cascade; create schema public')
   await runMigrations(own.db, dir)
+  return own
+}
+
+test('0010 zählt die Fotos, die es schon gibt', async () => {
+  const own = await databaseBefore('0010')
   const client = await own.db.$client.connect()
   // Only the photos matter here, so nothing checks for their entries.
   await client.query(`
@@ -68,4 +74,14 @@ test('0010 zählt die Fotos, die es schon gibt', async () => {
   await runMigrations(own.db)
   const { rows } = await own.db.$client.query('select receipt_bytes from storage_usage')
   expect(rows).toEqual([{ receipt_bytes: '4000000123' }])
+})
+
+test('0016 behält die Anfragen, die es schon gibt', async () => {
+  const own = await databaseBefore('0016')
+  await own.db.$client.query(`
+    with household as (insert into households (name, last_activity_at) values ('WG', now()) returning id)
+    insert into recurring_requests (household_id, id, content_hash) select id, gen_random_uuid(), 'x' from household`)
+  await runMigrations(own.db)
+  const { rows } = await own.db.$client.query('select content_hash, created_at from recurring_requests')
+  expect(rows).toEqual([{ content_hash: 'x', created_at: expect.any(Date) }])
 })

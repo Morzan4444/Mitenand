@@ -6,6 +6,7 @@ import { memberships, taskRequests, tasks, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, memberStatus, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
+import { dropOldRequests } from '../households/requests.js'
 import { lockForWriting } from '../ledger/rules.js'
 
 // Everything here runs inside of withHousehold.
@@ -76,7 +77,8 @@ export async function createTask(
   }
   if (assigneeId !== null) await assertActive(tx, household, assigneeId, now)
   await tx.insert(tasks).values({ ...content, id, householdId: household.id, createdBy: me.id, createdAt: now })
-  await tx.insert(taskRequests).values({ householdId: household.id, id, contentHash })
+  await dropOldRequests(tx, taskRequests, tasks, limit)
+  await tx.insert(taskRequests).values({ householdId: household.id, id, contentHash, createdAt: now })
   return { task: await getTask(tx, id), created: true }
 }
 
