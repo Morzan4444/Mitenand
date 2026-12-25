@@ -3,6 +3,7 @@ import { and, eq, gt, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
+import { assertActingUser } from './acting-user.js'
 import { createToken, hashToken } from './tokens.js'
 
 const COOKIE = 'wg_session'
@@ -65,6 +66,7 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
         .where(and(eq(sessions.tokenHash, credentials.tokenHash), gt(sessions.expiresAt, time)))
     : []
   if (!credentials || !found) throw unauthenticated()
+  assertActingUser(req, found.id)
 
   const { expiresAt, ...user } = found
   req.server.rememberAccount(credentials.tokenHash, user.id)
