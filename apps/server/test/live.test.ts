@@ -121,6 +121,34 @@ describe('Meldungen', () => {
     expect(anna.events()).toEqual([...Array(3).fill('change shopping'), 'change tasks'])
   })
 
+  test('jede Änderung an den Aufgaben wird gemeldet, eine Anfrage ohne Wirkung nicht', async () => {
+    const { householdId, members } = await createHousehold(t.app, ['Anna'])
+    const { headers } = members.Anna
+    const anna = await listen(householdId, headers)
+    const id = randomUUID()
+    const url = `/api/v1/households/${householdId}/tasks`
+    const send = async (method: 'POST' | 'PUT' | 'DELETE', path: string, payload?: object) =>
+      (await t.app.inject({ method, url: url + path, headers, ...(payload && { payload }) })).statusCode
+    const content = { title: 'Bad putzen', note: '', assigneeId: null, dueOn: null }
+    // The answers to the first request and to its repetition.
+    const steps = [
+      { step: () => send('POST', '', { id, title: 'Putzen' }), answers: [201, 200] },
+      { step: () => send('PUT', `/${id}`, { ...content, version: 1 }), answers: [200, 200] },
+      { step: () => send('PUT', `/${id}/done`, { done: true }), answers: [200, 200] },
+      { step: () => send('PUT', `/${id}/done`, { done: false }), answers: [200, 200] },
+      { step: () => send('DELETE', `/${id}`), answers: [204, 404] },
+    ]
+    for (const [i, { step, answers }] of steps.entries()) {
+      const first = await step()
+      await vi.waitFor(() => expect(anna.events()).toHaveLength(i + 1))
+      expect([first, await step()]).toEqual(answers)
+    }
+    // Messages keep their order, so one from a repetition would arrive before this one.
+    await add(householdId, headers)
+    await vi.waitFor(() => expect(anna.events()).toContain('change shopping'))
+    expect(anna.events()).toEqual([...Array(5).fill('change tasks'), 'change shopping'])
+  })
+
   test('eine andere WG erfährt nichts', async () => {
     const own = await createHousehold(t.app, ['Anna'])
     const other = await createHousehold(t.app, ['Caro'])

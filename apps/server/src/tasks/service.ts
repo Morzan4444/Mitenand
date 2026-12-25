@@ -8,6 +8,7 @@ import { currentHousehold, memberStatus, type Household, type Membership } from 
 import { todayIn } from '../households/dates.js'
 import { dropOldRequests } from '../households/requests.js'
 import { lockForWriting } from '../ledger/rules.js'
+import { announce } from '../live/bus.js'
 
 // Everything here runs inside of withHousehold.
 
@@ -79,6 +80,7 @@ export async function createTask(
   await tx.insert(tasks).values({ ...content, id, householdId: household.id, createdBy: me.id, createdAt: now })
   await dropOldRequests(tx, taskRequests, tasks, limit)
   await tx.insert(taskRequests).values({ householdId: household.id, id, contentHash, createdAt: now })
+  await announce(tx, 'tasks')
   return { task: await getTask(tx, id), created: true }
 }
 
@@ -105,6 +107,7 @@ export async function updateTask(
   // Whoever moved out may stay assigned, so that the others can still change the rest.
   if (assigneeId !== null && assigneeId !== before.assigneeId) await assertActive(tx, household, assigneeId, now)
   await tx.update(tasks).set({ ...after, version: version + 1 }).where(isTask(id))
+  await announce(tx, 'tasks')
   return getTask(tx, id)
 }
 
@@ -117,6 +120,7 @@ export async function setTaskDone(tx: Tx, me: Membership, id: string, done: bool
     .update(tasks)
     .set(done ? { doneAt: now, doneBy: me.id } : { doneAt: null, doneBy: null })
     .where(isTask(id))
+  await announce(tx, 'tasks')
   return getTask(tx, id)
 }
 
@@ -124,6 +128,7 @@ export async function deleteTask(tx: Tx, me: Membership, id: string, now: Date):
   await lockForWriting(tx, me.id, now)
   const { rowCount } = await tx.delete(tasks).where(isTask(id))
   if (!rowCount) throw notFound()
+  await announce(tx, 'tasks')
 }
 
 const hashContent = ({ title, note, assigneeId, dueOn }: TaskContent) =>
