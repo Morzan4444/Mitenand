@@ -60,6 +60,8 @@ test('Passwort vergessen, neu setzen und damit anmelden', async ({ page, context
   await context.clearCookies()
   await page.goto('/login')
   await page.getByRole('link', { name: 'Passwort vergessen?' }).click()
+  // The page before has a field with the same name.
+  await expect(page.getByRole('heading', { name: 'Passwort vergessen' })).toBeVisible()
   await page.getByLabel('E-Mail').fill(email)
   await page.getByRole('button', { name: 'Link anfordern' }).click()
   await expect(page.getByRole('heading', { name: 'Schau in dein Postfach' })).toBeVisible()
