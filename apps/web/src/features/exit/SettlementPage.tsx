@@ -1,4 +1,5 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
 import { exitKeys, settlementQuery, type Settlement } from '../../api/money'
@@ -8,8 +9,11 @@ import { ErrorNotice } from '../../components/ErrorNotice'
 import { Loaded } from '../../components/Loading'
 import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
+import { useTold } from '../../useJustSaved'
 import { useHousehold } from '../household/HouseholdLayout'
+import { LinksRevoked } from '../household/LinksRevoked'
 import { EntryRow } from '../money/EntryRow'
+import { MoreButton, shownPages } from '../money/MoneyPage'
 import { People } from '../money/people'
 import { Transfers } from '../money/Transfers'
 
@@ -17,9 +21,19 @@ import { Transfers } from '../money/Transfers'
 export function SettlementPage() {
   const household = useHousehold()
   const { mid = '' } = useParams()
+  const linksRevoked = useTold('linksRevoked')
+  const query = useInfiniteQuery(settlementQuery(household.id, mid))
   return (
-    <Loaded fullPage query={useQuery(settlementQuery(household.id, mid))}>
-      {(settlement) => <Details household={household} mid={mid} settlement={settlement} />}
+    <Loaded fullPage query={shownPages(query)}>
+      {(settlement) => (
+        <Details
+          household={household}
+          mid={mid}
+          settlement={settlement}
+          notice={linksRevoked && household.me.status === 'active' && <LinksRevoked to={`/h/${household.id}/household`} />}
+          more={<MoreButton query={query} />}
+        />
+      )}
     </Loaded>
   )
 }
@@ -30,7 +44,7 @@ interface Props {
   settlement: Settlement
 }
 
-function Details({ household, mid, settlement }: Props) {
+function Details({ household, mid, settlement, notice, more }: Props & { notice: ReactNode; more: ReactNode }) {
   const { status, balance, transfers, entries, members } = settlement
   const people = new People(members, household)
   const livesHere = household.me.status === 'active'
@@ -43,6 +57,7 @@ function Details({ household, mid, settlement }: Props) {
       {...(livesHere && { back: `${base}/household` })}
       {...(status === 'active' && { lead: t('settlement.stillHere') })}
     >
+      {notice}
       <section className={`own-balance ${direction}`} aria-label={t('settlement.balance')}>
         <p>{direction === 'even' ? t('balance.own.even') : people.say(`settlement.${direction}`, mid)}</p>
         {balance !== 0 && <p className="money">{people.money(Math.abs(balance))}</p>}
@@ -84,6 +99,7 @@ function Details({ household, mid, settlement }: Props) {
               ))}
             </ul>
           )}
+          {more}
         </section>
       </div>
     </Page>

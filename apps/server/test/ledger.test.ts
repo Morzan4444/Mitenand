@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { Split } from '@wg-app/money'
 import { and, eq, sql } from 'drizzle-orm'
 import { entries, entryHistory, entryShares, households, memberships, recurringExpenses } from '../src/db/schema.js'
-import { withHousehold } from '../src/households/access.js'
-import { createExpense, loadBalances } from '../src/ledger/service.js'
+import { withHousehold, withHouseholdAsSystem } from '../src/households/access.js'
+import { bookRecurring, loadBalances } from '../src/ledger/service.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
@@ -180,14 +180,12 @@ describe('Ausgaben und Zahlungen', () => {
     expect(await activity()).toEqual(at(15))
 
     t.setNow(at(16))
-    const ctx = { userId: wg.members.Anna.userId, householdId: wg.householdId }
-    const input = { id: randomUUID(), date: TODAY, description: 'Miete', amount: 100, payerId: wg.id.Anna, split: wg.all }
-    const recurring = { recurringId: await wg.addTemplate(), recurringDueOn: TODAY }
-    const { entry } = await withHousehold(t, ctx, (tx) => createExpense(tx, { ...input, ...recurring }, null, t.now()))
-    expect(entry.createdBy).toBeNull()
+    const template = { id: await wg.addTemplate(), householdId: wg.householdId, description: 'Miete', amount: 100, payerId: wg.id.Anna }
+    const due = [{ date: TODAY, split: wg.all }]
+    await withHouseholdAsSystem(t, wg.householdId, (tx) => bookRecurring(tx, template, due, t.now()))
     expect(await activity()).toEqual(at(15))
-    const [row] = await t.db.select().from(entries).where(eq(entries.id, input.id))
-    expect(row).toMatchObject(recurring)
+    const [row] = await t.db.select().from(entries).where(eq(entries.recurringId, template.id))
+    expect(row).toMatchObject({ createdBy: null, recurringDueOn: TODAY, date: TODAY })
   })
 
   test.each<[string, (id: Record<Name, string>) => Payload, string]>([

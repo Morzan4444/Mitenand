@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { computeBalances, resolveSplit, suggestTransfers, type Entry, type Share, type Split } from '@wg-app/money'
-import { and, asc, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { resolveSplit, suggestTransfers, type Share, type Split } from '@wg-app/money'
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { entries, entryHistory, entryShares, households, memberships, users, type EntryContent } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
@@ -18,10 +19,13 @@ import {
 import { todayIn } from '../households/dates.js'
 import { listMembers } from '../households/service.js'
 import { deleteReceiptsOf, type StoredFile } from '../receipts/store.js'
+import { assertReadable } from '../validation.js'
 
 // Everything here runs inside of withHousehold.
 
 const PAGE_SIZE = 50
+/** A statement can hold about 65,000 values, and every participant needs four. */
+const BOOK_AT_ONCE = 500
 
 type EntryRow = typeof entries.$inferSelect
 type StoredEntry = EntryRow & { shares: Share[]; receiptIds: string[] }
@@ -51,53 +55,105 @@ export interface WriteOff {
 /** Without a date, it is today in the time zone of the household. */
 type Undated<T extends { date: string }> = Omit<T, 'date'> & { date?: string | undefined }
 type New<T extends { date: string }> = Undated<T> & { id: string }
-type Recurrence =
-  | { recurringId: string; recurringDueOn: string }
-  | { recurringId?: undefined; recurringDueOn?: undefined }
 
 type Draft = Undated<EntryContent> & { kind: EntryRow['kind'] }
 
 /**
- * Books an expense. Repeating the call with the same id and content returns the existing entry in
- * its present state. `actorId` null stands for the system, whose bookings are no sign of activity.
+ * Books an expense, if `limit` leaves room. Repeating the call with the same id and content returns
+ * the existing entry in its present state.
  */
-export function createExpense(tx: Tx, input: New<ExpenseContent> & Recurrence, actorId: string | null, now: Date) {
-  const { recurringId, recurringDueOn } = input
-  return createEntry(tx, input.id, expenseDraft(input), actorId, now, { recurringId, recurringDueOn })
+export function createExpense(tx: Tx, input: New<ExpenseContent>, actorId: string, limit: number, now: Date) {
+  return createEntry(tx, input.id, expenseDraft(input), actorId, now, limit)
+}
+
+/**
+ * How many more entries fit. The limit is for valid ones and stops new expenses. Deleted ones take up
+ * space too, so there is a second one: with them, expenses end at twice the limit. What settles a debt
+ * only ends at three times the limit, so that there is always room for it after the last expense.
+ */
+export async function roomForEntries(tx: Tx, limit: number, purpose: 'expense' | 'settling'): Promise<number> {
+  if (limit === 0) return Infinity
+  const [found] = await tx
+    .select({ stored: count(), valid: sql<number>`count(*) filter (where ${entries.deletedAt} is null)`.mapWith(Number) })
+    .from(entries)
+    .where(eq(entries.householdId, currentHousehold))
+  const { stored, valid } = found!
+  return Math.max(0, purpose === 'settling' ? 3 * limit - stored : Math.min(limit - valid, 2 * limit - stored))
+}
+
+async function assertRoom(tx: Tx, limit: number, kind: Draft['kind']): Promise<void> {
+  if (kind === 'expense' && (await roomForEntries(tx, limit, 'expense')) > 0) return
+  if ((await roomForEntries(tx, limit, 'settling')) === 0) {
+    const message = 'Diese WG hat die höchste Zahl von Buchungen erreicht, auch für Zahlungen. Gelöschte zählen mit.'
+    throw new AppError(409, 'TOO_MANY_ENTRIES', message)
+  }
+  if (kind === 'expense') {
+    throw new AppError(409, 'LIMIT_REACHED', 'Diese WG hat die höchste Zahl von Buchungen erreicht.')
+  }
+}
+
+/**
+ * Books what a recurring expense has due, all at once, because the household is locked meanwhile.
+ * Everybody involved must be able to take part on their date; that is up to the caller. No sign of
+ * activity, because nobody did it.
+ */
+export async function bookRecurring(
+  tx: Tx,
+  { id: recurringId, householdId, description, amount, payerId }: Omit<ExpenseContent, 'date' | 'split'> & { id: string; householdId: string },
+  due: Pick<ExpenseContent, 'date' | 'split'>[],
+  now: Date,
+): Promise<void> {
+  for (let i = 0; i < due.length; i += BOOK_AT_ONCE) {
+    const drafts = due.slice(i, i + BOOK_AT_ONCE).map(({ date, split }) => {
+      const { shares, ...columns } = expenseDraft({ description, amount, payerId, split })
+      const id = randomUUID()
+      const row = { ...columns, id, householdId, date, recurringId, recurringDueOn: date, createdBy: null, createdAt: now }
+      return { row, shares: shares.map((share) => ({ ...share, householdId, entryId: id })) }
+    })
+    await tx.insert(entries).values(drafts.map(({ row }) => row))
+    await tx.insert(entryShares).values(drafts.flatMap(({ shares }) => shares))
+  }
 }
 
 /** Like `createExpense`, for money that one member gave another. */
-export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string | null, now: Date) {
-  return createEntry(tx, input.id, paymentDraft(input), actorId, now)
+export function createPayment(tx: Tx, input: New<PaymentContent>, actorId: string, limit: number, now: Date) {
+  return createEntry(tx, input.id, paymentDraft(input), actorId, now, limit)
 }
 
 /**
  * For payments that people report themselves: whoever moved out may only do so for payments of their
  * own. `status` is the one of `me`.
  */
-export async function reportPayment(tx: Tx, me: Membership, status: MemberStatus, input: New<PaymentContent>, now: Date) {
+export async function reportPayment(
+  tx: Tx,
+  me: Membership,
+  status: MemberStatus,
+  input: New<PaymentContent>,
+  limit: number,
+  now: Date,
+) {
   if (status !== 'active') {
     const involved = await findMembers(tx, [input.payerId, input.toId])
     if (!involved.some((m) => m.userId === me.userId)) throw movedOut()
   }
-  return createPayment(tx, input, me.id, now)
+  return createPayment(tx, input, me.id, limit, now)
 }
 
 /** Like `createExpense`. Who may do it is up to the caller; the state of the member is checked here. */
-export function createWriteOff(tx: Tx, input: WriteOff, actorId: string, now: Date) {
+export function createWriteOff(tx: Tx, input: WriteOff, actorId: string, limit: number, now: Date) {
   const { id, memberId, direction, amount, split } = input
   const shares = resolveSplit(amount, split)
   const draft = { date: undefined, description: '', amount, payerId: memberId, toId: null, direction, shares }
-  return createEntry(tx, id, { ...draft, kind: 'writeOff', split: sorted(split) }, actorId, now)
+  return createEntry(tx, id, { ...draft, kind: 'writeOff', split: sorted(split) }, actorId, now, limit)
 }
 
 async function createEntry(
   tx: Tx,
   id: string,
   { kind, ...draft }: Draft,
-  actorId: string | null,
+  actorId: string,
   now: Date,
-  recurrence: Partial<Recurrence> = {},
+  limit: number,
 ): Promise<{ entry: StoredEntry; created: boolean }> {
   const household = await lockForWriting(tx, actorId, now)
   const existing = await findEntry(tx, id)
@@ -111,13 +167,14 @@ async function createEntry(
     return { entry: existing, created: false }
   }
 
+  await assertRoom(tx, limit, kind)
   const today = todayIn(household.timezone, now)
   const content = { ...draft, date: draft.date ?? today }
   await assertUnlocked(tx, participants(content))
   await assertAllowed(tx, kind, content, today)
   const { shares, ...columns } = content
   const householdId = household.id
-  await tx.insert(entries).values({ ...columns, ...recurrence, id, householdId, kind, createdBy: actorId, createdAt: now })
+  await tx.insert(entries).values({ ...columns, id, householdId, kind, createdBy: actorId, createdAt: now })
   await insertShares(tx, householdId, id, shares)
   return { entry: await getEntry(tx, id), created: true }
 }
@@ -135,6 +192,7 @@ export async function updateEntry(
   if (entry.kind !== input.kind) {
     throw new AppError(409, 'KIND_FIXED', 'Die Art einer Buchung ist nicht änderbar.')
   }
+  if (input.description !== entry.description) assertReadable(input.description)
   const { kind, ...draft } = input.kind === 'expense' ? expenseDraft(input) : paymentDraft(input)
   const before = contentOf(entry)
   const after = { ...draft, date: input.date }
@@ -188,14 +246,14 @@ function toPage<T extends Cursor>(rows: T[]): Page<T> {
   return { entries: page, next: last ? { date: last.date, id: last.id } : null }
 }
 
-export async function listEntries(tx: Tx, after: Cursor | undefined): Promise<Page<StoredEntry>> {
+export async function listEntries(tx: Tx, after: Cursor | undefined, condition?: SQL): Promise<Page<StoredEntry>> {
   // The date comes from the cursor, because the entry may have been moved to another day since. Its
   // place in the order of creation never changes.
   const older =
     after &&
     sql`(${entries.date}, ${entries.seq}) <
       (${after.date}::date, (select c.seq from entries c where c.household_id = ${currentHousehold} and c.id = ${after.id}))`
-  const rows = await selectEntries(tx, and(isNull(entries.deletedAt), older))
+  const rows = await selectEntries(tx, and(isNull(entries.deletedAt), condition, older))
     .orderBy(desc(entries.date), desc(entries.seq))
     .limit(PAGE_SIZE + 1)
   return toPage(rows)
@@ -281,28 +339,51 @@ export async function listHistory(tx: Tx, entryId: string) {
     .orderBy(asc(entryHistory.id))
 }
 
-/** Balance per member in cents; members without any entry are missing. The sum is always 0. */
+/**
+ * Balance per member in cents; members without any entry are missing. The sum is always 0. Does the
+ * same as `computeBalances` in packages/money, but without loading every entry.
+ */
 export async function loadBalances(tx: Tx, householdId: string): Promise<Map<string, number>> {
-  const { kind, amount, payerId, toId, direction } = entries
-  const rows = await tx
-    .select({ kind, amount, payerId, toId, direction, shares: sharesOfEntry })
+  const { rows } = await tx.execute<{ member_id: string; balance: string }>(sql`
+    with valid as (
+      select id, kind, amount, payer_id, to_id, case when direction = 'credit' then -1 else 1 end as sign
+      from entries where household_id = ${householdId} and deleted_at is null
+    )
+    select member_id, sum(amount) as balance from (
+      select payer_id as member_id, sign * amount as amount from valid
+      union all
+      select to_id, -amount from valid where kind = 'payment'
+      union all
+      select s.member_id, -v.sign * s.amount
+      from valid v join entry_shares s on s.household_id = ${householdId} and s.entry_id = v.id
+    ) as changes group by member_id`)
+  return new Map(rows.map((row) => [row.member_id, Number(row.balance)]))
+}
+
+/**
+ * Where one member stands, with one page of the entries behind it. `memberIds` are all people who
+ * occur in any of them. The queries only match each other within a snapshot, see withHousehold.
+ */
+export async function loadPosition(tx: Tx, householdId: string, memberId: string, after: Cursor | undefined) {
+  const balances = await loadBalances(tx, householdId)
+  const transfers = suggestTransfers(balances).filter(({ fromId, toId }) => fromId === memberId || toId === memberId)
+  const mine = takesPart([memberId])
+  const mentioned = await tx
+    .selectDistinct({ id: sql<string | null>`mentioned.id` })
     .from(entries)
-    .where(and(eq(entries.householdId, householdId), isNull(entries.deletedAt)))
-  return computeBalances(rows.map(toMoneyEntry))
+    .innerJoin(
+      sql`lateral (
+        select entries.payer_id as id union all select entries.to_id union all select entries.created_by
+        union all select s.member_id from entry_shares s
+          where s.household_id = entries.household_id and s.entry_id = entries.id) as mentioned`,
+      sql`mentioned.id is not null`,
+    )
+    .where(and(eq(entries.householdId, currentHousehold), isNull(entries.deletedAt), mine))
+  const memberIds = new Set([memberId, ...transfers.flatMap(({ fromId, toId }) => [fromId, toId]), ...mentioned.map(({ id }) => id!)])
+  return { balance: balances.get(memberId) ?? 0, transfers, memberIds: [...memberIds], ...(await listEntries(tx, after, mine)) }
 }
 
-/** Where one member stands. All from one query, so that the balance always matches the entries. */
-export async function loadPosition(tx: Tx, memberId: string) {
-  const all = await selectEntries(tx, isNull(entries.deletedAt)).orderBy(desc(entries.date), desc(entries.seq))
-  const balances = computeBalances(all.map(toMoneyEntry))
-  return {
-    balance: balances.get(memberId) ?? 0,
-    transfers: suggestTransfers(balances).filter(({ fromId, toId }) => fromId === memberId || toId === memberId),
-    entries: all.filter((entry) => participants(entry).includes(memberId)),
-  }
-}
-
-/** Expenses with this member before the first or after the last day, as the API shows entries. */
+/** Expenses with this member before the first or after the last day, as the API shows entries; at most one page. */
 export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: string, leftOn: string | null) {
   const rows = await selectEntries(
     tx,
@@ -312,16 +393,20 @@ export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: st
       or(eq(entries.payerId, memberId), isSharedBy([memberId])),
       or(lt(entries.date, joinedOn), leftOn === null ? undefined : gt(entries.date, leftOn)),
     ),
-  ).orderBy(desc(entries.date), desc(entries.seq))
-  return rows.map(entryView)
+  )
+    .orderBy(desc(entries.date), desc(entries.seq))
+    .limit(PAGE_SIZE + 1)
+  return { entries: rows.slice(0, PAGE_SIZE).map(entryView), more: rows.length > PAGE_SIZE }
 }
 
 /** Valid entries in which one of these members takes part, newest first. */
 export const listEntriesWith = (tx: Tx, memberIds: string[]): Promise<StoredEntry[]> => {
-  const { payerId, toId, date, seq, deletedAt } = entries
-  const takesPart = or(inArray(payerId, memberIds), inArray(toId, memberIds), isSharedBy(memberIds))
-  return selectEntries(tx, and(isNull(deletedAt), takesPart)).orderBy(desc(date), desc(seq))
+  const { date, seq, deletedAt } = entries
+  return selectEntries(tx, and(isNull(deletedAt), takesPart(memberIds))).orderBy(desc(date), desc(seq))
 }
+
+const takesPart = (memberIds: string[]) =>
+  or(inArray(entries.payerId, memberIds), inArray(entries.toId, memberIds), isSharedBy(memberIds))
 
 const isSharedBy = (memberIds: string[]) => sql`exists (
   select from entry_shares s
@@ -393,8 +478,12 @@ async function assertWriteOff(tx: Tx, content: EntryContent, today: string): Pro
     throw new AppError(409, 'NOT_MOVED_OUT', 'Die Person ist noch nicht ausgezogen.')
   }
   const others = await findMembers(tx, shares.map((share) => share.memberId))
-  // Whoever moved back in is still the same person.
-  if (others.some((m) => memberStatus(m, today) !== 'active' || m.userId === person.userId)) {
+  // Whoever moved back in is still the same person. The app cannot offer the right choice, because the
+  // list of members does not tell which memberships of somebody else belong together.
+  if (others.some((m) => m.userId === person.userId && memberStatus(m, today) === 'active')) {
+    throw new AppError(400, 'SAME_PERSON', 'Der Betrag lässt sich nicht auf die Person selbst verteilen.')
+  }
+  if (others.some((m) => memberStatus(m, today) !== 'active')) {
     const message = 'Verteilen lässt sich der Betrag nur auf andere, die in der WG wohnen.'
     throw new AppError(400, 'NOT_ACTIVE_MEMBER', message)
   }
@@ -535,13 +624,4 @@ export function sorted(split: Split): Split {
     case 'exact':
       return { mode: 'exact', shares: split.shares.toSorted(byMember).map((share) => ({ ...share, amount: share.amount + 0 })) }
   }
-}
-
-type MoneyColumns = Pick<StoredEntry, 'kind' | 'amount' | 'payerId' | 'toId' | 'direction' | 'shares'>
-
-function toMoneyEntry({ kind, amount, payerId, toId, direction, shares }: MoneyColumns): Entry {
-  if (kind === 'expense') return { kind, payerId, amount, shares }
-  // The database guarantees both columns for their kind.
-  if (kind === 'payment') return { kind, fromId: payerId, toId: toId!, amount }
-  return { kind, memberId: payerId, direction: direction!, amount, shares }
 }

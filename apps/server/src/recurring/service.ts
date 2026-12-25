@@ -1,14 +1,15 @@
 import { dueDates, nextDueDate, resolveSplit, type Split } from '@wg-app/money'
 import { and, asc, eq, isNull, lt, or } from 'drizzle-orm'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { AppDeps } from '../app.js'
 import type { Tx } from '../db/client.js'
 import { entries, households, memberships, recurringExpenses, recurringRequests } from '../db/schema.js'
 import { AppError, loggable, notFound } from '../errors.js'
+import { assertBelow } from '../households/service.js'
 import { currentHousehold, isMemberOn, lockHousehold, withHouseholdAsSystem, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { createExpense, lockForWriting, sorted } from '../ledger/service.js'
+import { bookRecurring, lockForWriting, roomForEntries, sorted } from '../ledger/service.js'
 
 type Template = typeof recurringExpenses.$inferSelect
 type PausedReason = NonNullable<Template['pausedReason']>
@@ -16,12 +17,17 @@ export type TemplateContent = Pick<
   Template,
   'description' | 'amount' | 'payerId' | 'split' | 'rhythm' | 'startOn' | 'endOn'
 >
+/** From the configuration; 0 switches one off. */
+interface Limits {
+  LIMIT_ENTRIES_PER_HOUSEHOLD: number
+  LIMIT_TEMPLATES_PER_HOUSEHOLD: number
+}
 
 /**
  * Books everything that is due in all households, including what was missed while the server was
  * down, and returns the number of new entries. May run in parallel.
  */
-export async function bookDueExpenses(deps: Pick<AppDeps, 'db' | 'now'>, signal?: AbortSignal): Promise<number> {
+export async function bookDueExpenses(deps: Pick<AppDeps, 'config' | 'db' | 'now'>, signal?: AbortSignal): Promise<number> {
   // Templates past their end are left out as soon as bookOpenDates has marked them as finished.
   const { pausedReason, endOn, lastBookedOn } = recurringExpenses
   const candidates = await deps.db
@@ -42,7 +48,8 @@ export async function bookDueExpenses(deps: Pick<AppDeps, 'db' | 'now'>, signal?
         const current = await findTemplate(tx, id)
         if (!current || current.pausedReason) return 0
         const now = deps.now()
-        const result = await bookOpenDates(tx, current, todayIn(household.timezone, now), now)
+        const limit = deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD
+        const result = await bookOpenDates(tx, current, todayIn(household.timezone, now), limit, now)
         await save(tx, result.template)
         return result.booked
       })
@@ -65,6 +72,7 @@ export async function createTemplate(
   tx: Tx,
   me: Membership,
   { id, ...input }: TemplateContent & { id: string },
+  limits: Limits,
   now: Date,
 ): Promise<{ template: ReturnType<typeof view>; created: boolean }> {
   const household = await lockForWriting(tx, me.id, now)
@@ -81,19 +89,25 @@ export async function createTemplate(
     return { template: view(await getTemplate(tx, id)), created: false }
   }
 
+  const count = await tx.$count(recurringExpenses, eq(recurringExpenses.householdId, currentHousehold))
+  const message = 'Diese WG hat die höchste Zahl von wiederkehrenden Ausgaben erreicht.'
+  assertBelow(limits.LIMIT_TEMPLATES_PER_HOUSEHOLD, count, message)
+  const entryLimit = limits.LIMIT_ENTRIES_PER_HOUSEHOLD
   const today = todayIn(household.timezone, now)
   assertStart(content.startOn, today)
   const draft = { ...content, lastBookedOn: null, missedOn: [] }
   const members = await loadMembers(tx)
   assertContent(draft, members)
   assertBookable(draft, members)
+  await assertRoom(tx, draft, today, entryLimit)
   const [template] = await tx
     .insert(recurringExpenses)
     .values({ ...content, id, householdId: household.id, createdBy: me.id })
     .returning()
   if (!template) throw new Error('recurring expense was not created')
   await tx.insert(recurringRequests).values({ householdId: household.id, id, contentHash })
-  return { template: view(await save(tx, (await bookOpenDates(tx, template, today, now)).template)), created: true }
+  const booked = await bookOpenDates(tx, template, today, entryLimit, now)
+  return { template: view(await save(tx, booked.template)), created: true }
 }
 
 /** Does not depend on the order in which the properties were written. */
@@ -110,7 +124,14 @@ function hashContent(content: TemplateContent): string {
  * schedule counts from today on. The new content applies to due dates only where the old one was not
  * possible, for example because the payer left. A paused template stays paused until it is resumed.
  */
-export async function updateTemplate(tx: Tx, me: Membership, id: string, changes: Partial<TemplateContent>, now: Date) {
+export async function updateTemplate(
+  tx: Tx,
+  me: Membership,
+  id: string,
+  changes: Partial<TemplateContent>,
+  { LIMIT_ENTRIES_PER_HOUSEHOLD: limit }: Limits,
+  now: Date,
+) {
   const household = await lockForWriting(tx, me.id, now)
   const today = todayIn(household.timezone, now)
   let before = await getTemplate(tx, id)
@@ -120,11 +141,11 @@ export async function updateTemplate(tx: Tx, me: Membership, id: string, changes
   assertContent({ ...before, ...changes }, members)
   if (!isActive) return view(await save(tx, applyChanges(before, changes, today)))
 
-  before = (await bookOpenDates(tx, before, today, now)).template
+  before = (await bookOpenDates(tx, before, today, limit, now)).template
   const after = { ...applyChanges(before, changes, today), pausedReason: null }
   // Other changes must not fail because somebody is about to leave; the template then pauses.
   if (changes.payerId || changes.split) assertBookable(after, members)
-  return view(await save(tx, (await bookOpenDates(tx, after, today, now)).template))
+  return view(await save(tx, (await bookOpenDates(tx, after, today, limit, now)).template))
 }
 
 function applyChanges(before: Template, changes: Partial<TemplateContent>, today: string): Template {
@@ -148,8 +169,18 @@ export async function deleteTemplate(tx: Tx, me: Membership, id: string, now: Da
   if (!rowCount) throw notFound()
 }
 
-/** Ends a pause and books the dates since then, or with `skipMissed` only those from today on. */
-export async function resumeTemplate(tx: Tx, me: Membership, id: string, skipMissed: boolean, now: Date) {
+/**
+ * Ends a pause and books the dates since then, or with `skipMissed` only those from today on. If there
+ * was no room, it leaves out the one of today as well: otherwise it could not go on today.
+ */
+export async function resumeTemplate(
+  tx: Tx,
+  me: Membership,
+  id: string,
+  skipMissed: boolean,
+  { LIMIT_ENTRIES_PER_HOUSEHOLD: limit }: Limits,
+  now: Date,
+) {
   const household = await lockForWriting(tx, me.id, now)
   const today = todayIn(household.timezone, now)
   const paused = await getTemplate(tx, id)
@@ -157,26 +188,38 @@ export async function resumeTemplate(tx: Tx, me: Membership, id: string, skipMis
 
   const resumed = { ...paused, pausedReason: null }
   if (skipMissed) {
-    resumed.missedOn = paused.missedOn.filter((date) => date >= today)
-    resumed.lastBookedOn = latest(paused.lastBookedOn, dayBefore(today))
+    const lastSkipped = paused.pausedReason === 'ENTRY_LIMIT' ? today : dayBefore(today)
+    resumed.missedOn = paused.missedOn.filter((date) => date > lastSkipped)
+    resumed.lastBookedOn = latest(paused.lastBookedOn, lastSkipped)
   }
   assertBookable(resumed, await loadMembers(tx))
-  return view(await save(tx, (await bookOpenDates(tx, resumed, today, now)).template))
+  await assertRoom(tx, resumed, today, limit)
+  return view(await save(tx, (await bookOpenDates(tx, resumed, today, limit, now)).template))
 }
 
 /**
  * Before the settlement of `leaving` is closed, everything due must be booked: afterwards the others
- * would pay that person's share. Needs the lock on the household.
+ * would pay that person's share. The limit for expenses does not count for the dates on which they
+ * lived here, not even if it has paused the template already. Needs the lock on the household.
  */
-export async function bookBeforeClosing(tx: Tx, leaving: Membership, today: string, now: Date): Promise<void> {
+export async function bookBeforeClosing(
+  tx: Tx,
+  leaving: Membership & { leftOn: string },
+  today: string,
+  limit: number,
+  now: Date,
+): Promise<void> {
   const blocking = []
   for (let template of await loadTemplates(tx)) {
-    if (!template.pausedReason) {
-      template = await save(tx, (await bookOpenDates(tx, template, today, now)).template)
-    }
-    // Whatever is still open now belongs to a paused template.
     const { id, description, payerId, split } = template
     const concerned = isForAll(split) || [payerId, ...chosenMembers(split)].includes(leaving.id)
+    const canBook = () => template.pausedReason === null || template.pausedReason === 'ENTRY_LIMIT'
+    if (concerned && canBook()) {
+      template = (await bookOpenDates(tx, template, leaving.leftOn, limit, now, 'settling')).template
+    }
+    if (canBook()) template = (await bookOpenDates(tx, template, today, limit, now)).template
+    await save(tx, template)
+    // Whatever is still open now belongs to a paused template.
     if (concerned && openDates(template, today).some((date) => isMemberOn(leaving, date))) {
       blocking.push({ id, description })
     }
@@ -188,30 +231,36 @@ export async function bookBeforeClosing(tx: Tx, leaving: Membership, today: stri
 }
 
 /**
- * Books in order up to the first date that is not possible, and pauses there. Returns the template
+ * Books in order up to the first date that is not possible, and pauses there, as it does when the
+ * household has no room for more: nothing may be left out without anybody noticing. Returns the template
  * as it stands then, still to be saved. Needs the lock on the household.
  */
-async function bookOpenDates(tx: Tx, template: Template, today: string, now: Date) {
+async function bookOpenDates(
+  tx: Tx,
+  template: Template,
+  today: string,
+  limit: number,
+  now: Date,
+  purpose: 'expense' | 'settling' = 'expense',
+) {
   const dates = openDates(template, today)
   const members = await loadMembers(tx)
-  const { id, description, amount, payerId } = template
+  const room = dates.length > 0 ? await roomForEntries(tx, limit, purpose) : 0
   let { lastBookedOn } = template
   let pausedReason: PausedReason | null = null
-  let booked = 0
+  const due = []
   for (const date of dates) {
-    pausedReason = findProblem(template, members, date)
+    pausedReason = findProblem(template, members, date) ?? (due.length < room ? null : 'ENTRY_LIMIT')
     if (pausedReason) break
-    const split = splitOn(template.split, members, date)
-    const recurrence = { recurringId: id, recurringDueOn: date }
-    await createExpense(tx, { id: randomUUID(), date, description, amount, payerId, split, ...recurrence }, null, now)
+    due.push({ date, split: splitOn(template.split, members, date) })
     lastBookedOn = latest(lastBookedOn, date)
-    booked++
   }
+  await bookRecurring(tx, template, due, now)
   // Marks it as finished, so that bookDueExpenses need not look at it again.
   if (!pausedReason && hasEnded(template, today)) lastBookedOn = latest(lastBookedOn, template.endOn)
   // The missed dates come first in `dates`.
-  const missedOn = template.missedOn.slice(booked)
-  return { template: { ...template, lastBookedOn, missedOn, pausedReason }, booked }
+  const missedOn = template.missedOn.slice(due.length)
+  return { template: { ...template, lastBookedOn, missedOn, pausedReason }, booked: due.length }
 }
 
 type Schedule = Pick<Template, 'rhythm' | 'startOn' | 'endOn' | 'lastBookedOn' | 'missedOn'>
@@ -290,6 +339,7 @@ function assertContent({ amount, payerId, split, startOn, endOn }: TemplateConte
 const problemMessages: Record<PausedReason, string> = {
   PAYER_LEFT: 'Die zahlende Person wohnt am nächsten Termin nicht in der WG.',
   SPLIT_INVALID: 'Nicht alle Beteiligten wohnen am nächsten Termin in der WG.',
+  ENTRY_LIMIT: 'Diese WG hat die höchste Zahl von Buchungen erreicht.',
 }
 
 /** The next date that is not booked yet can be booked, as far as known today. */
@@ -297,6 +347,14 @@ function assertBookable(template: Schedule & Pick<Template, 'payerId' | 'split'>
   const next = nextOpenDate(template)
   const problem = next && findProblem(template, members, next)
   if (problem) throw new AppError(409, problem, problemMessages[problem])
+}
+
+/** What is due by now can be booked, at least the first date. */
+async function assertRoom(tx: Tx, template: Schedule, today: string, limit: number): Promise<void> {
+  const next = nextOpenDate(template)
+  if (next && next <= today && (await roomForEntries(tx, limit, 'expense')) === 0) {
+    throw new AppError(409, 'ENTRY_LIMIT', problemMessages.ENTRY_LIMIT)
+  }
 }
 
 const isTemplate = (id: string) =>

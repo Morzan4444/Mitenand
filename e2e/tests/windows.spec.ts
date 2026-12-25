@@ -62,3 +62,16 @@ test('erhält das Fenster den Fokus, prüft es, wer angemeldet ist', async ({ pa
   await first.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(first.getByLabel('Name')).toHaveValue('Ben')
 })
+
+test('erfährt ein Fenster nichts von der neuen Anmeldung, verhindert der Server die Änderung', async ({ page: first, context }) => {
+  const anna = await signUp(context, 'Anna')
+  await first.goto('/account')
+  await first.getByLabel('Name').fill('Annina')
+  // Not through the app, so nothing tells the window.
+  const ben = await signUp(context, 'Ben')
+  const answer = first.waitForResponse((response) => response.request().method() === 'PATCH')
+  await first.getByRole('button', { name: 'Speichern' }).click()
+  expect((await answer).status()).toBe(409)
+  await expect(first.getByLabel('Name')).toHaveValue('Ben')
+  expect([await nameOf(anna.email), await nameOf(ben.email)]).toEqual(['Anna', 'Ben'])
+})

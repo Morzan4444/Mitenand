@@ -57,14 +57,15 @@ interface HouseholdContext {
  * - `lock: true` locks the household before looking at the membership, so that nobody who is demoted
  *   or moves out in the meantime can finish what they started. Needed for everything that writes, and
  *   therefore the default with `admin: true`; only a mere read may set it to false there.
+ * - `snapshot: true` is for reading only: all queries see the household at the same moment.
  */
 export async function withHousehold<T>(
   { db, now }: Pick<AppDeps, 'db' | 'now'>,
-  ctx: HouseholdContext & { allow?: 'active' | 'any'; admin?: boolean; lock?: boolean },
+  ctx: HouseholdContext & { allow?: 'active' | 'any'; admin?: boolean; lock?: boolean; snapshot?: boolean },
   fn: (tx: Tx, me: Membership, status: MemberStatus) => Promise<T>,
 ): Promise<T> {
   assertUuid(ctx.householdId)
-  return db.transaction(async (tx) => {
+  const run = async (tx: Tx) => {
     await enterHousehold(tx, ctx.householdId)
     if (ctx.lock ?? ctx.admin) await lockHousehold(tx, ctx.householdId)
     const { me, status } = await findAccess(tx, ctx, now())
@@ -73,7 +74,8 @@ export async function withHousehold<T>(
       throw adminRequired()
     }
     return fn(tx, me, status)
-  })
+  }
+  return db.transaction(run, ctx.snapshot ? { isolationLevel: 'repeatable read', accessMode: 'read only' } : undefined)
 }
 
 /**

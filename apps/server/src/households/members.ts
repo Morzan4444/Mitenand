@@ -5,7 +5,7 @@ import { AppError, notFound } from '../errors.js'
 import { listExpensesOutside } from '../ledger/service.js'
 import { currentHousehold, lockHousehold, type Membership } from './access.js'
 import { todayIn } from './dates.js'
-import { assertAdminRemains, listMembers, type Changes } from './service.js'
+import { assertAdminRemains, listMembers, revokeOpenInvites, type Changes } from './service.js'
 
 // Everything here runs inside of withHousehold.
 
@@ -15,11 +15,14 @@ export async function findMember(tx: Tx, membershipId: string): Promise<Membersh
   return member
 }
 
-/** The only way to change a role or the dates of a membership. */
+/**
+ * The only way to change a role or the dates of a membership. Admins know the links of all open
+ * invitations, so these end when one of them leaves or is no admin any more.
+ */
 export async function updateMember(
   tx: Tx,
   membershipId: string,
-  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn'>>,
+  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn' | 'exitSetByAdmin' | 'exitSetAt'>>,
   now: Date,
 ) {
   const household = await lockHousehold(tx, currentHousehold)
@@ -29,6 +32,9 @@ export async function updateMember(
     await assertDates(tx, target, changes.joinedOn ?? target.joinedOn, leftOn)
   }
   await tx.update(memberships).set(changes).where(isMember(target.id))
+  if (target.role === 'admin' && (changes.role === 'member' || changes.leftOn)) {
+    await revokeOpenInvites(tx, household.id, now)
+  }
   assertAdminRemains(await listMemberships(tx), todayIn(household.timezone, now))
   return getMember(tx, household.id, target.id, now)
 }
@@ -58,10 +64,10 @@ async function assertDates(tx: Tx, target: Membership, joinedOn: string, leftOn:
     const message = 'Die Person hat in diesem Zeitraum bereits eine andere Mitgliedschaft in dieser WG.'
     throw new AppError(409, 'MEMBERSHIPS_OVERLAP', message)
   }
-  const entries = await listExpensesOutside(tx, target.id, joinedOn, leftOn)
+  const { entries, more } = await listExpensesOutside(tx, target.id, joinedOn, leftOn)
   if (entries.length > 0) {
     const message = 'Es gibt Ausgaben mit dieser Person ausserhalb der Zeit, in der sie in der WG wohnt.'
-    throw new AppError(409, 'EXPENSES_AFTER_EXIT', message, undefined, { entries })
+    throw new AppError(409, 'EXPENSES_AFTER_EXIT', message, undefined, { entries, more })
   }
 }
 

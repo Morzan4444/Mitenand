@@ -31,7 +31,7 @@ export function Invites({ household }: { household: Household }) {
           )
         }
       </Loaded>
-      <ErrorNotice error={create.error} />
+      <ErrorNotice error={create.error} texts={{ LIMIT_REACHED: t('invites.limit') }} />
       <button type="button" className="button" disabled={create.isPending} onClick={() => create.mutate()}>
         {t('invites.create')}
       </button>

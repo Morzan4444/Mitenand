@@ -877,6 +877,8 @@ export interface paths {
                             leftOn: string | null;
                             /** @enum {string} */
                             status: "active" | "movedOut" | "closed";
+                            /** @description Nur Admins können diesen Auszug zurücknehmen oder verschieben */
+                            exitSetByAdmin: boolean;
                             /** @description Auch bei früheren eigenen Mitgliedschaften */
                             isSelf: boolean;
                         }[];
@@ -942,6 +944,8 @@ export interface paths {
                             leftOn: string | null;
                             /** @enum {string} */
                             status: "active" | "movedOut" | "closed";
+                            /** @description Nur Admins können diesen Auszug zurücknehmen oder verschieben */
+                            exitSetByAdmin: boolean;
                         };
                     };
                 };
@@ -1945,6 +1949,8 @@ export interface paths {
                             leftOn: string | null;
                             /** @enum {string} */
                             status: "active" | "movedOut" | "closed";
+                            /** @description Nur Admins können diesen Auszug zurücknehmen oder verschieben */
+                            exitSetByAdmin: boolean;
                         };
                     };
                 };
@@ -1986,7 +1992,9 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    cursor?: string;
+                };
                 header?: never;
                 path: {
                     hid: string;
@@ -2014,6 +2022,7 @@ export interface paths {
                                 toId: string;
                                 amount: number;
                             }[];
+                            /** @description Neueste zuerst; alles andere gilt für die ganze Abrechnung */
                             entries: {
                                 date: string;
                                 description: string;
@@ -2064,6 +2073,7 @@ export interface paths {
                                 /** @description Belegfotos, ältestes zuerst */
                                 receiptIds: string[];
                             }[];
+                            nextCursor: string | null;
                             /** @description Alle, die darin vorkommen */
                             members: {
                                 /** Format: uuid */
@@ -2470,6 +2480,8 @@ export interface paths {
                             leftOn: string | null;
                             /** @enum {string} */
                             status: "active" | "movedOut" | "closed";
+                            /** @description Nur Admins können diesen Auszug zurücknehmen oder verschieben */
+                            exitSetByAdmin: boolean;
                         };
                     };
                 };
@@ -2541,7 +2553,7 @@ export interface paths {
                             };
                             startOn: string;
                             endOn: string | null;
-                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID" | "ENTRY_LIMIT") | null;
                             /** Format: uuid */
                             createdBy: string;
                             /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
@@ -2651,7 +2663,7 @@ export interface paths {
                             };
                             startOn: string;
                             endOn: string | null;
-                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID" | "ENTRY_LIMIT") | null;
                             /** Format: uuid */
                             createdBy: string;
                             /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
@@ -2701,7 +2713,7 @@ export interface paths {
                             };
                             startOn: string;
                             endOn: string | null;
-                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID" | "ENTRY_LIMIT") | null;
                             /** Format: uuid */
                             createdBy: string;
                             /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
@@ -2802,7 +2814,7 @@ export interface paths {
                         /** @description Beendet in demselben Schritt auch die Pause: beides oder nichts */
                         resume?: {
                             /**
-                             * @description Ausgelassene Termine vor heute nicht nachtragen
+                             * @description Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht
                              * @default false
                              */
                             skipMissed?: boolean;
@@ -2853,7 +2865,7 @@ export interface paths {
                             };
                             startOn: string;
                             endOn: string | null;
-                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID" | "ENTRY_LIMIT") | null;
                             /** Format: uuid */
                             createdBy: string;
                             /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */
@@ -2888,7 +2900,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description Ausgelassene Termine vor heute nicht nachtragen
+                         * @description Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht
                          * @default false
                          */
                         skipMissed?: boolean;
@@ -2938,7 +2950,7 @@ export interface paths {
                             };
                             startOn: string;
                             endOn: string | null;
-                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID") | null;
+                            pausedReason: ("PAYER_LEFT" | "SPLIT_INVALID" | "ENTRY_LIMIT") | null;
                             /** Format: uuid */
                             createdBy: string;
                             /** @description Nächster noch nicht gebuchter Termin, bei einer Pause der erste ausgelassene; leer nach dem Ende */

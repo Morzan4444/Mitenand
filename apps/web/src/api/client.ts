@@ -4,6 +4,21 @@ import type { paths } from './schema'
 /** Use together with `call`: `call(client.GET('/api/v1/me'))`. */
 export const client = createClient<paths>()
 
+// All windows share the session cookie. Every write says whose screen it comes from, so that the
+// server can refuse it with OTHER_USER if somebody else has signed in since.
+let shownUser: string | null = null
+
+/** Null while nobody is signed in. */
+export const showUser = (id: string | null) => void (shownUser = id)
+export const actingUser = (): Record<string, string> => (shownUser === null ? {} : { 'x-acting-user': shownUser })
+
+client.use({
+  onRequest({ request }) {
+    if (request.method === 'GET') return
+    for (const [name, value] of Object.entries(actingUser())) request.headers.set(name, value)
+  },
+})
+
 /** A failed request. `code` is the one from the server, or NETWORK_ERROR if there was no answer. */
 export class ApiError extends Error {
   constructor(

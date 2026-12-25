@@ -12,6 +12,11 @@ export type Template = Json<'/api/v1/households/{hid}/recurring'>[number]
 
 const key = (hid: string, ...parts: string[]) => ['household', hid, ...parts]
 
+/** An entry that moved between two pages while they were loaded must not appear twice. */
+const entriesOf = <E extends { id: string }>(pages: { entries: E[] }[]): E[] => [
+  ...new Map(pages.flatMap(({ entries }) => entries).map((entry) => [entry.id, entry])).values(),
+]
+
 const loadPage = (hid: string, deleted: boolean, cursor?: string) =>
   call(
     client.GET('/api/v1/households/{hid}/entries', {
@@ -25,8 +30,7 @@ export const entriesQuery = (hid: string, deleted = false) =>
     queryFn: ({ pageParam }) => loadPage(hid, deleted, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
-    // An entry that moved between two pages while they were loaded must not appear twice.
-    select: ({ pages }) => [...new Map(pages.flatMap(({ entries }) => entries).map((entry) => [entry.id, entry])).values()],
+    select: ({ pages }) => entriesOf(pages),
   })
 
 /** One entry, deleted or not. */
@@ -48,11 +52,17 @@ export const balancesQuery = (hid: string) =>
     queryFn: () => call(client.GET('/api/v1/households/{hid}/balances', { params: { path: { hid } } })),
   })
 
+/** The entries come in pages; everything else is about all of them, whichever page it is from. */
 export const settlementQuery = (hid: string, mid: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: key(hid, 'settlement', mid),
-    queryFn: () =>
-      call(client.GET('/api/v1/households/{hid}/members/{mid}/settlement', { params: { path: { hid, mid } } })),
+    queryFn: ({ pageParam: cursor }) => {
+      const params = { path: { hid, mid }, query: { ...(cursor && { cursor }) } }
+      return call(client.GET('/api/v1/households/{hid}/members/{mid}/settlement', { params }))
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
+    select: ({ pages }): Settlement => ({ ...pages.at(-1)!, entries: entriesOf(pages) }),
   })
 
 export const recurringQuery = (hid: string) =>

@@ -1,5 +1,5 @@
 import type { Share, Split } from '@wg-app/money'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, call, client, newId } from '../../api/client'
@@ -22,7 +22,7 @@ import { SplitFields } from '../money/SplitFields'
 export function WriteOffPage() {
   const household = useHousehold()
   const { mid = '' } = useParams()
-  const settlement = useQuery(settlementQuery(household.id, mid))
+  const settlement = useInfiniteQuery(settlementQuery(household.id, mid))
   const members = useQuery(membersQuery(household.id))
   const balances = useQuery(balancesQuery(household.id))
   return (
@@ -93,7 +93,7 @@ export function WaivePage() {
   const household = useHousehold()
   const { mid = '' } = useParams()
   return (
-    <Loaded fullPage query={useQuery(settlementQuery(household.id, mid))}>
+    <Loaded fullPage query={useInfiniteQuery(settlementQuery(household.id, mid))}>
       {(settlement) => <WaiveCredit household={household} mid={mid} settlement={settlement} />}
     </Loaded>
   )

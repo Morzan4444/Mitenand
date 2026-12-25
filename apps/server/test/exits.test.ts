@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, sql } from 'drizzle-orm'
 import { entries, memberships } from '../src/db/schema.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
-import { createHousehold, createTestApp, whileLocked } from './helpers.js'
+import { createHousehold, createTestApp, TEST_PASSWORD, whileLocked } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')
 const AFTER = new Date('2027-02-05T12:00:00Z')
@@ -108,6 +108,64 @@ type Response = Awaited<ReturnType<Household['call']>>
 const code = (res: Response) => [res.statusCode, res.body ? res.json().error?.code : undefined]
 const promote = (wg: Household, name: Name) => wg.ok('PATCH', `/members/${wg.id[name]}`, { role: 'admin' })
 
+describe('Ein Auszug, den ein Admin eingetragen hat', () => {
+  const shown = async (wg: Household, name: Name, as: Name = name) =>
+    (await wg.ok('GET', '/members', undefined, as)).find((m: { id: string }) => m.id === wg.id[name])
+  const FORBIDDEN = [403, 'EXIT_SET_BY_ADMIN']
+
+  test('lässt sich von der Person selbst weder zurücknehmen noch verschieben', async () => {
+    const wg = await setUp()
+    expect((await wg.setExit('Ben', TODAY)).json()).toMatchObject({ exitSetByAdmin: true })
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+    expect(code(await wg.setExit('Ben', '2027-01-11', 'Ben'))).toEqual(FORBIDDEN)
+    expect(await shown(wg, 'Ben')).toMatchObject({ leftOn: TODAY, exitSetByAdmin: true })
+    // Another admin may.
+    await promote(wg, 'Caro')
+    expect((await wg.setExit('Ben', EXIT, 'Caro')).statusCode).toBe(200)
+    expect((await wg.withdraw('Ben', 'Caro')).statusCode).toBe(204)
+    expect(await shown(wg, 'Ben')).toMatchObject({ leftOn: null, exitSetByAdmin: false })
+  })
+
+  test('bleibt es auch, wenn die Person früher geht', async () => {
+    const wg = await setUp()
+    await wg.setExit('Ben', EXIT)
+    expect((await wg.setExit('Ben', '2027-01-20', 'Ben')).json()).toMatchObject({ exitSetByAdmin: true })
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+    expect(code(await wg.setExit('Ben', '2027-01-21', 'Ben'))).toEqual(FORBIDDEN)
+  })
+
+  test('bleibt es, wenn die Person als Admin dasselbe Datum nochmals speichert', async () => {
+    const wg = await setUp()
+    await promote(wg, 'Ben')
+    await wg.setExit('Ben', EXIT)
+    expect((await wg.setExit('Ben', EXIT, 'Ben')).json()).toMatchObject({ exitSetByAdmin: true })
+    await wg.ok('PATCH', `/members/${wg.id.Ben}`, { role: 'member' })
+    expect(code(await wg.withdraw('Ben', 'Ben'))).toEqual(FORBIDDEN)
+  })
+
+  test('den eigenen nimmt jede Person selbst zurück, auch nach einem zurückgenommenen fremden', async () => {
+    const wg = await setUp()
+    await wg.setExit('Ben', EXIT)
+    await wg.withdraw('Ben')
+    expect((await wg.setExit('Ben', EXIT, 'Ben')).json()).toMatchObject({ exitSetByAdmin: false })
+    expect((await wg.setExit('Ben', '2027-02-10', 'Ben')).statusCode).toBe(200)
+    expect((await wg.withdraw('Ben', 'Ben')).statusCode).toBe(204)
+    // An admin decides about their own.
+    await promote(wg, 'Caro')
+    await wg.setExit('Anna', EXIT, 'Caro')
+    expect((await wg.withdraw('Anna', 'Anna')).statusCode).toBe(204)
+  })
+
+  test('verhindert nicht, dass die Person ihr Konto löscht', async () => {
+    const wg = await setUp()
+    await wg.setExit('Ben', EXIT)
+    const { headers } = wg.members.Ben
+    const payload = { password: TEST_PASSWORD }
+    expect((await t.app.inject({ method: 'DELETE', url: '/api/v1/me', headers, payload })).statusCode).toBe(204)
+    expect(await shown(wg, 'Ben', 'Anna')).toMatchObject({ leftOn: TODAY })
+  })
+})
+
 describe('Austritt', () => {
   test('mit offenen Schulden verändert er keinen Saldo', async () => {
     const wg = await withDebt()
@@ -190,6 +248,7 @@ describe('Austritt', () => {
       code: 'EXPENSES_AFTER_EXIT',
       message: expect.any(String),
       entries: [paid, shared],
+      more: false,
     })
     expect((await wg.setExit('Caro', '2027-01-08')).json().error.entries).toEqual([paid])
     // Neither the deleted expense nor the payment counts.
@@ -270,7 +329,7 @@ describe('Die letzte Admin-Person', () => {
   test('kann gehen, wenn sonst niemand länger bleibt; danach bleibt auch niemand ohne Admin zurück', async () => {
     const wg = await setUp()
     await wg.setExit('Ben', '2027-01-20')
-    await wg.setExit('Caro', EXIT)
+    await wg.setExit('Caro', EXIT, 'Caro')
     expect(code(await wg.setExit('Anna', '2027-01-30'))).toEqual([409, 'LAST_ADMIN'])
     expect((await wg.setExit('Anna', EXIT)).statusCode).toBe(200)
     expect(code(await wg.withdraw('Caro', 'Caro'))).toEqual([409, 'LAST_ADMIN'])
@@ -284,9 +343,9 @@ describe('Die letzte Admin-Person', () => {
     const other = await setUp()
     const url = `/api/v1/households/${householdId}`
     const { headers } = members.Anna
-    const invite = (await t.app.inject({ method: 'POST', url: `${url}/invites`, headers })).json()
     const exit = `${url}/members/${members.Anna.membershipId}/exit`
     expect((await t.app.inject({ method: 'PUT', url: exit, headers, payload: { leftOn: EXIT } })).statusCode).toBe(200)
+    const invite = (await t.app.inject({ method: 'POST', url: `${url}/invites`, headers })).json()
     const accept = () =>
       t.app.inject({ method: 'POST', url: `/api/v1/invites/${invite.code}/accept`, headers: other.members.Ben.headers })
     const refused = await accept()
@@ -358,6 +417,7 @@ describe('Schlussabrechnung', () => {
         { fromId: wg.id.Caro, toId: wg.id.Ben, amount: 2600 },
         { fromId: wg.id.Caro, toId: wg.id.Anna, amount: 1900 },
       ],
+      nextCursor: null,
     })
     expect(own.map((e: { amount: number }) => e.amount)).toEqual([1500, 3000])
     expect(res.body).not.toContain(foreign.id)
@@ -383,6 +443,7 @@ describe('Schlussabrechnung', () => {
       balance: 0,
       transfers: [],
       entries: [],
+      nextCursor: null,
       members: [{ id: expect.any(String), name: 'Caro' }],
     })
   })
@@ -426,7 +487,7 @@ describe('Eigene Mitgliedschaften', () => {
     expect(await self('Anna')).toEqual([wg.id.Anna])
     const members = await wg.ok('GET', '/members')
     for (const member of members) {
-      expect(Object.keys(member).sort()).toEqual(['id', 'isSelf', 'joinedOn', 'leftOn', 'name', 'role', 'status'])
+      expect(Object.keys(member).sort()).toEqual(['exitSetByAdmin', 'id', 'isSelf', 'joinedOn', 'leftOn', 'name', 'role', 'status'])
     }
   })
 
@@ -516,9 +577,10 @@ describe('Abschreibung und Verzicht', () => {
     await wg.setExit('Ben', EXIT)
     t.setNow(AFTER)
     const again = await wg.rejoin('Caro')
-    for (const split of [wg.equal('Anna', 'Ben'), wg.equal('Caro'), { mode: 'equal', memberIds: [wg.id.Anna, again] }]) {
+    for (const split of [wg.equal('Anna', 'Ben'), wg.equal('Caro')]) {
       expect(await send(split)).toEqual([400, 'NOT_ACTIVE_MEMBER'])
     }
+    expect(await send({ mode: 'equal', memberIds: [wg.id.Anna, again] })).toEqual([400, 'SAME_PERSON'])
     expect(await send({ mode: 'equal', memberIds: [randomUUID()] })).toEqual([400, 'UNKNOWN_MEMBER'])
     expect(await send(wg.equal('Anna'))).toEqual([201, undefined])
   })

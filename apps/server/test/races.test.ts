@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { entries, entryHistory, memberships } from '../src/db/schema.js'
-import { withHouseholdAsSystem } from '../src/households/access.js'
-import { createExpense } from '../src/ledger/service.js'
-import { createHousehold, createTestApp, whileLocked } from './helpers.js'
+import { createHousehold, createTestApp, TEST_PASSWORD, whileLocked } from './helpers.js'
 
 // Every test holds the household lock until the requests wait for it in a known order.
 
@@ -41,6 +39,7 @@ async function setUp() {
   })
   return {
     householdId,
+    annasHeaders: members.Anna.headers,
     id,
     call,
     expense,
@@ -99,14 +98,39 @@ test('Währung ändern und erste Buchung: nur in dieser Reihenfolge möglich', a
   expect((await second.race(b.book, b.change)).map(code)).toEqual([[201, undefined], [409, 'CURRENCY_FIXED']])
 })
 
-test('dieselbe Buchung des Systems, gleichzeitig angelegt, zählt einmal', async () => {
+test('dieselbe Ausgabe, mehrmals gleichzeitig gesendet, zählt einmal', async () => {
   const wg = await setUp()
   const input = wg.expense()
-  const book = () => withHouseholdAsSystem(t, wg.householdId, (tx) => createExpense(tx, input, null, t.now()))
-  const results = await whileLocked(t.db, wg.householdId, [book, book, book])
-  expect(results.map((result) => result.created).sort()).toEqual([false, false, true])
+  const book = () => wg.call('POST', '/expenses', input)
+  expect((await wg.race(book, book, book)).map(code)).toEqual([[201, undefined], [200, undefined], [200, undefined]])
   expect(await t.db.$count(entries, eq(entries.householdId, wg.householdId))).toBe(1)
   expect(await wg.balances()).toMatchObject({ Anna: 100, Ben: -100 })
+})
+
+describe('Anna trägt den Auszug von Ben ein, während sie selbst', () => {
+  /** Both lock the person first and then wait for the household. */
+  const setUpWithAdmins = async () => {
+    const wg = await setUp()
+    expect((await wg.call('PATCH', `/members/${wg.id('Caro')}`, { role: 'admin' })).statusCode).toBe(200)
+    const anna = (method: 'POST' | 'DELETE', url: string, payload?: object) => () =>
+      t.app.inject({ method, url: `/api/v1${url}`, headers: wg.annasHeaders, ...(payload && { payload }) })
+    const setExit = () => wg.call('PUT', `/members/${wg.id('Ben')}/exit`, { leftOn: '2027-01-20' })
+    return { ...wg, anna, setExit }
+  }
+
+  test('ihr Konto löscht', async () => {
+    const wg = await setUpWithAdmins()
+    const results = await wg.race(wg.setExit, wg.anna('DELETE', '/me', { password: TEST_PASSWORD }))
+    expect(results.map(code)).toEqual([[200, undefined], [204, undefined]])
+  })
+
+  test('eine Einladung derselben WG annimmt', async () => {
+    const wg = await setUpWithAdmins()
+    const { code: invite } = (await wg.call('POST', '/invites')).json()
+    const results = await wg.race(wg.setExit, wg.anna('POST', `/invites/${invite}/accept`))
+    // The exit has ended the invitation.
+    expect(results.map(code)).toEqual([[200, undefined], [410, 'INVITE_INVALID']])
+  })
 })
 
 describe('Schlussabrechnung abschliessen', () => {

@@ -4,9 +4,11 @@ import {
   QueryCache,
   QueryClient,
   queryOptions,
+  type FetchQueryOptions,
+  type Query,
   type QueryKey,
 } from '@tanstack/react-query'
-import { ApiError, call, client, hasCode } from './client'
+import { ApiError, call, client, hasCode, showUser } from './client'
 import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
 
@@ -83,7 +85,9 @@ const HOUSEHOLDS: readonly QueryKey[] = [['households'], ['household']]
  */
 const changedNothing = (error: unknown) =>
   error instanceof ApiError &&
-  (error.status === 0 ? error.code !== 'NETWORK_ERROR' : [401, 403, 429].includes(error.status))
+  (error.status === 0
+    ? error.code !== 'NETWORK_ERROR'
+    : [401, 403, 429].includes(error.status) || error.code === 'OTHER_USER')
 
 /**
  * Loads again what is on the screen and forgets the rest, so that no page opens with an old balance.
@@ -91,8 +95,27 @@ const changedNothing = (error: unknown) =>
 function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEHOLDS): void {
   for (const queryKey of affects) {
     // The list of households stays: every page needs it to open.
-    if (queryKey[0] === 'household') queryClient.removeQueries({ queryKey, type: 'inactive' })
+    if (queryKey[0] === 'household') {
+      const predicate = ({ meta, state }: Query) => !(meta?.forWrite && state.fetchStatus === 'fetching')
+      queryClient.removeQueries({ queryKey, type: 'inactive', predicate })
+    }
     void queryClient.invalidateQueries({ queryKey })
+  }
+}
+
+/**
+ * For what a write has to load while it is running. Unlike a page that was left, it still waits for
+ * the answer, so that no refresh may take the request away. A new person still ends it.
+ */
+export async function fetchForWrite<T, K extends QueryKey>(
+  queryClient: QueryClient,
+  options: FetchQueryOptions<T, Error, T, K>,
+): Promise<T> {
+  try {
+    return await queryClient.fetchQuery({ ...options, staleTime: 0, meta: { forWrite: true } })
+  } finally {
+    // It may be from before another write, so no page may open with it.
+    queryClient.removeQueries({ queryKey: options.queryKey, exact: true, type: 'inactive' })
   }
 }
 
@@ -115,6 +138,7 @@ export function createQueryClient(): QueryClient {
       onSuccess: (_data, _variables, _result, { meta }) => refresh(queryClient, meta?.affects),
       onError: (error, _variables, _result, { meta }) => {
         onError(error)
+        if (hasCode(error, 'OTHER_USER')) startOver(queryClient)
         if (!changedNothing(error)) refresh(queryClient, meta?.affects)
       },
     }),
@@ -129,12 +153,15 @@ export function createQueryClient(): QueryClient {
     },
   })
   forgetOnUserChange(queryClient)
-  onChangeInOtherWindow(() => {
-    forget(queryClient)
-    // Without `me`, no screen of the previous person stays, and with it no button to press.
-    void queryClient.resetQueries(meQuery)
-  })
+  onChangeInOtherWindow(() => startOver(queryClient))
   return queryClient
+}
+
+/** The session belongs to somebody else now. */
+function startOver(queryClient: QueryClient): void {
+  forget(queryClient)
+  // Without `me`, no screen of the previous person stays, and with it no button to press.
+  void queryClient.resetQueries(meQuery)
 }
 
 // By itself, TanStack Query only notices when a window becomes visible, not when somebody turns to
@@ -164,6 +191,7 @@ function forgetOnUserChange(queryClient: QueryClient): void {
     const id = user?.id ?? null
     const changed = userId !== undefined && id !== userId
     userId = id
+    showUser(id)
     if (changed) forget(queryClient)
   })
 }

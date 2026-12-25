@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 
-/** Whether the previous page has just saved something. Told once, not again after reloading or going back. */
-export function useJustSaved(): boolean {
+/** What the previous page has just done. Told once, not again after reloading or going back. */
+export const useJustSaved = () => useTold('saved')
+
+/** `what` is the key in the state that the previous page has passed to `navigate`. */
+export function useTold(what: 'saved' | 'linksRevoked'): boolean {
   const { pathname, state } = useLocation()
   const navigate = useNavigate()
-  const told = (state as { saved?: true } | null)?.saved === true
-  const [saved] = useState(told)
+  const told = (state as Partial<Record<typeof what, true>> | null)?.[what] === true
+  const [first] = useState(told)
   useEffect(() => {
     if (told) void navigate(pathname, { replace: true, state: null })
   }, [told, navigate, pathname])
-  return saved
+  return first
 }

@@ -73,7 +73,9 @@ function ExitForm({ household, members, member, isMe }: Props) {
       const left = await queryClient.fetchQuery(householdsQuery).catch(() => undefined)
       if (left && !left.some(({ id }) => id === household.id)) return navigate('/households', { replace: true })
       const next = status === 'active' ? 'household' : `members/${member.id}/settlement`
-      return navigate(`${base}/${next}`, { replace: true })
+      // An admin knows the links, so they also end when one leaves.
+      const linksRevoked = !isMe || household.me.role === 'admin'
+      return navigate(`${base}/${next}`, { replace: true, state: linksRevoked ? { linksRevoked } : null })
     },
   })
   const withdraw = useMutation({
@@ -82,12 +84,17 @@ function ExitForm({ household, members, member, isMe }: Props) {
     onSuccess: () => navigate(`${base}/household`, { replace: true }),
   })
 
+  // Whoever has to leave may only go earlier.
+  const isFixed = isMe && member.exitSetByAdmin && household.me.role !== 'admin'
+  const setBy = !member.exitSetByAdmin ? null : !isMe ? 'other' : isFixed ? 'you' : 'youAsAdmin'
+
   const staying = members.filter(
     (other) => other.id !== member.id && other.status === 'active' && (other.leftOn === null || other.leftOn > leftOn),
   )
   return (
     <>
       <p>{isMe ? t('exit.explain.you') : t('exit.explain.other', { name: member.name })}</p>
+      {setBy && <p>{t(`exit.setByAdmin.${setBy}`)}</p>}
       <Form onSubmit={() => save.mutate()}>
         <TextField
           label={t('exit.leftOn')}
@@ -95,7 +102,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
           type="date"
           value={leftOn}
           min={member.joinedOn}
-          max="9999-12-31"
+          max={isFixed ? member.leftOn! : '9999-12-31'}
           onChange={(event) => {
             setLeftOn(event.target.value)
             save.reset()
@@ -113,7 +120,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
         <ExitError error={save.error} household={household} members={members} isMe={isMe} />
         <SubmitButton pending={save.isPending}>{t('common.save')}</SubmitButton>
       </Form>
-      {member.leftOn !== null && member.status === 'active' && (
+      {member.leftOn !== null && member.status === 'active' && !isFixed && (
         <>
           <ErrorNotice error={withdraw.error} />
           <ConfirmButton
@@ -133,7 +140,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
 
 /** Explains what stands in the way and leads there. */
 function ExitError({ error, household, members, isMe }: Omit<Props, 'member'> & { error: unknown }) {
-  const details = error instanceof ApiError ? (error.details as { entries?: Entry[] } | undefined) : undefined
+  const details = error instanceof ApiError ? (error.details as { entries?: Entry[]; more?: boolean } | undefined) : undefined
   return (
     <>
       <ErrorNotice
@@ -157,6 +164,7 @@ function ExitError({ error, household, members, isMe }: Omit<Props, 'member'> & 
           ))}
         </ul>
       )}
+      {details?.more && <p>{t('exit.moreExpenses')}</p>}
     </>
   )
 }

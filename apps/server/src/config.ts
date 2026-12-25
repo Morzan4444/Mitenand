@@ -50,6 +50,9 @@ const schema = z
     // For each account. A household that was never used gives its place back as soon as everybody has left.
     LIMIT_HOUSEHOLD_CREATIONS_PER_DAY: limit(5),
     LIMIT_EMAILS_PER_DAY: limit(200),
+    // For valid entries; stops new expenses. For what else it means, see roomForEntries.
+    LIMIT_ENTRIES_PER_HOUSEHOLD: limit(20_000),
+    LIMIT_TEMPLATES_PER_HOUSEHOLD: limit(100),
     LIMIT_REQUESTS_PER_MINUTE: limit(300),
     // Separated by commas: who sees the numbers of the server and is warned about its limits.
     OPERATOR_EMAILS: emails,

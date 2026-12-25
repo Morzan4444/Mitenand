@@ -5,6 +5,7 @@ import type { Db, Tx } from '../db/client.js'
 import { sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { usesHttps } from '../headers.js'
+import { assertActingUser } from './acting-user.js'
 import { createToken, hashToken } from './tokens.js'
 
 /** With the prefix, browsers refuse a cookie that another host of the same domain has set. It needs HTTPS. */
@@ -69,6 +70,7 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
         .where(and(eq(sessions.tokenHash, credentials.tokenHash), gt(sessions.expiresAt, time)))
     : []
   if (!credentials || !found) throw unauthenticated()
+  assertActingUser(req, found.id)
 
   const { expiresAt, ...user } = found
   req.server.rememberAccount(credentials.tokenHash, user.id)
