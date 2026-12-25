@@ -10,6 +10,7 @@ import { createSession, publicUser, type User } from '../src/auth/sessions.js'
 import { loadConfig, type Config } from '../src/config.js'
 import { createDb, runMigrations, type Db, type Tx } from '../src/db/client.js'
 import { households, users } from '../src/db/schema.js'
+import { createBus } from '../src/live/bus.js'
 
 /** An app with its own migrated database; call once per test file. */
 export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } = {}) {
@@ -28,7 +29,10 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
   const env = { DATABASE_URL: url.href, NODE_ENV: 'test', UPLOAD_DIR, LIMIT_REQUESTS_PER_MINUTE }
   const config = { ...loadConfig(env), ...opts.env }
   const db = createDb(config.DATABASE_URL)
+  // Not started: only the tests of the live updates need its connection.
+  const bus = createBus(config.DATABASE_URL)
   const cleanUp = async () => {
+    await bus.close()
     if (!db.$client.ended) await db.$client.end()
     await runAsAdmin(adminUrl, `drop database ${name} with (force)`)
   }
@@ -38,12 +42,13 @@ export async function createTestApp(opts: { now?: Date; env?: Partial<Config> } 
   try {
     await runMigrations(db)
     const routes: RouteOptions[] = []
-    const app = await buildApp({ config, db, now }, (route) => routes.push(route))
+    const app = await buildApp({ config, db, now, bus }, (route) => routes.push(route))
     return {
       app,
       /** Every registered route, in Fastify's own notation. */
       routes,
       db,
+      bus,
       config,
       now,
       setNow(date: Date) {

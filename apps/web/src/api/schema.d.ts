@@ -3372,6 +3372,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/households/{hid}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Server-Sent Events. «change» mit «shopping», «tasks» oder «all»: Das Genannte neu laden, ebenso alles nach jedem Verbinden. «bye»: Ein anderes Fenster hat den Platz übernommen, nicht von selbst neu verbinden. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Endet erst, wenn der Zugang wegfällt oder der Server stoppt */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": unknown;
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {

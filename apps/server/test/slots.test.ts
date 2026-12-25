@@ -140,7 +140,7 @@ test.each(['Empfang', 'einer leeren Antwort'])('Abbruch bei %s: es bleibt kein P
 describe('Wartezeiten in der Datenbank', () => {
   const setUp = async (timeouts: { lock_timeout: number; statement_timeout: number }) => {
     const db = createDb(t.config.DATABASE_URL, timeouts)
-    const app = await buildApp({ config: t.config, db, now: t.now })
+    const app = await buildApp({ config: t.config, db, now: t.now, bus: t.bus })
     app.get('/slow', async () => void (await db.execute(sql`select pg_sleep(5)`)))
     onTestFinished(async () => {
       await app.close()

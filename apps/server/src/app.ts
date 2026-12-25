@@ -12,6 +12,7 @@ import { registerHeaders, setHeaders } from './headers.js'
 import { loggerOptions } from './logging.js'
 import { publicHouseholdRoutes } from './households/routes.js'
 import { householdScope } from './households/scope.js'
+import type { Bus } from './live/bus.js'
 import { registerOpenApi } from './openapi.js'
 import { accountRoutes } from './operations/account.js'
 import { operatorRoutes } from './operations/operator.js'
@@ -23,6 +24,7 @@ export interface AppDeps {
   config: Config
   db: Db
   now: () => Date
+  bus: Bus
 }
 
 declare module 'fastify' {
