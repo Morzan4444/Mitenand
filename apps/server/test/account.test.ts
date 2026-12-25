@@ -307,6 +307,11 @@ describe('Export', () => {
     await wg.call('POST', '/shopping/remove', { ids: [gone] }, 'Ben')
     await wg.call('POST', '/shopping', { id: randomUUID(), name: 'Annas Brot' }, 'Anna')
 
+    const assigned = { id: randomUUID(), title: 'Bad putzen', note: 'mit\nEssig', assigneeId: wg.id('Ben'), dueOn: '2027-01-12' }
+    await wg.call('POST', '/tasks', assigned, 'Anna')
+    await wg.call('POST', '/tasks', { id: randomUUID(), title: 'Velo flicken', assigneeId: wg.id('Anna') }, 'Ben')
+    await wg.call('POST', '/tasks', { id: randomUUID(), title: 'Annas Aufgabe', assigneeId: wg.id('Caro') }, 'Anna')
+
     const res = await exportOf(wg.members.Ben.headers)
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toMatch('application/json')
@@ -343,22 +348,32 @@ describe('Export', () => {
     ])
     expect(household.receipts).toEqual([{ id: mine, entryId: shared, bytes: 10, createdAt: START.toISOString() }])
     expect(household.shopping).toEqual([{ name: 'Milch', quantity: '2 l', createdAt: START.toISOString() }])
-    for (const secret of [annas!.email!, annas!.id, wg.id('Anna'), foreign, deleted, other, 'Entferntes', 'Annas Brot', '$argon2']) {
+    const task = { note: '', dueOn: null, createdAt: START.toISOString(), doneAt: null }
+    expect(household.tasks).toHaveLength(2)
+    expect(household.tasks).toEqual(
+      expect.arrayContaining([
+        { ...task, title: 'Bad putzen', note: 'mit\nEssig', assignee: ben, dueOn: '2027-01-12', createdBy: anna },
+        { ...task, title: 'Velo flicken', assignee: anna, createdBy: ben },
+      ]),
+    )
+    for (const secret of [annas!.email!, annas!.id, wg.id('Anna'), foreign, deleted, other, 'Entferntes', 'Annas Brot', 'Annas Aufgabe', '$argon2']) {
       expect(res.body).not.toContain(secret)
     }
   })
 
-  test('nach dem Abschluss bleiben die eigenen Buchungen, aber weder Vorlagen noch Einkäufe', async () => {
+  test('nach dem Abschluss bleiben die eigenen Buchungen, aber weder Vorlagen noch Listen', async () => {
     const wg = await setUp()
     const id = await wg.addExpense('Anna', ['Ben'], 100, '2027-01-02')
     await wg.addTemplate('Miete', ['Anna', 'Ben'], 'Ben')
     await wg.call('POST', '/shopping', { id: randomUUID(), name: 'Milch' }, 'Ben')
+    await wg.call('POST', '/tasks', { id: randomUUID(), title: 'Putzen' }, 'Ben')
     await t.db.update(memberships).set({ leftOn: '2027-01-05', closedAt: START }).where(eq(memberships.id, wg.id('Ben')))
     const [household] = (await exportOf(wg.members.Ben.headers)).json().households
     expect(household.memberships).toMatchObject([{ leftOn: '2027-01-05', status: 'closed' }])
     expect(household.entries).toMatchObject([{ id }])
     expect(household.recurring).toEqual([])
     expect(household.shopping).toEqual([])
+    expect(household.tasks).toEqual([])
   })
 
   test('höchstens zehnmal pro Stunde und Konto', async () => {

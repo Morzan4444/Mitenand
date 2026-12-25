@@ -1,9 +1,9 @@
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import { unauthenticated } from '../auth/sessions.js'
 import type { Tx } from '../db/client.js'
-import { households, memberships, receipts, recurringExpenses, shoppingItems, users, type RecurringSplit } from '../db/schema.js'
+import { households, memberships, receipts, recurringExpenses, shoppingItems, tasks, users, type RecurringSplit } from '../db/schema.js'
 import { currentHousehold, inHousehold, memberStatus, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { listEntriesWith } from '../ledger/views.js'
@@ -59,6 +59,17 @@ const exportedHousehold = z.object({
   ),
   receipts: z.array(z.object({ id: z.uuid(), entryId: z.uuid(), bytes: z.int(), createdAt: z.date() })),
   shopping: z.array(z.object({ name: z.string(), quantity: z.string().nullable(), createdAt: z.date() })),
+  tasks: z.array(
+    z.object({
+      title: z.string(),
+      note: z.string(),
+      assignee: person.nullable(),
+      dueOn: z.string().nullable(),
+      createdBy: person,
+      createdAt: z.date(),
+      doneAt: z.date().nullable(),
+    }),
+  ),
 })
 export const accountExport = z.object({
   exportedAt: z.date(),
@@ -112,7 +123,7 @@ async function exportHousehold(
   const personOf = (memberId: string) => ({ name: names.get(memberId) ?? '', me: myIds.includes(memberId) })
 
   const own = await listEntriesWith(tx, myIds)
-  // Others may have changed the templates and shopping items since, which are only for people who live there.
+  // Others may have changed the templates and lists since, which are only for people who live there.
   const isActive = mine.some((m) => memberStatus(m, today) === 'active')
   const templates = isActive
     ? await tx
@@ -129,6 +140,14 @@ async function exportHousehold(
         .from(shoppingItems)
         .where(and(isMine, isNull(shoppingItems.removedAt)))
         .orderBy(asc(createdAt), asc(shoppingItems.id))
+    : []
+  const concernsMe = or(inArray(tasks.createdBy, myIds), inArray(tasks.assigneeId, myIds))
+  const ownTasks = isActive
+    ? await tx
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.householdId, currentHousehold), concernsMe))
+        .orderBy(asc(tasks.createdAt), asc(tasks.id))
     : []
   const photos = await tx
     .select({ id: receipts.id, entryId: receipts.entryId, bytes: receipts.bytes, createdAt: receipts.createdAt })
@@ -173,6 +192,15 @@ async function exportHousehold(
     })),
     receipts: photos,
     shopping,
+    tasks: ownTasks.map(({ title, note, assigneeId, dueOn, createdBy, createdAt, doneAt }) => ({
+      title,
+      note,
+      assignee: assigneeId === null ? null : personOf(assigneeId),
+      dueOn,
+      createdBy: personOf(createdBy),
+      createdAt,
+      doneAt,
+    })),
   }
 }
 

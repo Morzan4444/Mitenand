@@ -233,3 +233,32 @@ export const shoppingItems = pgTable(
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').notNull(),
+    householdId: uuid('household_id').notNull(),
+    version: integer('version').notNull().default(1),
+    title: text('title').notNull(),
+    note: text('note').notNull().default(''),
+    assigneeId: uuid('assignee_id'),
+    dueOn: date('due_on'),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: instant('created_at').notNull(),
+    doneAt: instant('done_at'),
+    doneBy: uuid('done_by'),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)
+
+/** Tells whether a request to create a task is a repeated one, also after its deletion. */
+export const taskRequests = pgTable(
+  'task_requests',
+  {
+    householdId: uuid('household_id').notNull(),
+    id: uuid('id').notNull(),
+    contentHash: text('content_hash').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)

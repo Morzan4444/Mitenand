@@ -4,6 +4,7 @@ import { ledgerRoutes } from '../ledger/routes.js'
 import { recurringRoutes } from '../recurring/routes.js'
 import { receiptRoutes } from '../receipts/routes.js'
 import { shoppingRoutes } from '../shopping/routes.js'
+import { taskRoutes } from '../tasks/routes.js'
 import { requireMembership } from './access.js'
 import { householdRoutes } from './routes.js'
 
@@ -20,4 +21,5 @@ export const householdScope: FastifyPluginAsyncZod = async (app) => {
   await app.register(recurringRoutes)
   await app.register(receiptRoutes)
   await app.register(shoppingRoutes)
+  await app.register(taskRoutes)
 }

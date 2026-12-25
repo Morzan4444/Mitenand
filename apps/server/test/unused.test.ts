@@ -102,7 +102,7 @@ test('auch nach dem Löschen des Kontos', async () => {
   expect(await wg.exists()).toBe(false)
 })
 
-test.each(['Buchung', 'gelöschte Buchung', 'Vorlage', 'Einkaufsliste'])('eine WG mit %s bleibt', async (what) => {
+test.each(['Buchung', 'gelöschte Buchung', 'Vorlage', 'Einkaufsliste', 'Aufgabe'])('eine WG mit %s bleibt', async (what) => {
   const wg = await setUp(['Anna'])
   const { headers, membershipId } = wg.members.Anna
   const id = randomUUID()
@@ -114,6 +114,8 @@ test.each(['Buchung', 'gelöschte Buchung', 'Vorlage', 'Einkaufsliste'])('eine W
     expect(await t.db.$count(entries, eq(entries.householdId, wg.householdId))).toBe(0)
   } else if (what === 'Einkaufsliste') {
     expect((await send('POST', `${wg.base}/shopping`, headers, { id, name: 'Milch' })).statusCode).toBe(201)
+  } else if (what === 'Aufgabe') {
+    expect((await send('POST', `${wg.base}/tasks`, headers, { id, title: 'Putzen' })).statusCode).toBe(201)
   } else {
     const expense = { ...content, date: '2027-01-02', split: { mode: 'equal', memberIds: [membershipId] } }
     expect((await send('POST', `${wg.base}/expenses`, headers, expense)).statusCode).toBe(201)

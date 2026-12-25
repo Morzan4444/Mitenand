@@ -69,6 +69,9 @@ export const errorsTexts = {
   'error.TOO_MANY_ENTRIES':
     'Der Platz für Buchungen ist ganz aufgebraucht, auch für Zahlungen und Änderungen. Gelöschte Buchungen und frühere Fassungen zählen mit. Löschen geht weiterhin. Die Person, die den Server betreibt, muss die Grenze erhöhen.',
   'error.LIST_FULL': 'Die Liste ist voll. Entferne zuerst abgehakte Einträge.',
+  'error.TASK_CHANGED': 'Jemand hat die Aufgabe inzwischen geändert. Schau sie dir nochmals an.',
+  'error.ASSIGNEE_NOT_ACTIVE': 'Diese Person wohnt nicht mehr hier. Wähle jemand anderen oder niemanden.',
+  'error.TOO_MANY_TASKS': 'Die WG hat zu viele Aufgaben. Lösche zuerst erledigte.',
   'error.ENTRY_CHANGED': 'Jemand anderes hat die Buchung inzwischen geändert.',
   'error.ENTRY_LOCKED':
     'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen. Darum geht das hier nicht mehr.',

@@ -25,6 +25,15 @@ export const storableText = z
   .regex(/^[^\p{Cc}\p{Cs}]*$/u)
 export const readableText = storableText.refine(isReadable, unreadableText().code)
 
+/** Like `readableText`, for several lines. */
+export const multilineText = z
+  .string()
+  .overwrite((text) => text.replaceAll('\r\n', '\n'))
+  .trim()
+  .max(2000)
+  .regex(/^[^[\p{Cc}--\n]\p{Cs}]*$/v)
+  .refine(isReadable, unreadableText().code)
+
 /** The name of a person or a household. */
 export const displayName = z
   .string()

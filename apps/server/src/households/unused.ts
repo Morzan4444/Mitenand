@@ -2,7 +2,7 @@ import { and, eq, exists, gte, isNull, notExists, or, type SQL } from 'drizzle-o
 import type { FastifyBaseLogger } from 'fastify'
 import type { AppDeps } from '../app.js'
 import type { Db, Tx } from '../db/client.js'
-import { entries, households, memberships, receipts, recurringExpenses, shoppingItems } from '../db/schema.js'
+import { entries, households, memberships, receipts, recurringExpenses, shoppingItems, tasks } from '../db/schema.js'
 import { loggable } from '../errors.js'
 import { deleteHousehold } from '../operations/inactivity.js'
 import { memberStatus } from './access.js'
@@ -75,7 +75,7 @@ export async function deleteUnusedHouseholds(deps: Deps, signal?: AbortSignal): 
  */
 const hasNoContent = (db: Db | Tx): SQL | undefined =>
   and(
-    ...[entries, recurringExpenses, receipts, shoppingItems].map((table) =>
+    ...[entries, recurringExpenses, receipts, shoppingItems, tasks].map((table) =>
       notExists(db.select({ id: table.id }).from(table).where(eq(table.householdId, households.id))),
     ),
   )
