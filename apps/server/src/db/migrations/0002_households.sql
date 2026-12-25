@@ -6,11 +6,14 @@ begin
   if not (select rolsuper or rolbypassrls from pg_roles where rolname = current_user) then
     raise exception 'the database user needs SUPERUSER or BYPASSRLS';
   end if;
-  begin
-    create role wgapp_app nologin;
-  exception when duplicate_object or unique_violation then
-    null;
-  end;
+  -- If it exists, for example from database/create-user.sh, this user needs no right to create roles.
+  if not exists (select from pg_roles where rolname = 'wgapp_app') then
+    begin
+      create role wgapp_app nologin;
+    exception when duplicate_object or unique_violation then
+      null;
+    end;
+  end if;
   if not pg_has_role(current_user, 'wgapp_app', 'set') then
     execute format('grant wgapp_app to %I', current_user);
   end if;

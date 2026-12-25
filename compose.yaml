@@ -1,10 +1,11 @@
 # The app and its database on one server. Settings come from the file .env, see .env.example.
-name: wg-app
+name: mitenand
 
 services:
   app:
     # The published image, or with compose.build.yaml the one built from this folder.
-    image: ${APP_IMAGE:-localhost/wg-app:latest}
+    # Without either, the name of an image that never exists says what is missing.
+    image: ${APP_IMAGE:-localhost/set-app_image-or-compose_file-in-env-file}
     # Not "unless-stopped": after a reboot, common versions of Podman only start "always".
     restart: always
     depends_on:
@@ -29,6 +30,9 @@ services:
     ports:
       # Only for the reverse proxy on the same server, which adds HTTPS.
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    networks:
+      - default
+      - database
     volumes:
       - uploads:/data/uploads
     read_only: true
@@ -57,22 +61,43 @@ services:
     image: docker.io/library/postgres:17-trixie
     restart: always
     environment:
-      POSTGRES_USER: wgapp
       POSTGRES_DB: wgapp
+      # For the user of the app, see database/create-user.sh.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?is missing in the file .env}
-    # No ports: only the app can reach the database.
+    # No ports, and no way out: only the app can reach the database.
+    networks:
+      - database
     volumes:
       - db:/var/lib/postgresql/data
+      # z: readable with SELinux as well.
+      - ./database/create-user.sh:/docker-entrypoint-initdb.d/create-user.sh:ro,z
+    # What the start script needs to prepare the volume and to change to the user "postgres".
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    mem_limit: 512m
+    memswap_limit: 512m
     security_opt:
       - no-new-privileges
     healthcheck:
       # Over TCP: during its first start, PostgreSQL only listens on its socket.
-      test: ["CMD", "pg_isready", "--quiet", "--host", "127.0.0.1", "--username", "wgapp"]
+      # Signs in as the user of the app, to notice if it could not be created.
+      test: ["CMD", "psql", "--host", "127.0.0.1", "--username", "wgapp", "--dbname", "wgapp", "--command", "select 1"]
       interval: 5s
       timeout: 5s
       retries: 5
       start_period: 60s
     logging: *logging
+
+networks:
+  default:
+  database:
+    internal: true
 
 volumes:
   db:

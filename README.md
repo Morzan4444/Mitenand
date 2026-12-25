@@ -1,6 +1,8 @@
-# WG-App
+# Mitenand
 
-> **English summary:** A self-hosted web app for shared flats (German user interface, installable as a PWA). It keeps track of shared expenses and guarantees that balances always add up, also when people move in or out. Stage 1 of 4: accounts, households and money. It runs as one container next to PostgreSQL, with Docker or Podman: copy `.env.example` to `.env`, fill in the four required values and run `docker compose up -d`. Licence: AGPL-3.0. The rest of this page is in German.
+> **English summary:** Mitenand is a self-hosted web app for shared flats (German user interface, installable as a PWA). It keeps track of shared expenses and guarantees that balances always add up, also when people move in or out. Stage 1 of 4: accounts, households and money. It runs as one container next to PostgreSQL, with Docker or Podman: copy `.env.example` to `.env`, fill in the four required values and run `docker compose up -d`. Licence: AGPL-3.0. The rest of this page is in German.
+
+Mitenand ist eine App für WGs, die du auf einem eigenen Server betreibst.
 
 ## Was die App kann
 
@@ -22,9 +24,9 @@ Nötig sind:
 - ein SMTP-Zugang. Ohne E-Mails kann sich niemand registrieren, denn jede Adresse wird bestätigt,
 - eine Domain, die auf den Server zeigt.
 
-Im Ordner dieses Repos:
-
 ```sh
+git clone https://github.com/Morzan4444/Mitenand.git
+cd Mitenand
 cp .env.example .env
 chmod 600 .env
 openssl rand -hex 32    # ergibt ein Passwort für POSTGRES_PASSWORD
@@ -36,13 +38,15 @@ In `.env` die vier Werte unter «Nötig» ausfüllen, dann starten:
 docker compose up -d --wait
 ```
 
-Das baut das Image aus dem Quellcode. Für ein fertiges Image vorher in `.env` die Zeile `COMPOSE_FILE` löschen und `APP_IMAGE` setzen, zum Beispiel auf `ghcr.io/<besitzer>/<repo>:<version>`. Dann wird nie selbst gebaut: Lässt sich das Image nicht laden, bricht der Start ab.
+Das baut das Image aus dem Quellcode. Für ein fertiges Image vorher in `.env` die Zeile `COMPOSE_FILE` löschen und `APP_IMAGE` setzen, zum Beispiel auf `ghcr.io/morzan4444/mitenand:<version>`. Dann wird nie selbst gebaut: Lässt sich das Image nicht laden, bricht der Start ab.
 
 Die App läuft jetzt auf `http://127.0.0.1:3000` und ist nur vom Server selbst erreichbar. Es fehlt noch [HTTPS](#https). Die Datenbank wird beim ersten Start eingerichtet und ist von aussen nie erreichbar.
 
 Wer eine WG erstellt, ist deren Admin. Ein eigenes Betreiberkonto gibt es nicht: Die Adressen in `OPERATOR_EMAILS` registrieren sich wie alle anderen.
 
-Startet die App nicht, nennt `docker compose logs app` den Grund, zum Beispiel eine fehlende Einstellung.
+Startet die App nicht, nennt `docker compose logs app db` den Grund, zum Beispiel eine fehlende Einstellung. Steht dort, dass `create-user.sh` nicht gelesen werden kann, hilft `chmod -R a+rX database`. Danach auf einem neuen Server mit `docker compose down --volumes` die halb eingerichtete Datenbank löschen und neu starten.
+
+Fehlt in `.env` sowohl `APP_IMAGE` als auch `COMPOSE_FILE`, sucht Compose vergeblich ein Image namens `set-app_image-or-compose_file-in-env-file`.
 
 ### Podman
 
@@ -68,7 +72,7 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `PUBLIC_URL` | **nötig** | Adresse der App im Browser, zum Beispiel `https://wg.example.com`. Weicht sie von der wirklichen Adresse ab, funktionieren Anmeldung und Links nicht. Die App braucht eine eigene Domain oder Subdomain: Mit einem Pfad wie `https://example.com/wg` startet sie nicht. |
 | `POSTGRES_PASSWORD` | **nötig** | Passwort der Datenbank, nur Buchstaben und Ziffern. Es gilt ab dem ersten Start; später in `.env` geändert, passt es nicht mehr zur Datenbank. |
 | `SMTP_URL` | **nötig** | `smtps://benutzer:passwort@host:465` oder `smtp://benutzer:passwort@host:587`. Sonderzeichen als `%XX`, zum Beispiel `%40` für `@`. |
-| `MAIL_FROM` | **nötig** | Absender der E-Mails, zum Beispiel `'WG-App <wg@example.com>'` |
+| `MAIL_FROM` | **nötig** | Absender der E-Mails, zum Beispiel `'Mitenand <wg@example.com>'` |
 | `TRUST_PROXY` | `0`, in der Vorlage `1` | Anzahl Reverse Proxys vor der App, siehe [HTTPS](#https) |
 | `REGISTRATION_ENABLED` | `true` | `false` schliesst die Registrierung |
 | `OPERATOR_EMAILS` | niemand | Konten, die unter «Konto» die Auslastung des Servers sehen und bei 80 Prozent einer Grenze eine E-Mail erhalten, durch Komma getrennt |
@@ -79,8 +83,8 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `LIMIT_HOUSEHOLDS_TOTAL` | `500` | WGs auf dem ganzen Server |
 | `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten bis zum nächsten Tag. Unter 25 kann eine einzelne Person einen grossen Teil davon aufbrauchen. |
 | `LIMIT_REQUESTS_PER_MINUTE` | `300` | Anfragen pro Minute und Konto oder IP-Adresse |
-| `COMPOSE_FILE` | `compose.yaml`, in der Vorlage zusätzlich `compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
-| `APP_IMAGE` | keiner | Fertiges Image |
+| `COMPOSE_FILE` | in der Vorlage `compose.yaml:compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
+| `APP_IMAGE` | **nötig** ohne `COMPOSE_FILE` | Fertiges Image, zum Beispiel `ghcr.io/morzan4444/mitenand:<version>` |
 | `APP_BIND` | `127.0.0.1` | Adresse, an der die App auf dem Server lauscht. Mit `0.0.0.0` ist sie von aussen ohne HTTPS erreichbar, und Passwörter gehen unverschlüsselt durchs Netz. Eine Firewall wie ufw schützt davor nicht unbedingt, weil Docker veröffentlichte Ports an ihr vorbei öffnen kann. |
 | `APP_PORT` | `3000` | Port auf dem Server |
 
@@ -96,7 +100,16 @@ Bei allen `LIMIT_`-Variablen schaltet `0` die Grenze aus.
 | `UPLOAD_DIR` | `/data/uploads` | Belegfotos. Hier gehört ein Volume hin, das der Benutzer 1000 beschreiben darf. |
 | `WEB_DIR` | `/app/apps/web/dist` | Gebaute Weboberfläche |
 
-**Andere Datenbank:** Getestet ist PostgreSQL 17. Der Datenbankbenutzer braucht `SUPERUSER` oder `BYPASSRLS`, sonst bricht der Start mit einer Meldung ab. Ohne `SUPERUSER` braucht er zusätzlich `CREATEROLE`, weil die App die Rolle `wgapp_app` anlegt. Viele verwaltete Datenbanken erlauben das nicht. Kläre es, bevor du eine mietest.
+**Andere Datenbank:** Getestet ist PostgreSQL 17. Die App braucht eine eigene Datenbank und einen eigenen Benutzer mit `BYPASSRLS`, dem sie gehört. `SUPERUSER` geht auch, ist aber gefährlicher: Eine Lücke in der App könnte dann Programme auf dem Datenbankserver starten. So richtest du beides als Superuser ein:
+
+```sql
+create role wgapp_app nologin;
+create role wgapp login bypassrls password '...';
+grant wgapp_app to wgapp;
+create database wgapp owner wgapp;
+```
+
+Viele verwaltete Datenbanken erlauben `BYPASSRLS` nicht. Ohne dieses Recht bricht der Start mit einer Meldung ab. Kläre es, bevor du eine mietest.
 
 **Nur ein App-Container:** Das Anfragelimit zählt im Arbeitsspeicher. Mehrere Container gleichzeitig sind nicht vorgesehen.
 
@@ -143,14 +156,13 @@ Nur wenn die Zeile «Fertig» erscheint, ist das Backup vollständig. Kopiere es
 Nötig sind dieses Repo in derselben oder einer neueren Version, die Datei `.env` und die beiden Dateien des Backups. Die Reihenfolge ist wichtig:
 
 - Die App darf erst am Schluss starten. Sie richtet sonst eine leere Datenbank ein und löscht Fotos, die in der Datenbank nicht vorkommen.
-- Die Rolle `wgapp_app` trennt die WGs voneinander. Sie gehört zum Datenbankserver und fehlt deshalb im Backup.
+- Benutzer und Passwort der Datenbank sind nicht im Backup. `compose.yaml` legt sie in einem leeren Volume selbst an. Mit einer anderen Datenbank musst du sie zuerst wie [oben](#einstellungen) einrichten.
 
 <!-- restore -->
 ```sh
 backup=backup/2027-01-31-030000    # Ordner des Backups
 test -s "$backup/db.dump" && test -s "$backup/uploads.tar" &&
   docker compose up -d --wait db &&
-  docker compose exec -T db psql -U wgapp -d wgapp -c 'create role wgapp_app nologin' &&
   docker compose exec -T db pg_restore -U wgapp -d wgapp --single-transaction --exit-on-error < "$backup/db.dump" &&
   docker compose run --rm --no-deps -T app tar -C /data/uploads -xf - < "$backup/uploads.tar" &&
   docker compose up -d --wait &&
@@ -159,7 +171,7 @@ test -s "$backup/db.dump" && test -s "$backup/uploads.tar" &&
 
 Nur wenn die Zeile «Wiederhergestellt» erscheint, hat alles geklappt. Passiert gar nichts, stimmt der Ordner in der ersten Zeile nicht. Melde dich danach an und öffne eine Ausgabe mit Belegfoto.
 
-**«role "wgapp_app" already exists»** heisst: Hier lief die App schon, oder ein früherer Versuch brach ab. Die Befehle hören dann auf, ohne etwas zu überschreiben. Nur auf einem neuen Server, auf dem noch niemand die App benutzt hat, räumst du den abgebrochenen Versuch mit `docker compose down --volumes` weg und beginnst von vorne. Dieser Befehl **löscht Datenbank und Fotos endgültig**.
+**«already exists»** heisst: Hier lief die App schon, oder ein früherer Versuch brach ab. Die Befehle hören dann auf, ohne etwas zu überschreiben. Nur auf einem neuen Server, auf dem noch niemand die App benutzt hat, räumst du den abgebrochenen Versuch mit `docker compose down --volumes` weg und beginnst von vorne. Dieser Befehl **löscht Datenbank und Fotos endgültig**.
 
 ### Wiederherstellung ausprobieren
 
@@ -169,20 +181,20 @@ Probiere die Wiederherstellung einmal aus, bevor du sie brauchst. Das geht auf d
 
    <!-- trial -->
    ```sh
-   export COMPOSE_PROJECT_NAME=wg-app-probe
+   export COMPOSE_PROJECT_NAME=mitenand-probe
    export APP_BIND=127.0.0.1 APP_PORT=3999 PUBLIC_URL=http://localhost:3999
    export SMTP_URL=smtp://127.0.0.1:1
    docker compose config | grep -E '^name:|published|SMTP_URL'
    ```
 
-   Weiter geht es nur, wenn hier `name: wg-app-probe`, der Port `3999` und `smtp://127.0.0.1:1` stehen.
+   Weiter geht es nur, wenn hier `name: mitenand-probe`, der Port `3999` und `smtp://127.0.0.1:1` stehen.
 2. Im selben Terminal die Befehle der [Wiederherstellung](#wiederherstellung-auf-einem-neuen-server) ausführen.
 3. Auf `http://localhost:3999` anmelden und eine Ausgabe mit Belegfoto öffnen. Vom eigenen Rechner aus geht das mit `ssh -L 3999:127.0.0.1:3999 <server>`.
 4. Die Probe löschen. Der Name steht hier ausdrücklich, damit der Befehl auch in einem falschen Terminal nur die Probe trifft:
 
    <!-- trial-end -->
    ```sh
-   docker compose --project-name wg-app-probe down --volumes
+   docker compose --project-name mitenand-probe down --volumes
    ```
 
    Danach das Terminal schliessen.
@@ -203,7 +215,7 @@ Die App passt die Datenbank beim Start selbst an.
 
 **PostgreSQL:** `docker compose pull db && docker compose up -d --wait` holt Sicherheitsupdates von PostgreSQL 17. Eine neue Hauptversion wie 18 kann die vorhandenen Daten nicht lesen. Sie braucht ein Backup, leere Volumes und die Wiederherstellung.
 
-Wer ein Image ganz genau festlegen will, hängt seinen Digest an: `ghcr.io/<besitzer>/<repo>@sha256:...`. Das geht ebenso für das Node-Image im `Dockerfile` und für PostgreSQL in `compose.yaml`. Sicherheitsupdates kommen dann nur noch, wenn du den Digest anpasst.
+Wer ein Image ganz genau festlegen will, hängt seinen Digest an: `ghcr.io/morzan4444/mitenand@sha256:...`. Das geht ebenso für das Node-Image im `Dockerfile` und für PostgreSQL in `compose.yaml`. Sicherheitsupdates kommen dann nur noch, wenn du den Digest anpasst.
 
 ### Zurück nach einem missglückten Update
 
@@ -235,7 +247,7 @@ Wer ein Image ganz genau festlegen will, hängt seinen Digest an: `ghcr.io/<besi
 Die App nutzt keine Dienste, die nach Verbrauch abrechnen, und wächst nicht von selbst auf mehr Server. Auf einem Server zum Fixpreis bleibt der Preis deshalb gleich. Prüfe bei deinem Anbieter, was Datenverkehr über dem Inbegriffenen und E-Mails kosten.
 
 - **Speicherplatz:** Alle Belegfotos zusammen belegen höchstens `LIMIT_RECEIPT_GB_TOTAL`, mit dem Standardwert **20 GB**. Danach nimmt die App keine neuen Fotos mehr an. Die Platte braucht zusätzlich Platz für Datenbank, Protokolle, Images, laufende Uploads und Backups. Jedes Backup, das auf dem Server bleibt, ist noch einmal so gross wie alle Fotos zusammen. Mit 20 GB Fotos und einem Backup auf dem Server sind 60 GB Platte ein vernünftiger Anfang.
-- **Arbeitsspeicher:** `compose.yaml` begrenzt die App auf 1 GB. Gemessen sind höchstens rund 770 MB, wenn viele Leute gleichzeitig die grössten erlaubten Fotos (51 Megapixel) hochladen, im Leerlauf rund 280 MB. Ein tieferer Wert führt dazu, dass grosse Fotos die App abstürzen lassen; sie startet dann neu. PostgreSQL braucht zusätzlich Platz, daher die 2 GB für den Server.
+- **Arbeitsspeicher:** `compose.yaml` begrenzt die App auf 1 GB. Gemessen sind höchstens rund 770 MB, wenn viele Leute gleichzeitig die grössten erlaubten Fotos (51 Megapixel) hochladen, im Leerlauf rund 280 MB. Ein tieferer Wert führt dazu, dass grosse Fotos die App abstürzen lassen; sie startet dann neu. Für PostgreSQL gilt eine Grenze von 512 MB. Mit dem Betriebssystem ergibt das die 2 GB für den Server.
 - **E-Mails:** Setze `LIMIT_EMAILS_PER_DAY` unter die Grenze deines Mailanbieters.
 - **Protokolle:** `compose.yaml` begrenzt sie auf 10 MB pro Container.
 - **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail. Ist der Server regelmässig länger als 3 Tage am Stück aus, werden sie nie gelöscht, weil die letzte Frist nach jedem solchen Unterbruch neu beginnt.
@@ -259,6 +271,7 @@ Nötig ist nur Podman. Node, PostgreSQL und Browser laufen in Containern.
 
 | Ordner | Inhalt |
 |---|---|
+| `database` | Einrichtung der Datenbank beim ersten Start |
 | `packages/money` | Geldberechnung, ohne Datenbank und Netzwerk |
 | `apps/server` | Server (Fastify, PostgreSQL) |
 | `apps/web` | Weboberfläche (React) |
@@ -266,7 +279,11 @@ Nötig ist nur Podman. Node, PostgreSQL und Browser laufen in Containern.
 
 Die Schnittstelle beschreibt sich selbst unter `/api/v1/openapi.json`.
 
-GitHub Actions prüft jeden Push. Ein Tag wie `v1.2.3` baut das Image für amd64 und arm64, testet es und veröffentlicht es als `ghcr.io/<besitzer>/<repo>`. Nach der ersten Veröffentlichung ist das Paket auf GitHub eventuell noch privat und muss dort öffentlich gestellt werden.
+GitHub Actions prüft jeden Push. Ein Tag wie `v1.2.3` baut das Image für amd64 und arm64, testet es und veröffentlicht es als `ghcr.io/morzan4444/mitenand`. Nach der ersten Veröffentlichung ist das Paket auf GitHub eventuell noch privat und muss dort öffentlich gestellt werden.
+
+## Sicherheit
+
+Wie du eine Lücke vertraulich meldest, steht in [SECURITY.md](SECURITY.md).
 
 ## Lizenz
 
