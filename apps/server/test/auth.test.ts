@@ -329,6 +329,46 @@ describe('Anmelden', () => {
     }
   }, 30_000)
 
+  test('ein IPv6-Anschluss (/56) oder ein /48 sperrt niemanden in einem anderen Netz aus', async () => {
+    const wrong = (email: string, addresses: string[]) => {
+      const payload = { email, password: 'falsches passwort' }
+      const url = '/api/v1/auth/login'
+      return Promise.all(addresses.map((remoteAddress) => t.app.inject({ method: 'POST', url, payload, remoteAddress })))
+    }
+    const refused = (results: { statusCode: number }[]) => results.filter((r) => r.statusCode === 401).length
+    const right = async (email: string, remoteAddress: string) => {
+      const payload = { email, password: TEST_PASSWORD }
+      return (await t.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload, remoteAddress })).statusCode
+    }
+    const { user: anna } = await createUser(t.app, 'Anna')
+    // Ten networks (/64) of one connection, ten attempts each.
+    const connection = Array.from({ length: 100 }, (_, i) => `2001:db8:a:77${(i % 10) + 10}::1`)
+    expect(refused(await wrong(anna.email, connection))).toBe(10)
+    expect(await right(anna.email, '2001:db8:a:77ff::1')).toBe(429)
+    // The neighbour with the same provider, and somewhere else.
+    expect(await right(anna.email, '2001:db8:a:7800::1')).toBe(200)
+    expect(await right(anna.email, '198.51.100.9')).toBe(200)
+
+    const { user: ben } = await createUser(t.app, 'Ben')
+    const site = Array.from({ length: 100 }, (_, i) => `2001:db8:b:${(i % 20) + 10}00::1`)
+    expect(refused(await wrong(ben.email, site))).toBe(40)
+    expect(await right(ben.email, '198.51.100.9')).toBe(200)
+  }, 30_000)
+
+  test('ein IPv6-Anschluss (/56) probiert nicht mehr Konten durch als eine Adresse, ein /48 viermal so viele', async () => {
+    const attempts = async (addresses: string[]) => {
+      const send = (remoteAddress: string) => {
+        const payload = { email: newEmail(), password: 'x' }
+        return t.app.inject({ method: 'POST', url: '/api/v1/auth/login', payload, remoteAddress })
+      }
+      return (await Promise.all(addresses.map(send))).filter((r) => r.statusCode === 401).length
+    }
+    const of = (count: number, address: (i: number) => string) => Array.from({ length: count }, (_, i) => address(i))
+    expect(await attempts(of(60, (i) => `2001:db8:c:77${i + 10}::1`))).toBe(50)
+    expect(await attempts(of(180, (i) => `2001:db8:c:${(i % 45) + 10}00::1`))).toBe(150)
+    expect(await attempts(['2001:db8:d::1'])).toBe(1)
+  }, 60_000)
+
   test('gleichzeitige Versuche umgehen die Grenze nicht', async () => {
     const { user } = await createUser(t.app, 'Anna')
     const results = await Promise.all(
@@ -663,6 +703,37 @@ describe('Mailkontingent des Servers', () => {
     expect(accepted(await from(() => '2001:db8:2::1', 1))).toBe(1)
   })
 
+  test('vier bestätigte Konten verbrauchen nicht das Kontingent aller', async () => {
+    const own = await setUp(200)
+    const people = await Promise.all(Array.from({ length: 5 }, () => createUser(own.app, 'Ben')))
+    const [other, ...targets] = people.map(({ user }) => user.email)
+    // Five addresses of the client, 40 requests each, spread over the day so that no hourly limit applies.
+    for (let i = 0; i < 200; i++) {
+      own.setNow(new Date(START.getTime() + Math.floor(i / 20) * HOUR))
+      expect((await own.send('forgot', targets[i % 4]!, `203.0.113.${i % 5}`)).statusCode).toBe(202)
+      if (i % 20 === 19) await own.deliver()
+    }
+    expect(await own.db.$count(emailOutbox)).toBe(20)
+    await own.send('forgot', other!, '198.51.100.1')
+    expect((await own.deliver()).map((mail) => mail.to)).toEqual([other])
+    own.setNow(new Date(START.getTime() + 34 * HOUR))
+    await own.send('forgot', targets[0]!, '198.51.100.1')
+    expect(await own.deliver()).toHaveLength(1)
+  }, 120_000)
+
+  test('kam heute schon die fünfte Reset-Mail, gilt ihr Link weiter, auch wenn weitere Anfragen nichts schicken', async () => {
+    const { user } = await createUser(t.app, 'Anna')
+    for (let i = 0; i < 5; i++) {
+      later(2 * i * HOUR)
+      await post('forgot', { email: user.email })
+    }
+    const token = await latestToken(user.email)
+    later(8 * HOUR + 30 * MINUTE)
+    for (let i = 0; i < 3; i++) expect((await post('forgot', { email: user.email })).statusCode).toBe(202)
+    expect(await mailsTo(user.email)).toHaveLength(5)
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+  })
+
   test('Registrierungen brauchen höchstens die Hälfte, Bestätigte erhalten ihre Mail trotzdem zuerst', async () => {
     const own = await setUp(20)
     const { user } = await createUser(own.app, 'Ben')
@@ -787,13 +858,13 @@ test('deleteExpired räumt nur Abgelaufenes auf', async () => {
   await post('forgot', { email: user.email }, {}, own.app)
   const counts = () =>
     Promise.all([sessions, emailTokens, throttles].map((table) => own.db.$count(table)))
-  expect(await counts()).toEqual([1, 1, 3])
+  expect(await counts()).toEqual([1, 1, 4])
 
   await deleteExpired(own)
-  expect(await counts()).toEqual([1, 1, 3])
+  expect(await counts()).toEqual([1, 1, 4])
   own.setNow(new Date(START.getTime() + HOUR))
   await deleteExpired(own)
-  expect(await counts()).toEqual([1, 0, 1]) // The attempts per day are still needed.
+  expect(await counts()).toEqual([1, 0, 2]) // The attempts per day are still needed.
   own.setNow(new Date(START.getTime() + 90 * DAY))
   await deleteExpired(own)
   expect(await counts()).toEqual([0, 0, 0])
