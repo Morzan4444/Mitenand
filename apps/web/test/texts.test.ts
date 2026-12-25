@@ -1,10 +1,25 @@
 import { ApiError, call } from '../src/api/client'
-import { errorText, formatDay, t } from '../src/i18n/de'
-import source from '../src/i18n/de.ts?raw'
+import { de, errorText, formatDay, t } from '../src/i18n/de'
+
+const sources = import.meta.glob<string>('../src/i18n/**/*.ts', { query: '?raw', import: 'default', eager: true })
+const modules = import.meta.glob<Record<string, object>>('../src/i18n/texts/*.ts', { eager: true })
+/** The keys of every text file. */
+const keysByFile = Object.values(modules).map((module) => Object.values(module).flatMap((texts) => Object.keys(texts)))
 
 test('kein «ß» in den Texten', () => {
-  // The comment at the top names the character.
-  expect(source.replace(/^\/\*\*.*$/m, '')).not.toContain('ß')
+  for (const [file, source] of Object.entries(sources)) {
+    // The comment that sets the rule names the character.
+    expect(source.replace('never "ß"', ''), file).not.toContain('ß')
+  }
+})
+
+test('jeder Schlüssel steht in genau einer Datei', () => {
+  expect(keysByFile.flat().sort()).toEqual(Object.keys(de).sort())
+})
+
+test('jeder Bereich steht in genau einer Datei', () => {
+  const areas = keysByFile.flatMap((keys) => [...new Set(keys.map((key) => key.split('.')[0]))])
+  expect(areas).toEqual([...new Set(areas)])
 })
 
 test('setzt Werte ein und formatiert Tage', () => {
