@@ -588,7 +588,10 @@ export const formatMoney = (cents: number, currency: string) => formatAmount(cen
 
 const number = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 1 })
 export const formatNumber = (value: number) => number.format(value).replaceAll("'", '’')
-export const formatBytes = (bytes: number) => `${formatNumber(bytes / 1024 / 1024)}\u00a0MB`
+export function formatBytes(bytes: number): string {
+  const megabytes = bytes / 1024 / 1024
+  return megabytes < 1024 ? `${formatNumber(megabytes)}\u00a0MB` : `${formatNumber(megabytes / 1024)}\u00a0GB`
+}
 
 export const hasErrorText = (code: string) => Object.hasOwn(de, `error.${code}`)
 

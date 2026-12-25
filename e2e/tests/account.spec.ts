@@ -165,7 +165,7 @@ test('die Seite für den Betrieb gibt es nur für die Betreiber', async ({ page,
   await operator.reload()
   await expect(main(operator)).toContainText('Achtung: Mindestens 80 Prozent sind erreicht.400 von 500 (80 Prozent)')
   await expect(main(operator)).toContainText('Achtung: Die Grenze ist erreicht.250 MB von 250 MB (100 Prozent)')
-  await expect(main(operator)).toContainText('Fotos aller WGs3’814.7 MB von 20’480 MB (18 Prozent)')
+  await expect(main(operator)).toContainText('Fotos aller WGs3.7 GB von 20 GB (18 Prozent)')
   await expect(main(operator)).toContainText('1’234 mit bestätigter Adresse')
   await check(operator, 'operator-warning')
 })

@@ -5,6 +5,7 @@ import { loggable } from '../errors.js'
 import { deleteUnusedHouseholds } from '../households/unused.js'
 import { sendPendingMails, type MailDeps } from '../mail/outbox.js'
 import { removeOrphanedFiles } from '../receipts/store.js'
+import { recountStorage } from '../receipts/usage.js'
 import { bookDueExpenses } from '../recurring/service.js'
 import { cleanUpInactive } from './inactivity.js'
 import { warnOperators } from './limits.js'
@@ -43,6 +44,7 @@ export const RUNNERS: Runner[] = [
       { name: 'deleteUnusedHouseholds', everyMs: DAY, run: deleteUnusedHouseholds },
       { name: 'cleanUpInactive', everyMs: DAY, run: cleanUpInactive },
       { name: 'removeOrphanedFiles', everyMs: DAY, run: removeOrphanedFiles },
+      { name: 'recountStorage', everyMs: DAY, run: recountStorage },
     ],
   },
   // On its own: somebody waits for the mail with the link, and a slow mail server must not delay the rest.

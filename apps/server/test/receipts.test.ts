@@ -11,6 +11,7 @@ import sharp from 'sharp'
 import { createSession } from '../src/auth/sessions.js'
 import { households, memberships, receipts } from '../src/db/schema.js'
 import { removeOrphanedFiles } from '../src/receipts/store.js'
+import { recountStorage } from '../src/receipts/usage.js'
 import { uploadDeadline } from '../src/receipts/upload.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
@@ -462,6 +463,38 @@ describe('Grenze für den ganzen Server', () => {
     return rows.map((row) => Number(row.bytes))
   }
   const stored = async () => (await t.db.select().from(receipts)).reduce((sum, row) => sum + row.bytes, 0)
+
+  test('einmal am Tag wird nachgezählt und eine Abweichung gemeldet, auch während eines Uploads', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    onTestFinished(() => logged.mockRestore())
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    await wg.occupy(entryId, 5000)
+    await recountStorage(t)
+    expect(logged).not.toHaveBeenCalled()
+
+    await t.db.execute(sql`update storage_usage set receipt_bytes = 7`)
+    const client = await t.db.$client.connect()
+    onTestFinished(() => client.release(true))
+    await client.query('begin')
+    // Like an upload shortly before its end: its photo is counted, but nobody else can see it yet.
+    await client.query(
+      `insert into receipts (id, household_id, entry_id, file_id, bytes, created_by, created_at)
+       select gen_random_uuid(), household_id, entry_id, gen_random_uuid(), 300, created_by, now()
+       from receipts where household_id = $1`,
+      [wg.householdId],
+    )
+    const recounted = recountStorage(t)
+    await vi.waitFor(async () => {
+      const waiting = sql`
+        select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`
+      expect((await t.db.execute(waiting)).rows).toHaveLength(1)
+    })
+    await client.query('commit')
+    await recounted
+    expect(await counted()).toEqual([5300])
+    expect(logged.mock.calls).toEqual([[expect.stringMatching(/307.*5300/)]])
+  })
 
   test('ist sie erreicht, nimmt keine WG mehr Fotos an, alles andere geht', async () => {
     const [full, other] = [await setUp(), await setUp()]
