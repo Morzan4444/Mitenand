@@ -109,6 +109,7 @@ describe('Routen unter /households/:hid', () => {
       'HEAD /members/:mid/settlement': 404,
       'GET /entries/:id': 404,
       'HEAD /entries/:id': 404,
+      'DELETE /entries/:id': 404,
       'POST /members/:mid/waive': 404,
       'POST /payments': 400,
     }

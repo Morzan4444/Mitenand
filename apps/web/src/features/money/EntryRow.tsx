@@ -16,16 +16,18 @@ interface Props {
   to?: string | undefined
   /** Replaces who paid and when. */
   note?: string
+  /** Replaces the whole amount. */
+  amount?: string
 }
 
 /** One entry in a list. */
-export function EntryRow({ entry, people, to, note }: Props) {
-  const { kind, date, payerId, amount, description } = entry
+export function EntryRow({ entry, people, to, note, amount }: Props) {
+  const { kind, date, payerId, description } = entry
   const who = kind === 'expense' ? people.say('entry.paid', payerId) : kind === 'payment' && description ? description : t(`entry.${kind}`)
   const content = (
     <>
       <strong>{entryTitle(entry, people)}</strong>
-      <span className="money">{people.money(amount)}</span>
+      <span className="money">{amount ?? people.money(entry.amount)}</span>
       <span>{note ?? `${who} · ${formatDay(date)}`}</span>
     </>
   )

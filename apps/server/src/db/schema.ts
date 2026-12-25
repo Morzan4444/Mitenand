@@ -63,6 +63,8 @@ export const inactivityWarnings = pgTable('inactivity_warnings', {
   stage: integer('stage').notNull(),
   userId: uuid('user_id').notNull(),
   queuedAt: instant('queued_at').notNull(),
+  /** Stays when the warning is replaced because it did not arrive. */
+  firstQueuedAt: instant('first_queued_at').notNull(),
   /** When the mail really went out. */
   deliveredAt: instant('delivered_at'),
 })

@@ -53,6 +53,7 @@ export function DeleteAccountPage() {
         <li>{t('deleteAccount.memberships')}</li>
         <li>{t('deleteAccount.name')}</li>
         <li>{t('deleteAccount.balances')}</li>
+        <li>{t('deleteAccount.credit')}</li>
         <li>{t('deleteAccount.access')}</li>
         <li>{t('deleteAccount.content')}</li>
       </ul>

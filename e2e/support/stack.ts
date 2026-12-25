@@ -62,6 +62,8 @@ export async function startServer(options: { databaseUrl: string; webDir: string
       LIMIT_REQUESTS_PER_MINUTE: '0',
       LIMIT_EMAILS_PER_DAY: '0',
       OPERATOR_EMAILS: OPERATORS.join(),
+      IMPRINT_URL: 'https://example.com/impressum',
+      PRIVACY_URL: 'https://example.com/datenschutz',
       WEB_DIR: options.webDir,
       UPLOAD_DIR: join(dirname(options.logFile), 'uploads'),
       // Nobody listens there, so mails stay in email_outbox, where the tests read them.

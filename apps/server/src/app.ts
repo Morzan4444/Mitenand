@@ -16,6 +16,7 @@ import { registerOpenApi } from './openapi.js'
 import { accountRoutes } from './operations/account.js'
 import { operatorRoutes } from './operations/operator.js'
 import { registerRequestLimit } from './operations/request-limit.js'
+import { siteRoutes } from './operations/site.js'
 import { registerSlots } from './operations/slots.js'
 
 export interface AppDeps {
@@ -77,6 +78,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   registerSlots(app)
   await app.register(authRoutes, { prefix: '/api/v1' })
   await app.register(accountRoutes, { prefix: '/api/v1' })
+  await app.register(siteRoutes, { prefix: '/api/v1' })
   await app.register(operatorRoutes, { prefix: '/api/v1' })
   await app.register(publicHouseholdRoutes, { prefix: '/api/v1' })
   await app.register(householdScope, { prefix: '/api/v1/households/:hid' })

@@ -1,7 +1,7 @@
 import type { Split } from '@wg-app/money'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
-import { memberships, users } from '../db/schema.js'
+import { memberships } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import {
   adminRequired,
@@ -14,7 +14,7 @@ import {
 } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember, getMember, listMemberships, membershipClosed, updateMember } from '../households/members.js'
-import { assertFreePlace, revokeOpenInvites } from '../households/service.js'
+import { assertFreePlace, listMembers, revokeOpenInvites } from '../households/service.js'
 import { createWriteOff, loadBalances, loadPosition, type Cursor } from '../ledger/service.js'
 import { bookBeforeClosing } from '../recurring/service.js'
 
@@ -87,13 +87,15 @@ export async function getSettlement(
   if (status !== 'active' && target.userId !== me.userId) throw movedOut()
 
   const { memberIds, ...position } = await loadPosition(tx, target.householdId, target.id, after)
-  const members = await tx
-    .select({ id: memberships.id, name: users.name })
-    .from(memberships)
-    .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(memberships.householdId, currentHousehold), inArray(memberships.id, memberIds)))
-    .orderBy(asc(users.name), asc(memberships.id))
-  return { ...position, status: (await getMember(tx, target.householdId, target.id, now)).status, members }
+  const everybody = await listMembers(tx, target.householdId, now)
+  const shown = everybody.filter(({ id }) => memberIds.includes(id))
+  const members = shown.map(({ id, name, joinedOn, leftOn, status }) => {
+    // Somebody who moved out learns when the others lived here only where a name alone is ambiguous.
+    const isAmbiguous = shown.filter((other) => other.name === name).length > 1
+    return { id, name, ...(isAmbiguous && { stay: { joinedOn, leftOn, status } }) }
+  })
+  const { status: targetStatus } = everybody.find(({ id }) => id === target.id)!
+  return { ...position, status: targetStatus, members }
 }
 
 export interface Settling {

@@ -14,17 +14,19 @@ export const ownBalance = ({ balances }: Balances, { me }: Household) =>
 export class People {
   readonly #names: Map<string, string>
   readonly #me: string
-  readonly #currency: string
+  readonly currency: string
 
   constructor(members: { id: string; name: string }[], { currency, me }: Household) {
     this.#names = new Map(members.map(({ id, name }) => [id, name]))
     this.#me = me.id
-    this.#currency = currency
+    this.currency = currency
   }
 
   isMe = (id: string) => id === this.#me
   name = (id: string) => this.#names.get(id) ?? t('people.unknown')
-  money = (cents: number) => formatMoney(cents, this.#currency)
+  money = (cents: number) => formatMoney(cents, this.currency)
+  /** "+CHF 5.00" or "−CHF 5.00", for amounts that add up. */
+  signed = (cents: number) => `${cents > 0 ? '+' : cents < 0 ? '−' : ''}${this.money(Math.abs(cents))}`
 
   /** For example "Du hast bezahlt" or "Ben hat bezahlt". */
   say(text: PersonalText, id: string, values: Record<string, string> = {}): string {

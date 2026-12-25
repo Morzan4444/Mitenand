@@ -17,6 +17,7 @@ import { HouseholdsPage } from './features/household/HouseholdsPage'
 import { InvitePage } from './features/household/InvitePage'
 import { StartPage } from './features/household/StartPage'
 import { ExitPage } from './features/exit/ExitPage'
+import { SettlementEntryPage } from './features/exit/SettlementEntryPage'
 import { SettlementPage } from './features/exit/SettlementPage'
 import { WaivePage, WriteOffPage } from './features/exit/SettlePages'
 import { DeletedPage } from './features/money/DeletedPage'
@@ -69,6 +70,7 @@ export function App() {
           <Route path="money/recurring/:rid" element={<EditTemplatePage />} />
           <Route path="members/:mid/exit" element={<ExitPage />} />
           <Route path="members/:mid/settlement" element={<SettlementPage />} />
+          <Route path="members/:mid/settlement/entries/:eid" element={<SettlementEntryPage />} />
           <Route path="members/:mid/write-off" element={<WriteOffPage />} />
           <Route path="members/:mid/waive" element={<WaivePage />} />
           <Route path="household" element={<HouseholdPage />} />

@@ -12,6 +12,9 @@ const params = z.object({ hid: z.uuid(), mid: id })
 const settling = z.object({ id, amount: cents, split })
 const booked = { 200: entry.describe('Bereits vorhanden'), 201: entry }
 
+/** Tells people with the same name apart. */
+const stay = member.pick({ joinedOn: true, leftOn: true, status: true }).describe('Nur, wenn der Name mehrmals vorkommt')
+
 /** Routes under /households/:hid/members/:mid, registered in households/scope.ts. */
 export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
   const { deps } = app
@@ -58,7 +61,9 @@ export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
             transfers: z.array(transfer),
             entries: z.array(entry).describe('Neueste zuerst; alles andere gilt für die ganze Abrechnung'),
             nextCursor: z.string().nullable(),
-            members: z.array(z.object({ id: z.uuid(), name: z.string() })).describe('Alle, die darin vorkommen'),
+            members: z
+              .array(member.pick({ id: true, name: true }).extend({ stay: stay.optional() }))
+              .describe('Alle, die darin vorkommen'),
           }),
         },
       },

@@ -27,7 +27,7 @@ const settlementTab = ({ me }: Household): Tab => ({
   icon: 'money',
   label: 'nav.settlement',
 })
-const OPEN_AFTER_EXIT = /\/members\/[^/]+\/(settlement|waive)$/
+const OPEN_AFTER_EXIT = /\/members\/[^/]+\/(settlement(\/entries\/[^/]+)?|waive)$/
 
 /** The frame around all screens of one household, with the main navigation. */
 export function HouseholdLayout() {

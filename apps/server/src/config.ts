@@ -26,6 +26,9 @@ const publicUrl = z.url({ protocol: /^https?$/ }).transform((value, ctx) => {
   return origin
 })
 
+/** Shown as a link to everybody, so nothing that a browser would run. */
+const link = z.url({ protocol: /^https?$/ })
+
 const schema = z
   .object({
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
@@ -54,6 +57,11 @@ const schema = z
     LIMIT_ENTRIES_PER_HOUSEHOLD: limit(20_000),
     LIMIT_TEMPLATES_PER_HOUSEHOLD: limit(100),
     LIMIT_REQUESTS_PER_MINUTE: limit(300),
+    // Links to texts about this server; without one, nothing is shown.
+    IMPRINT_URL: link.optional(),
+    PRIVACY_URL: link.optional(),
+    // Whoever offers a changed version has to offer its source as well (AGPL, section 13).
+    SOURCE_URL: link.default('https://github.com/Morzan4444/Mitenand'),
     // Separated by commas: who sees the numbers of the server and is warned about its limits.
     OPERATOR_EMAILS: emails,
   })

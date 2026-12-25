@@ -224,15 +224,20 @@ export async function updateEntry(
   return getEntry(tx, entry.id)
 }
 
-/** Returns the photos of the entry, whose files must be removed after the commit. */
+/**
+ * Returns the photos of the entry, whose files must be removed after the commit. Whoever moved out may
+ * only take back payments that they recorded themselves. `status` is the one of `me`.
+ */
 export async function deleteEntry(
   tx: Tx,
   me: Membership,
+  status: MemberStatus,
   entryId: string,
   version: number,
   now: Date,
 ): Promise<StoredFile[]> {
   const household = await lockForWriting(tx, me.id, now)
+  if (status !== 'active') await assertOwnPayment(tx, me, status, entryId)
   const entry = await findForChange(tx, entryId, version)
   if (entry.kind === 'writeOff' && me.role !== 'admin') throw adminRequired()
   const before = contentOf(entry)
@@ -242,6 +247,12 @@ export async function deleteEntry(
     .insert(entryHistory)
     .values({ householdId: household.id, entryId: entry.id, actorId: me.id, at: now, before })
   return deleteReceiptsOf(tx, entry.id)
+}
+
+async function assertOwnPayment(tx: Tx, me: Membership, status: MemberStatus, entryId: string): Promise<void> {
+  const { kind, createdBy } = await showEntry(tx, me, status, entryId)
+  const [author] = createdBy === null ? [] : await findMembers(tx, [createdBy])
+  if (kind !== 'payment' || author?.userId !== me.userId) throw movedOut()
 }
 
 /** The position after an entry in the list, as it was when the page was read. */

@@ -176,8 +176,8 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
-      const photos = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        deleteEntry(tx, me, req.params.id, req.query.version, deps.now()),
+      const photos = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me, status) =>
+        deleteEntry(tx, me, status, req.params.id, req.query.version, deps.now()),
       )
       await removePhotos(deps, photos)
       return reply.status(204).send()

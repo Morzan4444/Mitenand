@@ -9,6 +9,7 @@ import {
   type QueryKey,
 } from '@tanstack/react-query'
 import { ApiError, call, client, hasCode, showUser } from './client'
+import { withDistinctNames } from './names'
 import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
 
@@ -43,6 +44,13 @@ export const householdsQuery = queryOptions({
   queryFn: () => call(client.GET('/api/v1/households')),
 })
 
+/** Links to texts about this server. They only change with its settings. */
+export const siteQuery = queryOptions({
+  queryKey: ['site'],
+  queryFn: () => call(client.GET('/api/v1/site')),
+  staleTime: Infinity,
+})
+
 /** Only the people who run the server get an answer; for everybody else the page does not exist. */
 export const operatorQuery = queryOptions({
   queryKey: ['operator'],
@@ -57,10 +65,14 @@ export const inviteQuery = (code: string) =>
 
 // Everything that belongs to one household has a key starting with ['household', hid].
 
+// Outside, so that the result is only made again with new data.
+const distinctMembers = (members: Member[]) => withDistinctNames(members, (member) => member)
+
 export const membersQuery = (hid: string) =>
   queryOptions({
     queryKey: ['household', hid, 'members'],
     queryFn: () => call(client.GET('/api/v1/households/{hid}/members', { params: { path: { hid } } })),
+    select: distinctMembers,
   })
 
 export const invitesQuery = (hid: string) =>

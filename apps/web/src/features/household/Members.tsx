@@ -34,7 +34,8 @@ export function Members({ household, members, onLinksRevoked }: Props) {
             {former.map(({ id, name, leftOn }) => (
               <li key={id} className="plate">
                 <strong>{name}</strong>
-                {leftOn && <span>{t('members.until', { date: formatDay(leftOn) })}</span>}
+                {/* The name says it already where it has to be told apart from another one. */}
+                {leftOn && !name.includes(formatDay(leftOn)) && <span>{t('members.until', { date: formatDay(leftOn) })}</span>}
                 <Link
                   to={`/h/${household.id}/members/${id}/settlement`}
                   aria-label={t('settlement.title.other', { name })}
