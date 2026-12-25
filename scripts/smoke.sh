@@ -146,10 +146,19 @@ call "$in_household/entries/$entry/receipts?id=$receipt" \
 call "$in_household/receipts/$receipt" >"$work/before.webp"
 [ -s "$work/before.webp" ] || fail "The receipt is empty"
 
+step "Checking the live updates"
+# As the real user of the database. Stays open, because the app has to stop in spite of it.
+call "$in_household/events" --no-buffer >"$work/events" 2>/dev/null &
+stream=$!
+wait_for 10 "stream of events" test -s "$work/events"
+post "$in_household/shopping" '{"id":"33333333-3333-4333-8333-333333333333","name":"Milch"}' >/dev/null
+wait_for 5 "message about the shopping list" grep -q '^data: shopping$' "$work/events"
+
 step "Replacing the app container"
 "$engine" stop "$NAME-app" >/dev/null
 code="$("$engine" inspect --format '{{.State.ExitCode}}' "$NAME-app")"
 [ "$code" = 0 ] || fail "The app did not stop cleanly: exit code $code"
+wait "$stream" || true
 "$engine" rm "$NAME-app" >/dev/null
 start_app
 call "$in_household/entries" >"$work/entries"

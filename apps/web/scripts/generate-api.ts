@@ -5,12 +5,14 @@ import openapiTS, { astToString } from 'openapi-typescript'
 import { buildApp } from '../../server/src/app.ts'
 import { loadConfig } from '../../server/src/config.ts'
 import { createDb } from '../../server/src/db/client.ts'
+import { createBus } from '../../server/src/live/bus.ts'
 
 const FILE = join(import.meta.dirname, '../src/api/schema.d.ts')
 
 // Nothing connects to the database: building the app only registers the routes.
 const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: 'postgres://unused@127.0.0.1:1/unused' })
-const app = await buildApp({ config, db: createDb(config.DATABASE_URL), now: () => new Date() })
+const { DATABASE_URL } = config
+const app = await buildApp({ config, db: createDb(DATABASE_URL), now: () => new Date(), bus: createBus(DATABASE_URL) })
 await app.ready()
 const types = await openapiTS(app.swagger() as object as Parameters<typeof openapiTS>[0])
 await app.close()

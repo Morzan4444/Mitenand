@@ -86,6 +86,20 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
   return user
 }
 
+/**
+ * Whether the session of a request that is still running exists and belongs to this person. Unlike
+ * `requireUser`, it does not extend the session.
+ */
+export async function hasSession(req: FastifyRequest, userId: string): Promise<boolean> {
+  const { db, now } = req.server.deps
+  const tokenHash = readToken(req)?.tokenHash ?? ''
+  const [found] = await db
+    .select({ userId: sessions.userId })
+    .from(sessions)
+    .where(and(eq(sessions.tokenHash, tokenHash), eq(sessions.userId, userId), gt(sessions.expiresAt, now())))
+  return found !== undefined
+}
+
 /** Ends the session of this request, if there is one. */
 export async function endSession(req: FastifyRequest): Promise<void> {
   const credentials = readCredentials(req)

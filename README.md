@@ -149,6 +149,8 @@ Dazu in `.env`: `PUBLIC_URL=https://wg.example.com` und `TRUST_PROXY=1`.
 
 Mit HTTPS merken sich Browser ein Jahr lang, dass diese Adresse nur verschlüsselt erreichbar ist. Zurück zu HTTP geht es unter derselben Adresse also nicht so leicht.
 
+Offene Seiten erfahren über eine dauerhaft offene Verbindung (Server-Sent Events), dass sich etwas geändert hat. Caddy braucht dafür nichts. Andere Proxys dürfen Antworten von `/api/v1/households/*/events` nicht puffern, und ihr Zeitlimit für stille Verbindungen muss über 60 Sekunden liegen. Pro Konto sind höchstens 5 solche Verbindungen offen, auf dem ganzen Server 1000.
+
 Schreibt der Proxy ein Zugriffslog, stehen darin auch Einladungslinks. Wer einen gültigen Link kennt, kann der WG beitreten.
 
 ## Backup und Wiederherstellung

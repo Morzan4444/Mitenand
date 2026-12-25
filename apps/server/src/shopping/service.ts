@@ -6,6 +6,7 @@ import { memberships, shoppingItems, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, type Membership } from '../households/access.js'
 import { lockForWriting } from '../ledger/rules.js'
+import { announce } from '../live/bus.js'
 import { DAY } from '../units.js'
 
 /**
@@ -54,6 +55,7 @@ export async function addItem(tx: Tx, me: Membership, { id, name, quantity }: Ne
 
   if (limit > 0) await makeRoom(tx, limit)
   await tx.insert(shoppingItems).values({ id, householdId: household.id, name, quantity, addedBy: me.id, createdAt: now })
+  await announce(tx, 'shopping')
   return { item: await getItem(tx, id), created: true }
 }
 
@@ -67,6 +69,7 @@ export async function changeItem(tx: Tx, me: Membership, id: string, changes: It
   // Without any value, there is no statement to send.
   if (isToggled || Object.values(content).some((value) => value !== undefined)) {
     await tx.update(shoppingItems).set({ ...content, ...(isToggled && check) }).where(isItem(id))
+    await announce(tx, 'shopping')
   }
   return getItem(tx, id)
 }
@@ -74,7 +77,11 @@ export async function changeItem(tx: Tx, me: Membership, id: string, changes: It
 /** Passes over those that are unknown or already removed. */
 export async function removeItems(tx: Tx, me: Membership, ids: string[], now: Date): Promise<void> {
   await lockForWriting(tx, me.id, now)
-  await tx.update(shoppingItems).set({ removedAt: now }).where(and(isListed, inArray(shoppingItems.id, ids)))
+  const { rowCount } = await tx
+    .update(shoppingItems)
+    .set({ removedAt: now })
+    .where(and(isListed, inArray(shoppingItems.id, ids)))
+  if (rowCount) await announce(tx, 'shopping')
 }
 
 /** For one more item. Gives up the oldest marks of removed ones if there are too many. */
