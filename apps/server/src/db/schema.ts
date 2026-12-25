@@ -216,3 +216,20 @@ export const receipts = pgTable(
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
 )
+
+/** Removed items stay for a while, so that a repeated request does not bring them back. */
+export const shoppingItems = pgTable(
+  'shopping_items',
+  {
+    id: uuid('id').notNull(),
+    householdId: uuid('household_id').notNull(),
+    name: text('name').notNull(),
+    quantity: text('quantity'),
+    addedBy: uuid('added_by').notNull(),
+    createdAt: instant('created_at').notNull(),
+    checkedAt: instant('checked_at'),
+    checkedBy: uuid('checked_by'),
+    removedAt: instant('removed_at'),
+  },
+  (t) => [primaryKey({ columns: [t.householdId, t.id] })],
+)

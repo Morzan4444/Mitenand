@@ -98,6 +98,9 @@ describe('Routen unter /households/:hid', () => {
       'PUT /entries/:id': { kind: 'expense', version: 1, ...expense },
       'POST /recurring': { ...expense, id, rhythm: { unit: 'month', interval: 1 }, startOn: '2027-01-10' },
       'PATCH /recurring/:id': { amount: 1 },
+      'POST /shopping': { id, name: 'x' },
+      'PATCH /shopping/:id': { checked: true },
+      'POST /shopping/remove': { ids: [id] },
     }
     const queries: Record<string, string> = {
       'DELETE /entries/:id': '?version=1',
@@ -310,7 +313,7 @@ describe('Row-Level Security', () => {
     const people = rows.find((row) => row.name === 'users')
     expect(people).toMatchObject({ protected: true, policies: [expect.stringMatching(/^r .*memberships/s)] })
     const scoped = rows.filter((row) => !isGlobal(row) && row !== people)
-    expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['entries', 'entry_history', 'entry_shares', 'households', 'invites', 'memberships', 'receipts']))
+    expect(scoped.map((row) => row.name)).toEqual(expect.arrayContaining(['entries', 'entry_history', 'entry_shares', 'households', 'invites', 'memberships', 'receipts', 'shopping_items']))
     for (const { name, protected: isProtected, policies } of scoped) {
       const column = name === 'households' ? 'id' : 'household_id'
       expect({ name, isProtected, policies }).toEqual({

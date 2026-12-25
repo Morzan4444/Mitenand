@@ -68,6 +68,7 @@ export const errorsTexts = {
     'Die WG hat so viele Buchungen, wie dieser Server erlaubt. Auch gelöschte und geänderte brauchen Platz. Zahlungen gehen weiterhin. Für neue Ausgaben muss die Person, die den Server betreibt, die Grenze erhöhen.',
   'error.TOO_MANY_ENTRIES':
     'Der Platz für Buchungen ist ganz aufgebraucht, auch für Zahlungen und Änderungen. Gelöschte Buchungen und frühere Fassungen zählen mit. Löschen geht weiterhin. Die Person, die den Server betreibt, muss die Grenze erhöhen.',
+  'error.LIST_FULL': 'Die Liste ist voll. Entferne zuerst abgehakte Einträge.',
   'error.ENTRY_CHANGED': 'Jemand anderes hat die Buchung inzwischen geändert.',
   'error.ENTRY_LOCKED':
     'Die Schlussabrechnung einer beteiligten Person ist abgeschlossen. Darum geht das hier nicht mehr.',

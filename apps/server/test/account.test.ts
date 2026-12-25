@@ -301,6 +301,12 @@ describe('Export', () => {
       { ...photo, id: other, fileId: randomUUID(), createdBy: wg.id('Anna') },
     ])
 
+    const [milk, gone] = [randomUUID(), randomUUID()]
+    await wg.call('POST', '/shopping', { id: milk, name: 'Milch', quantity: '2 l' }, 'Ben')
+    await wg.call('POST', '/shopping', { id: gone, name: 'Entferntes' }, 'Ben')
+    await wg.call('POST', '/shopping/remove', { ids: [gone] }, 'Ben')
+    await wg.call('POST', '/shopping', { id: randomUUID(), name: 'Annas Brot' }, 'Anna')
+
     const res = await exportOf(wg.members.Ben.headers)
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toMatch('application/json')
@@ -336,20 +342,23 @@ describe('Export', () => {
       { description: 'Bens Vorlage', payer: anna, split: { mode: 'equal', members: expect.arrayContaining([anna, ben]) } },
     ])
     expect(household.receipts).toEqual([{ id: mine, entryId: shared, bytes: 10, createdAt: START.toISOString() }])
-    for (const secret of [annas!.email!, annas!.id, wg.id('Anna'), foreign, deleted, other, '$argon2']) {
+    expect(household.shopping).toEqual([{ name: 'Milch', quantity: '2 l', createdAt: START.toISOString() }])
+    for (const secret of [annas!.email!, annas!.id, wg.id('Anna'), foreign, deleted, other, 'Entferntes', 'Annas Brot', '$argon2']) {
       expect(res.body).not.toContain(secret)
     }
   })
 
-  test('nach dem Abschluss bleiben die eigenen Buchungen, aber keine Vorlagen', async () => {
+  test('nach dem Abschluss bleiben die eigenen Buchungen, aber weder Vorlagen noch Einkäufe', async () => {
     const wg = await setUp()
     const id = await wg.addExpense('Anna', ['Ben'], 100, '2027-01-02')
     await wg.addTemplate('Miete', ['Anna', 'Ben'], 'Ben')
+    await wg.call('POST', '/shopping', { id: randomUUID(), name: 'Milch' }, 'Ben')
     await t.db.update(memberships).set({ leftOn: '2027-01-05', closedAt: START }).where(eq(memberships.id, wg.id('Ben')))
     const [household] = (await exportOf(wg.members.Ben.headers)).json().households
     expect(household.memberships).toMatchObject([{ leftOn: '2027-01-05', status: 'closed' }])
     expect(household.entries).toMatchObject([{ id }])
     expect(household.recurring).toEqual([])
+    expect(household.shopping).toEqual([])
   })
 
   test('höchstens zehnmal pro Stunde und Konto', async () => {

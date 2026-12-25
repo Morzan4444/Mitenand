@@ -56,6 +56,8 @@ const schema = z
     // For valid entries; stops new expenses. For what else it means, see roomForEntries.
     LIMIT_ENTRIES_PER_HOUSEHOLD: limit(20_000),
     LIMIT_TEMPLATES_PER_HOUSEHOLD: limit(100),
+    // For what is on the list, also checked. With removed items, a household keeps up to ten times as many.
+    LIMIT_SHOPPING_ITEMS: limit(300),
     LIMIT_REQUESTS_PER_MINUTE: limit(300),
     // Links to texts about this server; without one, nothing is shown.
     IMPRINT_URL: link.optional(),

@@ -2,7 +2,7 @@ import { and, eq, exists, gte, isNull, notExists, or, type SQL } from 'drizzle-o
 import type { FastifyBaseLogger } from 'fastify'
 import type { AppDeps } from '../app.js'
 import type { Db, Tx } from '../db/client.js'
-import { entries, households, memberships, receipts, recurringExpenses } from '../db/schema.js'
+import { entries, households, memberships, receipts, recurringExpenses, shoppingItems } from '../db/schema.js'
 import { loggable } from '../errors.js'
 import { deleteHousehold } from '../operations/inactivity.js'
 import { memberStatus } from './access.js'
@@ -12,8 +12,9 @@ import { DAY } from '../units.js'
 type Deps = Pick<AppDeps, 'db' | 'now'>
 
 /**
- * Deletes a household that everybody has left and in which nothing was ever booked. There is nothing
- * to settle or to look up, and otherwise it would take up a place on the server for a year.
+ * Deletes a household that everybody has left and in which nothing was ever booked or put on a list.
+ * There is nothing to settle or to look up, and otherwise it would take up a place on the server for
+ * a year.
  */
 export async function deleteIfUnused({ db, now }: Deps, householdId: string): Promise<void> {
   await db.transaction(async (tx) => {
@@ -68,10 +69,13 @@ export async function deleteUnusedHouseholds(deps: Deps, signal?: AbortSignal): 
   }
 }
 
-/** Deleted entries count as well: their history belongs to the household. */
+/**
+ * Deleted entries count as well: their history belongs to the household. Removed shopping items count
+ * until they are purged.
+ */
 const hasNoContent = (db: Db | Tx): SQL | undefined =>
   and(
-    ...[entries, recurringExpenses, receipts].map((table) =>
+    ...[entries, recurringExpenses, receipts, shoppingItems].map((table) =>
       notExists(db.select({ id: table.id }).from(table).where(eq(table.householdId, households.id))),
     ),
   )

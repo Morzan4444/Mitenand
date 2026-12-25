@@ -7,6 +7,7 @@ import { sendPendingMails, type MailDeps } from '../mail/outbox.js'
 import { removeOrphanedFiles } from '../receipts/store.js'
 import { recountStorage } from '../receipts/usage.js'
 import { bookDueExpenses } from '../recurring/service.js'
+import { purgeRemovedItems } from '../shopping/service.js'
 import { cleanUpInactive } from './inactivity.js'
 import { warnOperators } from './limits.js'
 import { SECOND, MINUTE, DAY } from '../units.js'
@@ -42,6 +43,7 @@ export const RUNNERS: Runner[] = [
       { name: 'cleanUpInactive', everyMs: DAY, run: cleanUpInactive },
       { name: 'removeOrphanedFiles', everyMs: DAY, run: removeOrphanedFiles },
       { name: 'recountStorage', everyMs: DAY, run: recountStorage },
+      { name: 'purgeRemovedItems', everyMs: DAY, run: purgeRemovedItems },
     ],
   },
   // On its own: somebody waits for the mail with the link, and a slow mail server must not delay the rest.
