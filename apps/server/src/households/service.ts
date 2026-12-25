@@ -9,8 +9,8 @@ import { entries, households, invites, memberships, users } from '../db/schema.j
 import { AppError, notFound } from '../errors.js'
 import { currentMembership, lockHousehold, memberStatus, type Household, type Membership } from './access.js'
 import { todayIn } from './dates.js'
+import { DAY } from '../units.js'
 
-const DAY = 24 * 60 * 60 * 1000
 const INVITE_LIFETIME = 7 * DAY
 /** Enough for every day; a single one serves any number of people. */
 const MAX_OPEN_INVITES = 10

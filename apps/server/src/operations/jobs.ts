@@ -9,10 +9,7 @@ import { recountStorage } from '../receipts/usage.js'
 import { bookDueExpenses } from '../recurring/service.js'
 import { cleanUpInactive } from './inactivity.js'
 import { warnOperators } from './limits.js'
-
-const SECOND = 1000
-const MINUTE = 60 * SECOND
-const DAY = 24 * 60 * MINUTE
+import { SECOND, MINUTE, DAY } from '../units.js'
 
 /**
  * A job must cope with being repeated: every server keeps its own count of `everyMs`, and starts

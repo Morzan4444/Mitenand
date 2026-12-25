@@ -3,7 +3,8 @@ import type { Split } from '@wg-app/money'
 import { and, eq, sql } from 'drizzle-orm'
 import { entries, entryHistory, entryShares, households, memberships, recurringExpenses } from '../src/db/schema.js'
 import { withHousehold, withHouseholdAsSystem } from '../src/households/access.js'
-import { bookRecurring, loadBalances } from '../src/ledger/service.js'
+import { loadBalances } from '../src/ledger/balances.js'
+import { bookRecurring } from '../src/ledger/entries.js'
 import { createHousehold, createTestApp, createUser } from './helpers.js'
 
 const START = new Date('2027-01-10T12:00:00Z')

@@ -3,7 +3,7 @@ import * as fc from 'fast-check'
 import { and, eq, isNotNull } from 'drizzle-orm'
 import { memberships, sessions } from '../src/db/schema.js'
 import { inHousehold } from '../src/households/access.js'
-import { loadBalances } from '../src/ledger/service.js'
+import { loadBalances } from '../src/ledger/balances.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
 import { createTestApp, createUser, TEST_PASSWORD } from './helpers.js'
 

@@ -7,10 +7,10 @@ import { AppError } from '../errors.js'
 import { usesHttps } from '../headers.js'
 import { assertActingUser } from './acting-user.js'
 import { createToken, hashToken } from './tokens.js'
+import { DAY } from '../units.js'
 
 /** With the prefix, browsers refuse a cookie that another host of the same domain has set. It needs HTTPS. */
 const cookieName = (config: Config) => (usesHttps(config) ? '__Host-wg_session' : 'wg_session')
-const DAY = 24 * 60 * 60 * 1000
 const LIFETIME = 90 * DAY
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 

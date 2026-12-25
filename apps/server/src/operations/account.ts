@@ -14,7 +14,7 @@ import { clearBrowserCache } from '../headers.js'
 import { inHousehold, memberStatus, type Household } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember } from '../households/members.js'
-import { lockForWriting } from '../ledger/service.js'
+import { lockForWriting } from '../ledger/rules.js'
 import { accountExport, exportAccount } from './export.js'
 
 const PASSWORD_ATTEMPTS = { max: 10, windowMs: 15 * 60_000 }

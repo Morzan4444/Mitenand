@@ -7,8 +7,7 @@ import type { Db, Tx } from '../db/client.js'
 import { households, memberships } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { todayIn } from './dates.js'
-
-const DAY = 24 * 60 * 60_000
+import { DAY } from '../units.js'
 
 export type Household = typeof households.$inferSelect
 export type Membership = typeof memberships.$inferSelect

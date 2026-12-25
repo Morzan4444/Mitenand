@@ -15,7 +15,9 @@ import {
 import { todayIn } from '../households/dates.js'
 import { findMember, getMember, listMemberships, membershipClosed, updateMember } from '../households/members.js'
 import { assertFreePlace, listMembers, revokeOpenInvites } from '../households/service.js'
-import { createWriteOff, loadBalances, loadPosition, type Cursor } from '../ledger/service.js'
+import { loadBalances, loadPosition } from '../ledger/balances.js'
+import { createWriteOff } from '../ledger/entries.js'
+import type { Cursor } from '../ledger/views.js'
 import { bookBeforeClosing } from '../recurring/service.js'
 
 // Everything here runs inside of withHousehold. Moving out touches no entry and no balance; the
