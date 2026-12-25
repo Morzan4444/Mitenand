@@ -5,7 +5,7 @@ import { client } from '../src/api/client'
 import { shoppingQuery, type ShoppingItem } from '../src/api/lists'
 import { createQueryClient, meQuery, signOut } from '../src/api/queries'
 import { joinNames } from '../src/features/lists/names'
-import { overlay, type Operation } from '../src/features/lists/overlay'
+import { overlay, type Change } from '../src/features/lists/overlay'
 import { useShopping } from '../src/features/lists/useShopping'
 
 const at = (minute: number) => new Date(Date.UTC(2027, 0, 1, 12, minute)).toISOString()
@@ -26,8 +26,9 @@ const eggs = item('Eier', 3, { checkedAt: at(10), checkedByName: 'Ben' })
 
 describe('Was noch nicht bestätigt ist, zeigt die Liste schon', () => {
   const now = Date.parse(at(20))
-  const shown = (...pending: Operation[]) =>
-    overlay([milk, bread, eggs], pending).map(({ id, checkedAt }) => (checkedAt ? `(${id})` : id))
+  const queued = (pending: (Change & { at: number })[]) => pending.map((change, i) => ({ ...change, opId: String(i) }))
+  const shown = (...pending: (Change & { at: number })[]) =>
+    overlay([milk, bread, eggs], queued(pending)).map(({ id, checkedAt }) => (checkedAt ? `(${id})` : id))
 
   test('hinzufügen: zuunterst bei den offenen, auch wenn die Uhr des Geräts nachgeht', () => {
     const add = { kind: 'add', id: 'Tee', name: 'Tee', quantity: null } as const
@@ -42,10 +43,10 @@ describe('Was noch nicht bestätigt ist, zeigt die Liste schon', () => {
     expect(shown({ kind: 'change', id: 'Eier', changes: { checked: false }, at: now })).toEqual(['Milch', 'Brot', 'Eier'])
   })
   test('umbenennen, auch von etwas, das selbst noch unterwegs ist', () => {
-    const result = overlay([], [
+    const result = overlay([], queued([
       { kind: 'add', id: 'x', name: 'Te', quantity: '1', at: now },
       { kind: 'change', id: 'x', changes: { name: 'Tee' }, at: now },
-    ])
+    ]))
     expect(result).toMatchObject([{ id: 'x', name: 'Tee', quantity: '1', checkedAt: null }])
   })
   test('entfernen; eine Änderung an Entferntem bringt es nicht zurück', () => {
@@ -77,11 +78,15 @@ describe('Ändern', () => {
       return { data: { items: stored }, response: new Response() }
     }) as never)
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.clear()
+  })
+  let windows = 0
 
   async function open() {
     const queryClient = createQueryClient()
-    queryClient.setQueryData(meQuery.queryKey, { id: 'u', name: 'Anna', email: 'anna@example.com' })
+    queryClient.setQueryData(meQuery.queryKey, { id: `u${++windows}`, name: 'Anna', email: 'anna@example.com' })
     const wrapper = ({ children }: { children: ReactNode }) => (
       <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
     )
@@ -129,17 +134,40 @@ describe('Ändern', () => {
     expect(names()).toEqual(['Brot', '(Milch)', '(Eier)'])
   })
 
-  test('was abgelehnt wird, steht wieder wie vorher da, mit Grund und Namen bis zur nächsten Änderung', async () => {
+  test('was abgelehnt wird, steht wieder wie vorher da, mit Grund und dem letzten Namen; was darauf folgte, wird nicht gesendet', async () => {
     const { shopping, names } = await open()
-    act(() => shopping().add('Tee', ''))
+    let id = ''
+    act(() => void (id = shopping().add('Te', '')))
     await waitFor(() => expect(sent).toHaveLength(1))
-    // Checked before anybody knows that it will be refused.
-    act(() => shopping().change((sent[0]!.body as { id: string }).id, { checked: true }))
+    // Before anybody knows that it will be refused.
+    act(() => shopping().change(id, { name: 'Tee', quantity: '2' }))
+    act(() => shopping().change(id, { checked: true }))
+    await act(async () => sent[0]!.answer({ status: 409, code: 'LIST_FULL' }))
+    await waitFor(() => expect(names()).toEqual(['Milch', 'Brot', '(Eier)']))
+    expect(shopping().failed!.reasons).toEqual([{ code: 'LIST_FULL', names: ['Tee'] }])
+    expect(shopping().failed!.ids).toEqual([id])
+    expect(sent).toHaveLength(1)
+
+    act(() => shopping().failed!.retry!())
+    expect(names()).toEqual(['Milch', 'Brot', '(Tee)', '(Eier)'])
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]!.body).toEqual({ id, name: 'Tee', quantity: '2' })
+    await act(async () => sent[1]!.answer({ data: { item: item(id, 4, { name: 'Tee', quantity: '2' }) } }))
+    await waitFor(() => expect(sent).toHaveLength(3))
+    expect(sent[2]).toMatchObject({ request: 'PATCH /shopping/{id}', body: { checked: true } })
+  })
+
+  test('wurde es inzwischen wieder entfernt, gibt es nichts zu melden', async () => {
+    const { shopping } = await open()
+    let id = ''
+    act(() => void (id = shopping().add('Te', '')))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    act(() => shopping().change(id, { name: 'Tee' }))
+    act(() => shopping().remove([id, 'Eier']))
     await act(async () => sent[0]!.answer({ status: 409, code: 'LIST_FULL' }))
     await waitFor(() => expect(sent).toHaveLength(2))
-    await act(async () => sent[1]!.answer({ status: 404, code: 'NOT_FOUND' }))
-    await waitFor(() => expect(names()).toEqual(['Milch', 'Brot', '(Eier)']))
-    expect(shopping().failed!.reasons).toMatchObject([{ error: { code: 'LIST_FULL' }, names: ['Tee'] }])
+    expect(shopping().failed).toBeUndefined()
+    expect(sent[1]).toMatchObject({ request: 'POST /shopping/remove', body: { ids: ['Eier'] } })
   })
 
   /** Refuses everything that is sent from here on. */
@@ -183,15 +211,15 @@ describe('Ändern', () => {
     act(() => shopping().add('Tee', ''))
     await refuse(0, 1)
     act(() => shopping().change('Brot', { checked: true }))
-    await refuse(1, 1, 500, 'INTERNAL_ERROR')
+    await refuse(1, 1, 400, 'VALIDATION_ERROR')
     await waitFor(() => expect(shopping().failed!.reasons).toMatchObject([
-      { error: { code: 'LIST_FULL' }, names: ['Tee'] },
-      { error: { code: 'INTERNAL_ERROR' }, names: ['Brot'] },
+      { code: 'LIST_FULL', names: ['Tee'] },
+      { code: 'VALIDATION_ERROR', names: ['Brot'] },
     ]))
     act(() => shopping().remove(['Eier']))
     await waitFor(() => expect(failedNames(shopping)).toEqual(['Tee']))
     act(() => shopping().failed!.dismiss())
-    await refuse(2, 1, 500, 'INTERNAL_ERROR')
+    await refuse(2, 1, 400, 'VALIDATION_ERROR')
     await waitFor(() => expect(failedNames(shopping)).toEqual(['Eier']))
     expect(shopping().failed!.retry).toBeUndefined()
   })
@@ -200,22 +228,22 @@ describe('Ändern', () => {
     ['Ändern', (s: ReturnType<typeof useShopping>) => s.change('Milch', { checked: true, quantity: '2 l' }),
       [{ ...milk, quantity: '2 l', checkedAt: at(30) }, bread, eggs]],
     ['Entfernen', (s: ReturnType<typeof useShopping>) => s.remove(['Milch', 'Eier']), [bread]],
-  ])('ging beim %s nur die Antwort verloren, meldet die Liste nichts', async (_, act_, after) => {
+  ])('hat das %s sich schon erledigt, meldet die Liste nichts', async (_, act_, after) => {
     const { shopping } = await open()
     act(() => act_(shopping()))
     await waitFor(() => expect(sent).toHaveLength(1))
     stored = after
-    await act(async () => sent[0]!.answer({ status: 502 }))
+    await act(async () => sent[0]!.answer({ status: 400, code: 'VALIDATION_ERROR' }))
     await waitFor(() => expect(shopping().failed).toBeDefined())
     await waitFor(() => expect(shopping().failed).toBeUndefined())
   })
 
-  test('was doch angekommen ist, wird auch dann nicht mehr gemeldet, wenn es später jemand entfernt', async () => {
+  test('was doch auf der Liste steht, wird auch dann nicht mehr gemeldet, wenn es später jemand entfernt', async () => {
     const { queryClient, shopping, names } = await open()
     act(() => shopping().add('Tee', ''))
     await waitFor(() => expect(sent).toHaveLength(1))
     stored = [...stored, item((sent[0]!.body as { id: string }).id, 4, { name: 'Tee' })]
-    await act(async () => sent[0]!.answer({ status: 502 }))
+    await act(async () => sent[0]!.answer({ status: 400, code: 'VALIDATION_ERROR' }))
     await waitFor(() => expect(shopping().failed).toBeDefined())
     await waitFor(() => expect(shopping().failed).toBeUndefined())
     stored = [milk]
@@ -224,12 +252,12 @@ describe('Ändern', () => {
     expect(shopping().failed).toBeUndefined()
   })
 
-  test('ging nur die Antwort verloren, meldet die Liste nichts, sobald der Eintrag da ist', async () => {
+  test('meldet nichts mehr, sobald der Eintrag da ist', async () => {
     const { shopping, names } = await open()
     act(() => shopping().add('Tee', ''))
     await waitFor(() => expect(sent).toHaveLength(1))
     stored = [...stored, item((sent[0]!.body as { id: string }).id, 4, { name: 'Tee' })]
-    await act(async () => sent[0]!.answer({ status: 502 }))
+    await act(async () => sent[0]!.answer({ status: 400, code: 'VALIDATION_ERROR' }))
     await waitFor(() => expect(shopping().failed).toBeDefined())
     await waitFor(() => expect(names()).toEqual(['Milch', 'Brot', 'Tee', '(Eier)']))
     expect(shopping().failed).toBeUndefined()

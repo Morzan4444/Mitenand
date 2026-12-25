@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { call, client } from '../../api/client'
 import { meQuery, operatorQuery, signOut } from '../../api/queries'
@@ -10,6 +11,8 @@ import { Page } from '../../components/Page'
 import { t } from '../../i18n/de'
 import { ExportButton } from './ExportButton'
 import { useMe } from './guards'
+import { lastKnown, useLastKnown } from '../lists/lastKnown'
+import { outbox } from '../lists/outbox'
 
 export function AccountPage() {
   const me = useMe()
@@ -22,15 +25,6 @@ export function AccountPage() {
     },
     // The lists of members contain the name as well.
     meta: { affects: [meQuery.queryKey, ['household']] },
-  })
-  const logout = useMutation({
-    mutationFn: () => call(client.POST('/api/v1/auth/logout')),
-    meta: { affects: [] },
-    onSuccess: async () => {
-      await signOut(queryClient)
-      // A full page load leaves nothing of this person in memory.
-      window.location.assign('/login')
-    },
   })
   return (
     <Page title={t('account.title')} back="/">
@@ -52,10 +46,7 @@ export function AccountPage() {
         <dt>{t('account.email')}</dt>
         <dd>{me.email}</dd>
       </dl>
-      <ErrorNotice error={logout.error} />
-      <button type="button" className="button" disabled={logout.isPending} onClick={() => logout.mutate()}>
-        {t('account.logout')}
-      </button>
+      <Logout />
       <section className="aside stack">
         <h2>{t('export.title')}</h2>
         <p>{t('export.lead')}</p>
@@ -68,6 +59,60 @@ export function AccountPage() {
         <Link to="/account/delete">{t('deleteAccount.link')}</Link>
       </section>
     </Page>
+  )
+}
+
+/** Asks first if something would get lost. */
+function Logout() {
+  const queryClient = useQueryClient()
+  const logout = useMutation({
+    mutationFn: () => call(client.POST('/api/v1/auth/logout')),
+    meta: { affects: [] },
+    onSuccess: async () => {
+      await signOut(queryClient)
+      lastKnown(queryClient).forgetAll()
+      // A full page load leaves nothing of this person in memory.
+      window.location.assign('/login')
+    },
+  })
+  // Renders again when a change arrives meanwhile.
+  useLastKnown()
+  const unsaved = outbox(queryClient).unsaved()
+  const [asking, setAsking] = useState(false)
+  const isAsking = asking && unsaved > 0
+  const question = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // The button that was pressed is gone.
+    if (isAsking) question.current?.focus()
+  }, [isAsking])
+  return (
+    <>
+      <ErrorNotice error={logout.error} />
+      {isAsking ? (
+        <div ref={question} role="group" tabIndex={-1} className="notice warning" aria-labelledby="unsaved">
+          <p id="unsaved">
+            {unsaved === 1 ? t('account.unsaved.one') : t('account.unsaved', { count: String(unsaved) })}
+          </p>
+          <div className="actions">
+            <button type="button" className="button danger" disabled={logout.isPending} onClick={() => logout.mutate()}>
+              {t('account.logoutAnyway')}
+            </button>
+            <button type="button" className="button" disabled={logout.isPending} onClick={() => setAsking(false)}>
+              {t('common.cancel')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="button"
+          disabled={logout.isPending}
+          onClick={() => (unsaved > 0 ? setAsking(true) : logout.mutate())}
+        >
+          {t('account.logout')}
+        </button>
+      )}
+    </>
   )
 }
 

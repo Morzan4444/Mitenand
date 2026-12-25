@@ -22,7 +22,10 @@ export const listsTexts = {
   'shopping.failed': 'Das ist nicht angekommen: {names}',
   'shopping.dismiss': 'Verwerfen',
   'shopping.vanished': '«{name}» steht nicht mehr auf der Liste.',
-  'shopping.gone': 'Diesen Eintrag hat inzwischen jemand entfernt.',
+  'shopping.waiting.one': '1 Änderung wartet auf Verbindung',
+  'shopping.waiting': '{count} Änderungen warten auf Verbindung',
+  'shopping.offline': 'Ohne Verbindung: Du siehst den letzten bekannten Stand.',
+  'shopping.tooOld': 'Das hat länger als 30 Tage auf eine Verbindung gewartet und wurde darum nicht mehr übernommen.',
   'shopping.count.one': '1 Eintrag offen',
   'shopping.count': '{count} Einträge offen',
 

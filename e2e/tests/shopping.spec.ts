@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import { flat } from '../support/money.ts'
-import { api, createHousehold, expect, signUp, test } from '../support/test.ts'
+import { api, createHousehold, db, expect, signUp, test } from '../support/test.ts'
 
 const openItems = (page: Page) => page.getByRole('list', { name: 'Offen' }).getByRole('checkbox')
 const basket = (page: Page) => page.getByRole('list', { name: 'Im Korb' }).getByRole('checkbox')
@@ -31,6 +31,19 @@ async function stock(page: Page, hid: string, names: string[], checked = false) 
 const stored = async (page: Page, hid: string) => {
   const { items } = await api<{ items: { name: string }[] }>(page.context(), 'GET', `/households/${hid}/shopping`)
   return items.map(({ name }) => name)
+}
+const refuse = (route: Route, status = 409, code = 'LIST_FULL') =>
+  route.fulfill({ status, json: { error: { code, message: 'x' } } })
+const waiting = (page: Page) => page.getByRole('status').filter({ hasText: 'Verbindung' })
+const deviceKeys = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('lists:')))
+/** Installs the app on this device, so that it also opens without a connection. */
+async function install(page: Page) {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true)
+  await expect(nameField(page)).toBeVisible()
 }
 async function alone(page: Page) {
   await signUp(page.context(), 'Anna')
@@ -126,7 +139,7 @@ test('ohne Häkchen bleiben die Einträge nach der Ausgabe stehen', async ({ pag
   expect(await stored(page, hid)).toEqual(['Milch'])
 })
 
-test('scheitert nur das Entfernen, ist die Ausgabe trotzdem gespeichert, und die Liste sagt, was noch da ist', async ({ page }) => {
+test('scheitert nur das Entfernen, ist die Ausgabe trotzdem gespeichert, und das Entfernen wird nachgeholt', async ({ page }) => {
   const hid = await alone(page)
   await stock(page, hid, ['Milch'], true)
   await openList(page, hid)
@@ -138,8 +151,12 @@ test('scheitert nur das Entfernen, ist die Ausgabe trotzdem gespeichert, und die
   await expect(page.getByRole('link', { name: 'Milch' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await page.getByRole('link', { name: 'Listen' }).click()
-  await expect(page.getByRole('alert')).toContainText('Das ist nicht angekommen: Milch')
-  await expect(basket(page)).toHaveCount(1)
+  await expect(waiting(page)).toHaveText('1 Änderung wartet auf Verbindung')
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  expect(await stored(page, hid)).toEqual(['Milch'])
+  await page.unroute('**/shopping/remove')
+  await expect.poll(() => stored(page, hid), { timeout: 15_000 }).toEqual([])
+  await expect(waiting(page)).toHaveCount(0)
 })
 
 test('was nicht mehr auf der Liste steht, kommt nicht in die Ausgabe', async ({ page }) => {
@@ -294,14 +311,14 @@ test('was jemand während des Erfassens wieder auf offen stellt, bleibt auf der 
   await expect.poll(() => stored(page, hid)).toEqual(['Milch', 'Eier'])
 })
 
-test('ohne Verbindung bleibt alles Erfasste gemeldet und lässt sich nochmals senden oder verwerfen', async ({ page }) => {
+test('was sich nicht hinzufügen liess, bleibt gemeldet, auch nach dem Neuladen, und lässt sich nochmals senden oder verwerfen', async ({ page }) => {
   const hid = await alone(page)
   await openList(page, hid)
-  const isOffline = (on: boolean) =>
+  const isFull = (on: boolean) =>
     on
-      ? page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+      ? page.route('**/shopping', (route) => (route.request().method() === 'POST' ? refuse(route) : route.continue()))
       : page.unroute('**/shopping')
-  await isOffline(true)
+  await isFull(true)
   for (const name of ['Milch', 'Brot']) {
     await nameField(page).fill(name)
     await page.keyboard.press('Enter')
@@ -309,21 +326,23 @@ test('ohne Verbindung bleibt alles Erfasste gemeldet und lässt sich nochmals se
   }
   await expect(page.getByRole('alert')).toContainText('Das ist nicht angekommen: Milch, Brot')
   await expect(page.getByText('Brot hinzugefügt')).toHaveCount(0)
-  await isOffline(false)
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('Das ist nicht angekommen: Milch, Brot')
+  await isFull(false)
   await page.getByRole('button', { name: 'Nochmals versuchen' }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect.poll(() => stored(page, hid)).toEqual(['Milch', 'Brot'])
-  await isOffline(true)
+  await isFull(true)
   await nameField(page).fill('Tee')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('alert')).toContainText('Tee')
   // An earlier one of the same name does not hide that this one was added.
-  await isOffline(false)
+  await isFull(false)
   await nameField(page).fill('Tee')
   await page.keyboard.press('Enter')
   await expect(page.getByText('Tee hinzugefügt')).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('Tee')
-  await isOffline(true)
+  await isFull(true)
   await nameField(page).fill('Reis')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('alert')).toContainText('Tee, Reis')
@@ -350,7 +369,7 @@ test('wird das Abhaken weit unten abgelehnt, ist der Grund dort zu sehen', async
   const hid = await alone(page)
   await stock(page, hid, Array.from({ length: 40 }, (_, i) => `Vorrat ${i + 1}`))
   await openList(page, hid)
-  await page.route('**/shopping/*', (route) => route.abort())
+  await page.route('**/shopping/*', (route) => refuse(route, 400, 'VALIDATION_ERROR'))
   await box(page, 'Vorrat 38').click()
   await expect(page.getByRole('alert')).toContainText('Vorrat 38')
   await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 })
@@ -396,4 +415,173 @@ test('verschwindet der Eintrag aus dem offenen Formular, bleibt der Fokus dort, 
   await expect(nameField(page)).toBeFocused()
   await page.keyboard.type('e')
   await expect(nameField(page)).toHaveValue('Tee')
+})
+
+test('ohne Verbindung hinzufügen und abhaken; mit Verbindung sieht es Ben', async ({ page, context, newPerson }) => {
+  const { hid, ben } = await flat(page, newPerson)
+  await stock(page, hid, ['Milch', 'Brot'])
+  await openList(ben.page, hid)
+  await expect(openItems(ben.page)).toHaveCount(2)
+  await openList(page, hid)
+  await expect(openItems(page)).toHaveCount(2)
+
+  await context.setOffline(true)
+  await add(page, 'Tee')
+  await box(page, 'Milch').click()
+  await expect(waiting(page)).toHaveText('2 Änderungen warten auf Verbindung')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(openItems(page)).toHaveCount(2)
+  // Meanwhile, Ben changes something else.
+  await box(ben.page, 'Brot').click()
+  await expect(basket(ben.page)).toHaveCount(1)
+
+  // From here on, nothing may jump back.
+  await page.evaluate(() => {
+    const seen: string[] = []
+    Object.assign(window, { seen })
+    new MutationObserver(() => {
+      const names = [...document.querySelectorAll('.item:not(.done) .name')].map(({ textContent }) => textContent)
+      if (names.includes('Milch') || !names.includes('Tee')) seen.push(names.join())
+    }).observe(document.body, { childList: true, subtree: true, attributes: true })
+  })
+  await context.setOffline(false)
+  await expect(openItems(ben.page)).toHaveCount(1)
+  await expect(box(ben.page, 'Tee')).not.toBeChecked()
+  await expect(box(ben.page, 'Milch')).toBeChecked()
+  await expect(basket(page)).toHaveCount(2)
+  await expect(waiting(page)).toHaveCount(0)
+  await page.waitForTimeout(1000)
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([])
+})
+
+test('App ohne Verbindung neu geöffnet: Liste ist da, abhaken geht, kommt später an', async ({ page, context }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot'])
+  await openList(page, hid)
+  await install(page)
+  await expect(openItems(page)).toHaveCount(2)
+  await context.setOffline(true)
+
+  // Like the icon of the installed app.
+  await page.goto('/')
+  await expect(page).toHaveURL(`/h/${hid}/lists/shopping`)
+  await expect(openItems(page)).toHaveCount(2)
+  await expect(waiting(page)).toHaveText('Ohne Verbindung: Du siehst den letzten bekannten Stand.')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await box(page, 'Milch').click()
+  await expect(waiting(page)).toHaveText('1 Änderung wartet auf Verbindung')
+  await page.reload()
+  await expect(basket(page)).toHaveCount(1)
+  await expect(openItems(page)).toHaveCount(1)
+
+  // Everything else still needs a connection.
+  for (const name of ['Geld', 'Start', 'WG']) {
+    await page.getByRole('navigation', { name: 'Hauptnavigation' }).getByRole('link', { name, exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Keine Verbindung')
+  }
+  await page.getByRole('link', { name: 'Dein Konto' }).click()
+  await expect(page.getByRole('alert')).toContainText('Keine Verbindung')
+  await page.goBack()
+  await page.getByRole('link', { name: 'Listen' }).click()
+  await nameField(page).fill('Te')
+
+  await context.setOffline(false)
+  await expect(waiting(page)).toHaveCount(0, { timeout: 15_000 })
+  // Whoever is typing is not interrupted.
+  await expect(nameField(page)).toHaveValue('Te')
+  await expect.poll(() => db('select name from shopping_items where household_id = $1 and checked_at is not null', [hid])).toEqual([{ name: 'Milch' }])
+  await expect(basket(page)).toHaveCount(1)
+  await page.getByRole('link', { name: 'Geld' }).click()
+  await expect(page.getByRole('heading', { name: 'Geld', exact: true })).toBeVisible()
+})
+
+test('geht die Antwort verloren, entsteht kein doppelter Eintrag', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  let lost = 0
+  await page.route('**/shopping', async (route) => {
+    if (route.request().method() !== 'POST' || lost > 0) return route.continue()
+    lost++
+    await route.fetch()
+    await route.abort()
+  })
+  await add(page, 'Milch')
+  await expect.poll(() => deviceKeys(page), { timeout: 15_000 }).not.toContainEqual(expect.stringContaining(':op:'))
+  expect(lost).toBe(1)
+  expect(await stored(page, hid)).toEqual(['Milch'])
+  await expect(page.getByRole('checkbox')).toHaveCount(1)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('nach dem Abmelden ist nichts mehr im Speicher des Geräts', async ({ page, context }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  await add(page, 'Milch')
+  const second = await context.newPage()
+  await openList(second, hid)
+  await expect(openItems(second)).toHaveCount(1)
+  expect(await deviceKeys(page)).toHaveLength(3)
+  await page.goto('/account')
+  await page.getByRole('button', { name: 'Abmelden' }).click()
+  await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
+  await expect(second.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(await deviceKeys(page)).toEqual([])
+})
+
+test('abmelden mit wartenden Änderungen fragt zuerst', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  await add(page, 'Milch')
+  await add(page, 'Brot')
+  await page.getByRole('link', { name: 'Dein Konto' }).click()
+  const logout = page.getByRole('button', { name: 'Abmelden', exact: true })
+  await logout.click()
+  const question = page.getByRole('group', { name: '2 Änderungen an der Einkaufsliste sind noch nicht angekommen.' })
+  await expect(question).toBeFocused()
+  await question.getByRole('button', { name: 'Abbrechen' }).click()
+  await expect(logout).toBeVisible()
+  expect(await deviceKeys(page)).toContainEqual(expect.stringContaining(':op:'))
+  await logout.click()
+  await page.getByRole('button', { name: 'Trotzdem abmelden' }).click()
+  await expect(page.getByRole('heading', { name: 'Willkommen zurück' })).toBeVisible()
+  expect(await deviceKeys(page)).toEqual([])
+  expect(await db('select from shopping_items where household_id = $1', [hid])).toEqual([])
+})
+
+test('was Anna nicht mehr senden konnte, sieht und sendet Ben auf demselben Gerät nicht', async ({ page, context, newPerson }) => {
+  const { hid, ben } = await flat(page, newPerson)
+  await openList(page, hid)
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  await add(page, 'Geschenk für Ben')
+  await page.unroute('**/shopping')
+  // The session of Anna ends without signing out, and Ben takes over the device.
+  await context.clearCookies()
+  await context.addCookies(await ben.context.cookies())
+  await page.reload()
+  await expect(page.getByText('Alles da')).toBeVisible()
+  await page.waitForTimeout(1000)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(waiting(page)).toHaveCount(0)
+  expect(await db('select from shopping_items where household_id = $1', [hid])).toEqual([])
+  expect((await deviceKeys(page)).filter((key) => key.includes(':op:'))).toEqual([])
+})
+
+test('zwei Fenster zeigen dieselben wartenden Änderungen', async ({ page, context }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  const second = await context.newPage()
+  await openList(second, hid)
+  await context.setOffline(true)
+  await add(page, 'Milch')
+  await expect(box(second, 'Milch')).toBeVisible()
+  await box(second, 'Milch').click()
+  await expect(basket(page)).toHaveCount(1)
+  await context.setOffline(false)
+  await expect(waiting(page)).toHaveCount(0, { timeout: 15_000 })
+  await expect(waiting(second)).toHaveCount(0, { timeout: 15_000 })
+  expect(await db('select name, checked_at is not null as checked from shopping_items where household_id = $1', [hid])).toEqual([
+    { name: 'Milch', checked: true },
+  ])
 })

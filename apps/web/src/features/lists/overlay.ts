@@ -1,26 +1,29 @@
-import type { ShoppingItem } from '../../api/lists'
+import type { ListItem } from '../../api/lists'
+
+export type { ListItem }
 
 /** One change to the shopping list, made on this device `at` a time by its clock. */
-export type Operation = { at: number } & (
-  | { kind: 'add'; id: string; name: string; quantity: string | null }
+export type Operation = { opId: string; at: number } & Change
+export type Change =
+  /** `checked` only for one that failed: it was checked before anybody knew. */
+  | { kind: 'add'; id: string; name: string; quantity: string | null; checked?: boolean }
   | { kind: 'change'; id: string; changes: ItemChanges }
   | { kind: 'remove'; ids: string[] }
-)
+
 export interface ItemChanges {
   name?: string
   quantity?: string | null
   checked?: boolean
 }
 
-/** What the screens show of an item. */
-export type ListItem = Pick<ShoppingItem, 'id' | 'name' | 'quantity' | 'createdAt' | 'checkedAt'>
-
 /** The list as the server knows it, with everything that it has not confirmed yet. */
 export function overlay(items: ListItem[], pending: Operation[]): ListItem[] {
   const list = new Map(items.map((item) => [item.id, item]))
   // The clock of the device may be wrong. What was just done still comes after everything else.
-  const next = (at: number, times: (string | null)[]) =>
-    times.reduce<string>((latest, time) => (time && time > latest ? time : latest), new Date(at).toISOString())
+  const next = (at: number, times: (string | null)[]) => {
+    const latest = Math.max(...times.map((time) => (time ? Date.parse(time) : 0)), 0)
+    return new Date(at > latest ? at : latest + 1).toISOString()
+  }
 
   for (const operation of pending) {
     if (operation.kind === 'remove') {

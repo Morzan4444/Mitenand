@@ -46,6 +46,11 @@ export const accountTexts = {
   'account.title': 'Dein Konto',
   'account.email': 'E-Mail',
   'account.logout': 'Abmelden',
+  'account.unsaved.one':
+    '1 Änderung an der Einkaufsliste ist noch nicht angekommen. Wenn du dich jetzt abmeldest, geht sie verloren.',
+  'account.unsaved':
+    '{count} Änderungen an der Einkaufsliste sind noch nicht angekommen. Wenn du dich jetzt abmeldest, gehen sie verloren.',
+  'account.logoutAnyway': 'Trotzdem abmelden',
 
   'export.title': 'Deine Daten',
   'export.lead':

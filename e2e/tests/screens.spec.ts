@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type { BrowserContext } from '@playwright/test'
+import type { BrowserContext, Route } from '@playwright/test'
 import { day, flat } from '../support/money.ts'
 import { RUN_DIR } from '../support/run.ts'
 import { check } from '../support/screens.ts'
@@ -103,6 +103,8 @@ test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
   await check(page, 'outdated')
   await page.unroute('**/api/**')
   await page.route('**/api/v1/households', (route) => route.abort())
+  // On a device that knows nothing yet; otherwise the shopping list would open.
+  await page.evaluate(() => localStorage.clear())
   await page.goto('/')
   await expect(page.getByRole('alert')).toBeVisible()
   await check(page, 'offline')
@@ -135,11 +137,11 @@ test('Einkaufsliste', async ({ page, context }) => {
   await page.getByRole('button', { name: 'Brot bearbeiten' }).click()
   await check(page, 'shopping-edit')
   await page.getByRole('button', { name: 'Abbrechen' }).click()
-  await page.route('**/shopping/*', (route) => route.abort())
+  await page.route('**/shopping/*', (route) => refuse(route, 400, 'VALIDATION_ERROR'))
   await page.getByRole('checkbox', { name: 'Brot' }).click()
   await expect(page.getByRole('alert')).toContainText('Brot')
   await check(page, 'shopping-failed')
-  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? refuse(route, 409, 'LIST_FULL') : route.continue()))
   for (const name of ['Olivenöl', 'Gemüse für die Lasagne am Samstag', 'Kaffee']) {
     await page.getByLabel('Was fehlt?').fill(name)
     await page.keyboard.press('Enter')
@@ -173,7 +175,7 @@ test('Einkaufsliste', async ({ page, context }) => {
   await page.goto(`/h/${hid}/lists/shopping`)
   await expect(page.getByRole('checkbox')).toHaveCount(60)
   await check(page, 'shopping-60')
-  await page.route('**/shopping/*', (route) => route.abort())
+  await page.route('**/shopping/*', (route) => refuse(route, 400, 'VALIDATION_ERROR'))
   await page.getByRole('checkbox', { name: 'Vorrat 40' }).click()
   await expect(page.getByRole('alert')).toContainText('Vorrat 40')
   await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 })
@@ -181,6 +183,43 @@ test('Einkaufsliste', async ({ page, context }) => {
   const file = `shopping-far-down-${test.info().project.name}.png`
   await page.screenshot({ path: join(RUN_DIR, 'screens', file) })
 })
+
+test('Einkaufsliste ohne Verbindung', async ({ page, context }) => {
+  await signUp(context, 'Anna')
+  const { id: hid } = await createHousehold(context, 'WG Sonnenweg')
+  await putOnList(context, hid, [['Milch', '2 l'], ['Brot'], ['Rüebli', '1 kg']])
+  await putOnList(context, hid, [['Eier', '10']], true)
+  await page.goto(`/h/${hid}/lists/shopping`)
+  await expect(page.getByRole('checkbox')).toHaveCount(4)
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await page.reload()
+  await expect(page.getByRole('checkbox')).toHaveCount(4)
+  await context.setOffline(true)
+  await page.goto('/')
+  await expect(page.getByText('Ohne Verbindung')).toBeVisible()
+  await check(page, 'shopping-offline')
+  await page.getByRole('checkbox', { name: 'Milch' }).click()
+  await page.getByLabel('Was fehlt?').fill('Tee')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('2 Änderungen warten auf Verbindung')).toBeVisible()
+  await check(page, 'shopping-waiting')
+  await page.getByRole('link', { name: 'Geld' }).click()
+  await expect(page.getByRole('alert')).toContainText('Keine Verbindung')
+  await check(page, 'money-offline')
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  await page.route('**/shopping/*', (route) => route.abort())
+  await context.setOffline(false)
+  await expect(page.getByRole('heading', { name: 'Geld', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Dein Konto' }).click()
+  await page.getByRole('button', { name: 'Abmelden' }).click()
+  await expect(page.getByRole('button', { name: 'Trotzdem abmelden' })).toBeVisible()
+  await check(page, 'logout-unsaved')
+})
+
+const refuse = (route: Route, status: number, code: string) =>
+  route.fulfill({ status, json: { error: { code, message: 'x' } } })
 
 async function putOnList(context: BrowserContext, hid: string, items: string[][], checked = false) {
   for (const [name, quantity = ''] of items) {

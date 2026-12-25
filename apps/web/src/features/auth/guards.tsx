@@ -3,12 +3,20 @@ import { Fragment } from 'react'
 import { Navigate, Outlet, useLocation, useSearchParams } from 'react-router'
 import { meQuery, type User } from '../../api/queries'
 import { Loaded } from '../../components/Loading'
+import { orKnown, useLastKnown } from '../lists/lastKnown'
+import { useIsShoppingPage } from '../lists/useIsShoppingPage'
 
 /** Sends guests to the login page and brings them back afterwards. */
 export function SignedInOnly() {
   const { pathname } = useLocation()
+  const isShoppingPage = useIsShoppingPage()
+  // Without a connection, only the way to the shopping list is open. HouseholdLayout closes the rest.
+  const standIn = useLastKnown().me()
+  const mayStandIn = pathname === '/' || pathname.startsWith('/h/')
+  const me = useQuery(meQuery)
+  const query = mayStandIn ? orKnown(me, standIn) : me
   return (
-    <Loaded fullPage query={useQuery(meQuery)}>
+    <Loaded fullPage query={query} quiet={isShoppingPage || query !== me}>
       {(me) =>
         me ? (
           // Another person starts with fresh screens, without what the previous one has typed.

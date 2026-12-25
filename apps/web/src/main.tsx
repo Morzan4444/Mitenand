@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { createQueryClient } from './api/queries'
 import { App } from './App'
+import { outbox } from './features/lists/outbox'
 import { registerServiceWorker } from './pwa'
 import './styles/tokens.css'
 import './styles/base.css'
@@ -20,9 +21,13 @@ window.addEventListener('pageshow', (event) => {
   window.location.reload()
 })
 
+const queryClient = createQueryClient()
+// From the start and on every page: changes from the last time may still be waiting.
+outbox(queryClient)
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <App />
       </BrowserRouter>
