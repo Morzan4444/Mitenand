@@ -12,10 +12,10 @@ import { t } from '../../i18n/de'
 import { useTold } from '../../useJustSaved'
 import { useHousehold } from '../household/HouseholdLayout'
 import { LinksRevoked } from '../household/LinksRevoked'
-import { EntryRow } from '../money/EntryRow'
 import { MoreButton, shownPages } from '../money/MoneyPage'
 import { People } from '../money/people'
 import { Transfers } from '../money/Transfers'
+import { SettlementRow } from './SettlementRow'
 
 /** What somebody who moved out still owes or gets. For themselves, the only screen that is left. */
 export function SettlementPage() {
@@ -46,8 +46,10 @@ interface Props {
 
 function Details({ household, mid, settlement, notice, more }: Props & { notice: ReactNode; more: ReactNode }) {
   const { status, balance, transfers, entries, members } = settlement
-  const people = new People(members, household)
   const livesHere = household.me.status === 'active'
+  // Those who live here see everybody elsewhere as well, so the names must be the same as there.
+  const everybody = useQuery({ ...membersQuery(household.id), enabled: livesHere })
+  const people = new People(everybody.data ?? members, household)
   const isMe = people.isMe(mid)
   const base = `/h/${household.id}`
   const close = useClose(household.id, mid)
@@ -80,6 +82,8 @@ function Details({ household, mid, settlement, notice, more }: Props & { notice:
                 people={people}
                 settlement={mid}
                 labelledBy="transfers"
+                // Everybody else has a page for payments of any amount.
+                offersPart={!livesHere}
               />
             </>
           )}
@@ -93,16 +97,20 @@ function Details({ household, mid, settlement, notice, more }: Props & { notice:
           {entries.length === 0 ? (
             <p>{t('settlement.noEntries')}</p>
           ) : (
-            <ul className="plates" aria-labelledby="settled">
-              {entries.map((entry) => (
-                <EntryRow
-                  key={entry.id}
-                  entry={entry}
-                  people={people}
-                  to={livesHere ? `${base}/money/entries/${entry.id}` : undefined}
-                />
-              ))}
-            </ul>
+            <>
+              <p>{people.say('settlement.effects', mid)}</p>
+              <ul className="plates" aria-labelledby="settled">
+                {entries.map((entry) => (
+                  <SettlementRow
+                    key={entry.id}
+                    entry={entry}
+                    mid={mid}
+                    people={people}
+                    to={`${base}/${livesHere ? 'money' : `members/${mid}/settlement`}/entries/${entry.id}`}
+                  />
+                ))}
+              </ul>
+            </>
           )}
           {more}
         </section>

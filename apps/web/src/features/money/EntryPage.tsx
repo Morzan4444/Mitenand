@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { call, client } from '../../api/client'
 import { entryKeys, entryQuery, historyQuery, type Change, type Entry } from '../../api/money'
@@ -84,7 +85,7 @@ function Saved({ entryId }: { entryId: string }) {
   )
 }
 
-function Facts({ entry, people }: { entry: Entry; people: People }) {
+export function Facts({ entry, people }: { entry: Entry; people: People }) {
   const { kind, date, payerId, toId, description } = entry
   const facts: [string, string][] = [[t('expense.date'), formatDay(date)]]
   if (kind === 'payment') {
@@ -105,7 +106,7 @@ function Facts({ entry, people }: { entry: Entry; people: People }) {
   )
 }
 
-function Shares({ entry: { kind, direction, shares, split }, people }: { entry: Entry; people: People }) {
+export function Shares({ entry: { kind, direction, shares, split }, people }: { entry: Entry; people: People }) {
   const title = kind === 'expense' ? 'shares.title' : direction === 'debt' ? 'shares.takenOver' : 'shares.given'
   return (
     <>
@@ -127,7 +128,28 @@ function Shares({ entry: { kind, direction, shares, split }, people }: { entry: 
 }
 
 function EntryActions({ household, entry }: { household: Household; entry: Entry }) {
-  const hid = household.id
+  if (entry.kind === 'writeOff' && household.me.role !== 'admin') return <p>{t('writeOff.adminsDelete')}</p>
+  return (
+    <DeleteEntry hid={household.id} entry={entry} next={`/h/${household.id}/money`}>
+      {entry.kind !== 'writeOff' && (
+        <Link to="edit" className="button">
+          {t('common.edit')}
+        </Link>
+      )}
+    </DeleteEntry>
+  )
+}
+
+interface DeleteProps {
+  hid: string
+  entry: Entry
+  /** Where to go afterwards. */
+  next: string
+  /** Other actions next to it. */
+  children?: ReactNode
+}
+
+export function DeleteEntry({ hid, entry, next, children }: DeleteProps) {
   const navigate = useNavigate()
   const remove = useMutation({
     mutationFn: () => {
@@ -135,18 +157,13 @@ function EntryActions({ household, entry }: { household: Household; entry: Entry
       return call(client.DELETE('/api/v1/households/{hid}/entries/{id}', { params }))
     },
     meta: { affects: entryKeys(hid) },
-    onSuccess: () => navigate(`/h/${hid}/money`),
+    onSuccess: () => navigate(next),
   })
-  if (entry.kind === 'writeOff' && household.me.role !== 'admin') return <p>{t('writeOff.adminsDelete')}</p>
   return (
     <>
       <ErrorNotice error={remove.error} texts={{ ENTRY_CHANGED: t('entry.changedBeforeDelete') }} />
       <div className="actions">
-        {entry.kind !== 'writeOff' && (
-          <Link to="edit" className="button">
-            {t('common.edit')}
-          </Link>
-        )}
+        {children}
         <ConfirmButton
           label={t('common.delete')}
           confirmLabel={t('common.deleteConfirm')}

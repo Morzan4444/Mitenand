@@ -369,8 +369,8 @@ a.plate:hover strong {
   gap: var(--space-2) var(--space-3);
 }
 
-.plate.transfer > .button {
-  justify-self: start;
+.plate.transfer > .actions {
+  margin-top: 0;
 }
 
 .links {

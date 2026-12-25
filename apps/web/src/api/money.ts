@@ -1,5 +1,6 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { call, client } from './client'
+import { withDistinctNames } from './names'
 import { householdsQuery, membersQuery, type Json } from './queries'
 
 export type Entry = Json<'/api/v1/households/{hid}/entries'>['entries'][number]
@@ -62,7 +63,10 @@ export const settlementQuery = (hid: string, mid: string) =>
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
-    select: ({ pages }): Settlement => ({ ...pages.at(-1)!, entries: entriesOf(pages) }),
+    select: ({ pages }): Settlement => {
+      const last = pages.at(-1)!
+      return { ...last, entries: entriesOf(pages), members: withDistinctNames(last.members, ({ stay }) => stay) }
+    },
   })
 
 export const recurringQuery = (hid: string) =>

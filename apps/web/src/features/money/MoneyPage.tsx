@@ -63,9 +63,9 @@ function BalanceSection({ household, data, people }: { household: Household; dat
     <section>
       <h2 id="balances">{t('balances.title')}</h2>
       <ul className="plates" aria-labelledby="balances">
-        {data.balances.map(({ memberId, name, status, balance }) => (
+        {data.balances.map(({ memberId, status, balance }) => (
           <li key={memberId} className="plate balance">
-            <strong>{name}</strong>
+            <strong>{people.name(memberId)}</strong>
             <span className={balance < 0 ? 'owes' : 'gets'}>{people.balance(memberId, balance)}</span>
             {status !== 'active' && (
               <Link to={`/h/${household.id}/members/${memberId}/settlement`}>{t('balances.settlement')}</Link>
