@@ -103,6 +103,9 @@ export const changedNothing = (error: unknown) =>
     ? error.code !== 'NETWORK_ERROR'
     : [401, 403, 429].includes(error.status) || error.code === 'OTHER_USER')
 
+/** What `fetchForWrite` is loading must not be taken away, or the write would fail. */
+const isNotForWrite = ({ meta, state }: Query) => !(meta?.forWrite && state.fetchStatus === 'fetching')
+
 /**
  * Loads again what is on the screen and forgets the rest, so that no page opens with an old balance.
  */
@@ -110,8 +113,7 @@ function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEH
   for (const queryKey of affects) {
     // The list of households stays: every page needs it to open.
     if (queryKey[0] === 'household') {
-      const predicate = ({ meta, state }: Query) => !(meta?.forWrite && state.fetchStatus === 'fetching')
-      queryClient.removeQueries({ queryKey, type: 'inactive', predicate })
+      queryClient.removeQueries({ queryKey, type: 'inactive', predicate: isNotForWrite })
     }
     void queryClient.invalidateQueries({ queryKey })
   }
@@ -143,7 +145,7 @@ export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey): void 
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
       state.again = false
       // An answer that is still on its way may be from before. The very first one would not be replaced.
-      await queryClient.cancelQueries({ queryKey })
+      await queryClient.cancelQueries({ queryKey, predicate: isNotForWrite })
       refresh(queryClient, [queryKey])
       await atMost(MAX_WAIT_MS, refreshed(queryClient, queryKey))
     }

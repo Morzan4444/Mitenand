@@ -1,7 +1,7 @@
 import { ApiError } from '../src/api/client'
 import { Changes, sameContent } from '../src/api/content'
 import { entryKeys } from '../src/api/money'
-import { createQueryClient, fetchForWrite, householdsQuery, meQuery, membersQuery, signOut } from '../src/api/queries'
+import { createQueryClient, fetchForWrite, householdsQuery, meQuery, membersQuery, refreshSoon, signOut } from '../src/api/queries'
 import { photoQueue, preparePhotos } from '../src/features/money/photoQueue'
 
 const upload = vi.hoisted(() => vi.fn())
@@ -61,6 +61,17 @@ describe('Was eine laufende Änderung selbst noch lädt', () => {
     await expect(loading).resolves.toBe('alt')
     // It may be from before the other write.
     await vi.waitFor(() => expect(queryClient.getQueryState(options.queryKey)).toBeUndefined())
+  })
+
+  test('auch die Nachricht über eine fremde Änderung bricht es nicht ab', async () => {
+    const queryClient = createQueryClient()
+    let answer = (_: string) => {}
+    const loading = fetchForWrite(queryClient, { ...options, queryFn: () => new Promise<string>((done) => (answer = done)) })
+    const cancel = vi.spyOn(queryClient, 'cancelQueries')
+    refreshSoon(queryClient, ['household', 'h', 'entries'])
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalled())
+    answer('alt')
+    await expect(loading).resolves.toBe('alt')
   })
 
   test('endet, wenn sich jemand anderes anmeldet', async () => {
