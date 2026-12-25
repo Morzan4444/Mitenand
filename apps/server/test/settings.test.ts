@@ -7,7 +7,7 @@ const read = (name: string) => readFileSync(join(import.meta.dirname, '../../..'
 const [example, compose, readme] = [read('.env.example'), read('compose.yaml'), read('README.md')]
 
 const defaults = loadConfig({ DATABASE_URL: 'postgres://user@db:5432/wgapp' })
-const names = [...Object.keys(defaults), 'SMTP_URL', 'MAIL_FROM']
+const names = [...Object.keys(defaults), 'SMTP_URL', 'MAIL_FROM', 'IMPRINT_URL', 'PRIVACY_URL']
 const limits = Object.entries(defaults).filter(([name]) => name.startsWith('LIMIT_'))
 /** Set by compose.yaml or by the image, not by the user. */
 const INTERNAL = ['DATABASE_URL', 'NODE_ENV', 'PORT', 'UPLOAD_DIR', 'WEB_DIR']

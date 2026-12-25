@@ -471,6 +471,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            imprintUrl: string | null;
+                            privacyUrl: string | null;
+                            /** @description Quellcode der Version, die hier läuft */
+                            sourceUrl: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/stats": {
         parameters: {
             query?: never;
@@ -2079,6 +2119,13 @@ export interface paths {
                                 /** Format: uuid */
                                 id: string;
                                 name: string;
+                                /** @description Nur, wenn der Name mehrmals vorkommt */
+                                stay?: {
+                                    joinedOn: string;
+                                    leftOn: string | null;
+                                    /** @enum {string} */
+                                    status: "active" | "movedOut" | "closed";
+                                };
                             }[];
                         };
                     };

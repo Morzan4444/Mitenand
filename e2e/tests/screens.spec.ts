@@ -17,6 +17,19 @@ test('Seiten ohne Anmeldung', async ({ page, newPerson }) => {
   await expect(page.getByRole('alert')).toBeVisible()
   await check(page, 'login-error')
   await visit('/register', 'register')
+  for (const [name, href] of [
+    ['Impressum', 'https://example.com/impressum'],
+    ['Datenschutz', 'https://example.com/datenschutz'],
+    ['Quellcode', 'https://github.com/Morzan4444/Mitenand'],
+  ] as const) {
+    await expect(page.getByRole('contentinfo').getByRole('link', { name })).toHaveAttribute('href', href)
+  }
+  await page.route('**/api/v1/site', (route) =>
+    route.fulfill({ json: { imprintUrl: null, privacyUrl: null, sourceUrl: 'https://example.com/source' } }),
+  )
+  await page.reload()
+  await expect(page.getByRole('contentinfo').getByRole('link')).toHaveText(['Quellcode'])
+  await page.unroute('**/api/v1/site')
   await page.getByRole('button', { name: 'Konto erstellen' }).click()
   await check(page, 'register-invalid')
   await visit('/forgot', 'forgot')
@@ -74,6 +87,7 @@ test('Seiten mit Anmeldung', async ({ page, context, newPerson }) => {
   await createHousehold(context, 'Ferienhaus Engadin')
   await visit('/households', 'households', 'Deine WGs')
   await visit('/account', 'account', 'Dein Konto')
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: 'Datenschutz' })).toBeVisible()
   await visit('/gibt-es-nicht', 'not-found', 'Hier wohnt niemand')
   await page.goto(`/h/${id}`)
   await expect(page.getByText('Elif')).toBeVisible()

@@ -8,7 +8,7 @@ Mitenand ist eine App für WGs, die du auf einem eigenen Server betreibst.
 
 - **Konten und WGs:** Anmeldung mit E-Mail und Passwort, Beitritt über einen Einladungslink. Eine Person kann in mehreren WGs sein, und keine WG sieht Daten einer anderen.
 - **Ausgaben und Zahlungen:** gleichmässig, nach Anteilen oder nach festen Beträgen geteilt, auf den Rappen genau. Die App schlägt möglichst wenige Ausgleichszahlungen vor. Sie löst selbst keine Zahlungen aus.
-- **Ein- und Auszug:** Offene Schulden verschwinden nie von selbst, und alte Ausgaben bleiben unverändert.
+- **Ein- und Auszug:** Offene Schulden bleiben nach einem Auszug bestehen, und alte Ausgaben bleiben unverändert. Schulden abschreiben, auf ein Guthaben verzichten und eine Schlussabrechnung abschliessen geht nur, solange noch jemand in der WG wohnt. Zahlungen lassen sich auch danach noch erfassen.
 - **Wiederkehrende Ausgaben** wie Miete oder Internet.
 - **Belegfotos** zu Ausgaben. Standortdaten und andere Metadaten der Fotos werden entfernt.
 - **Eigene Daten** exportieren und das Konto selbst löschen.
@@ -76,6 +76,9 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `TRUST_PROXY` | `0`, in der Vorlage `1` | Anzahl Reverse Proxys vor der App, siehe [HTTPS](#https) |
 | `REGISTRATION_ENABLED` | `true` | `false` schliesst die Registrierung |
 | `OPERATOR_EMAILS` | niemand | Konten, die unter «Konto» die Auslastung des Servers sehen und bei 80 Prozent einer Grenze eine E-Mail erhalten, durch Komma getrennt |
+| `IMPRINT_URL` | kein Link | Adresse deines Impressums, siehe [Impressum, Datenschutz und Quellcode](#impressum-datenschutz-und-quellcode) |
+| `PRIVACY_URL` | kein Link | Adresse deiner Datenschutzerklärung |
+| `SOURCE_URL` | `https://github.com/Morzan4444/Mitenand` | Quellcode der Version, die auf deinem Server läuft |
 | `LIMIT_RECEIPT_MB_PER_HOUSEHOLD` | `250` | Speicherplatz für Belegfotos pro WG in MB |
 | `LIMIT_RECEIPT_GB_TOTAL` | `20` | Speicherplatz für alle Belegfotos des Servers zusammen in GB |
 | `LIMIT_MEMBERS` | `15` | Aktive Mitglieder pro WG |
@@ -117,6 +120,13 @@ Viele verwaltete Datenbanken erlauben `BYPASSRLS` nicht. Ohne dieses Recht brich
 Die App braucht bis zu 20 Verbindungen zur Datenbank gleichzeitig.
 
 **Nur ein App-Container:** Das Anfragelimit zählt im Arbeitsspeicher. Mehrere Container gleichzeitig sind nicht vorgesehen.
+
+### Impressum, Datenschutz und Quellcode
+
+Die App zeigt die drei Links auf allen Seiten ohne Anmeldung, bei der Registrierung und unter «Konto». Ohne `IMPRINT_URL` und `PRIVACY_URL` fehlen die entsprechenden Links. Die Texte selbst stellst du an einem anderen Ort bereit; erlaubt sind nur Adressen mit `http://` oder `https://`.
+
+- **Welche Texte nötig sind, musst du selbst abklären.** Das hängt davon ab, wo du wohnst und für wen du die App anbietest. Sie speichert Namen, E-Mail-Adressen, Buchungen, Fotos und in den Protokollen IP-Adressen.
+- **Veränderst du die App,** verlangt Abschnitt 13 der [AGPL-3.0](LICENSE), dass du allen, die sie über das Netz nutzen, den Quellcode deiner Version anbietest. Trag dessen Adresse in `SOURCE_URL` ein.
 
 ## HTTPS
 
@@ -257,7 +267,7 @@ Die App nutzt keine Dienste, die nach Verbrauch abrechnen, und wächst nicht von
 - **Arbeitsspeicher:** `compose.yaml` begrenzt die App auf 1 GB. Gemessen sind höchstens rund 770 MB, wenn viele Leute gleichzeitig die grössten erlaubten Fotos (51 Megapixel) hochladen, im Leerlauf rund 280 MB. Ein tieferer Wert führt dazu, dass grosse Fotos die App abstürzen lassen; sie startet dann neu. Für PostgreSQL gilt eine Grenze von 512 MB. Mit dem Betriebssystem ergibt das die 2 GB für den Server.
 - **E-Mails:** Setze `LIMIT_EMAILS_PER_DAY` unter die Grenze deines Mailanbieters.
 - **Protokolle:** `compose.yaml` begrenzt sie auf 10 MB pro Container.
-- **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail. Ist der Server regelmässig länger als 3 Tage am Stück aus, werden sie nie gelöscht, weil die letzte Frist nach jedem solchen Unterbruch neu beginnt.
+- **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail. Auch offene Beträge gehen dabei verloren. Darum wird zusätzlich gewarnt, wer noch Geld bekommt oder schuldet, auch nach dem Auszug, und jede dieser Personen hat ab ihrer letzten Warnung 14 Tage Zeit. Kommt bei jemandem 60 Tage lang keine E-Mail an, wartet die Löschung nicht mehr auf diese Person. Ist der Server regelmässig länger als 3 Tage am Stück aus, werden sie nie gelöscht, weil die letzte Frist nach jedem solchen Unterbruch neu beginnt.
 - **Warnung:** Wer in `OPERATOR_EMAILS` steht, erhält bei 80 Prozent einer Grenze eine E-Mail.
 
 Ist eine Grenze erreicht, geht nur das nicht mehr, was sie betrifft. Alles andere läuft weiter.
@@ -266,8 +276,10 @@ Ist eine Grenze erreicht, geht nur das nicht mehr, was sie betrifft. Alles ander
 
 Die Grenzen schützen davor, dass einzelne Personen den Server für alle füllen oder verlangsamen, Passwörter durchprobieren oder über deinen Mailzugang massenhaft E-Mails verschicken. Ganz verhindern lässt sich das nicht:
 
-- **Viele Adressen:** Wer viele IP-Adressen hat, kann die Registrierungen eines Tages für alle aufbrauchen. Bestätigte Konten erhalten ihre E-Mails trotzdem. `REGISTRATION_ENABLED=false` hilft, sobald alle ein Konto haben.
-- **Aussperren:** Mit vielen falschen Passwörtern aus vielen Netzen lässt sich ein Konto für kurze Zeit sperren. Ein neues Passwort hebt die Sperre auf.
+- **Viele Adressen:** Wer viele IP-Adressen hat, kann die Registrierungen eines Tages für alle aufbrauchen. Für bestätigte Konten ist ein Teil der E-Mails reserviert. Wer viele Netze hat und viele Adressen mit Konto kennt, kann mit Anfragen für neue Passwörter aber auch diesen Teil aufbrauchen. Dann kommen bis Mitternacht UTC keine E-Mails mehr an. `REGISTRATION_ENABLED=false` hilft, sobald alle ein Konto haben.
+- **Aussperren:** Mit vielen falschen Passwörtern aus vielen Netzen lässt sich ein Konto für kurze Zeit sperren. Ein neues Passwort hebt die Sperre auf, ausser jemand hat auch die Links dafür aufgebraucht (nächster Punkt).
+- **Passwort zurücksetzen:** Pro Adresse verschickt die App in 24 Stunden höchstens 5 Links an Anfragen aus demselben Netz und 10 insgesamt. Wer eine Adresse kennt, kann diese Links von mehreren Netzen aus aufbrauchen. Dann kann die Person ihr Passwort bis zu 24 Stunden lang nicht zurücksetzen. Ist gleichzeitig ihr Konto gesperrt, kommt sie erst wieder hinein, wenn die Sperre endet.
+- **Plätze für WGs:** Ein einzelnes Konto kann jeden Tag 5 der `LIMIT_HOUSEHOLDS_TOTAL` Plätze belegen, indem es WGs erstellt, etwas bucht und wieder auszieht. Solche WGs verschwinden erst nach 12 Monaten ohne Aktivität. `LIMIT_HOUSEHOLD_CREATIONS_PER_DAY` bestimmt, wie viele es sind.
 - **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten.
 - **Einladungslinks:** Wer einen offenen Link kennt, kann beitreten. Ein Link gilt 7 Tage, Admins können ihn vorher widerrufen. Wenn ein Admin jemanden austrägt oder selbst geht, verfallen alle offenen Links der WG.
 - **Protokolle:** Die App schreibt die IP-Adresse jeder Anfrage ins Protokoll. Das sind persönliche Daten, ebenso in den Protokollen deines Reverse Proxys.

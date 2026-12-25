@@ -11,6 +11,7 @@ test('setzt die Standardwerte', () => {
     UPLOAD_DIR: './uploads',
     WEB_DIR: expect.stringMatching(/\/apps\/web\/dist$/),
     REGISTRATION_ENABLED: true,
+    SOURCE_URL: 'https://github.com/Morzan4444/Mitenand',
     TRUST_PROXY: 0,
     LIMIT_RECEIPT_MB_PER_HOUSEHOLD: 250,
     LIMIT_RECEIPT_GB_TOTAL: 20,
@@ -48,6 +49,9 @@ test.each([
   ['TRUST_PROXY', 'vielleicht'],
   ['TRUST_PROXY', '-1'],
   ['SMTP_URL', 'https://mail.example.com'],
+  ...['IMPRINT_URL', 'PRIVACY_URL', 'SOURCE_URL'].flatMap((name) =>
+    ['javascript:alert(1)', 'data:text/html,x', 'example.com/impressum', '/impressum'].map((value): [string, string] => [name, value]),
+  ),
 ])('%s=%s wird abgelehnt', (name, value) => {
   expect(() => loadConfig({ DATABASE_URL, [name]: value })).toThrow(new RegExp(name))
 })

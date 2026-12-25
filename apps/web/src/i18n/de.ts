@@ -77,6 +77,10 @@ const de = {
   'reset.submit': 'Passwort setzen',
   'reset.done': 'Dein neues Passwort ist gesetzt. Melde dich damit an.',
 
+  'site.imprint': 'Impressum',
+  'site.privacy': 'Datenschutz',
+  'site.source': 'Quellcode',
+
   'account.title': 'Dein Konto',
   'account.email': 'E-Mail',
   'account.logout': 'Abmelden',
@@ -94,6 +98,8 @@ const de = {
   'deleteAccount.memberships': 'Du ziehst heute aus allen WGs aus, in denen du noch wohnst.',
   'deleteAccount.name': 'Dein Name und deine E-Mail-Adresse werden gelöscht. Die anderen sehen nur noch «Ehemaliges Mitglied».',
   'deleteAccount.balances': 'Deine Salden bleiben für die anderen bestehen. Schulden sind damit nicht bezahlt.',
+  'deleteAccount.credit':
+    'Bekommst du noch Geld, bleibt dieses Guthaben offen, bis die anderen es bezahlt haben. Niemand kann nach dem Löschen darauf verzichten, und so lange lässt sich deine Schlussabrechnung nicht abschliessen.',
   'deleteAccount.access': 'Du kommst nicht mehr an offene Schlussabrechnungen heran. Kläre vorher, was noch offen ist.',
   'deleteAccount.content':
     'Beschreibungen, die du geschrieben hast, und deine Fotos von Belegen bleiben in der WG, weil die anderen sie für die Abrechnung brauchen.',
@@ -177,6 +183,9 @@ const de = {
   'money.empty.lead': 'Hast du etwas für alle bezahlt? Erfasse es, und die App rechnet aus, wer wem wie viel schuldet.',
 
   'people.unknown': 'Unbekannt',
+  'name.since': 'seit {date}',
+  'name.until': 'bis {date}',
+  'name.number': 'Nr. {number}',
 
   'balance.own': 'Dein Saldo',
   'balance.own.gets': 'Du bekommst',
@@ -196,6 +205,9 @@ const de = {
   'transfer.others': '{from} zahlt {to} {amount}',
   'transfer.markPaid': 'Als bezahlt markieren',
   'transfer.markPaidNamed': '{transfer}: als bezahlt markieren',
+  'transfer.part': 'Teilbetrag',
+  'transfer.partNamed': '{transfer}: nur einen Teilbetrag melden',
+  'transfer.partSave': 'Teilbetrag speichern',
 
   'bookings.title': 'Buchungen',
   'bookings.more': 'Ältere zeigen',
@@ -391,7 +403,7 @@ const de = {
   'exit.leftOnHintMovedOut': 'War das Datum falsch? Mit einem Tag ab heute gilt die Person wieder als hier wohnhaft.',
   'exit.last.title': 'Danach wohnt niemand mehr hier.',
   'exit.last.text':
-    'Nach diesem Tag kann niemand mehr Abrechnungen abschliessen, Schulden abschreiben oder Leute einladen. Erledige das vorher. Eine WG, in der nie etwas gebucht wurde, wird dann gelöscht.',
+    'Nach diesem Tag kann niemand mehr Ausgaben erfassen, Leute einladen, Schulden abschreiben, auf ein Guthaben verzichten oder eine Abrechnung abschliessen. Erledige das vorher. Zahlungen könnt ihr auch danach noch als bezahlt markieren. Eine WG, in der nie etwas gebucht wurde, wird dann gelöscht.',
   'exit.lastAdmin.you':
     'Du bist die letzte Admin-Person. Mach zuerst jemand anderen zum Admin, der länger bleibt, und trag dann deinen Auszug ein.',
   'exit.lastAdmin.other':
@@ -416,8 +428,29 @@ const de = {
   'settlement.transfers': 'Noch zu zahlen',
   'settlement.transfersHint.you': 'Markiere eine Zahlung, sobald das Geld übergeben oder überwiesen ist.',
   'settlement.transfersHint.other': 'Ist das Geld da? Dann markiert die Zahlung hier.',
+  'settlement.effects.you':
+    'Rechts steht, wie jede Buchung deinen Saldo verändert. Minus heisst: Das schuldest du. Alle zusammen ergeben deinen offenen Saldo.',
+  'settlement.effects.other':
+    'Rechts steht, wie jede Buchung den Saldo von {name} verändert. Minus heisst: Das schuldet {name}. Alle zusammen ergeben den offenen Saldo.',
   'settlement.noEntries': 'Es gibt keine Buchungen mit dieser Person.',
   'settlement.credit': 'Die anderen schulden {name} noch Geld. Nur {name} selbst kann auf das Guthaben verzichten.',
+
+  'effect.share.you': 'Dein Anteil {share} von {amount}',
+  'effect.share.other': 'Anteil von {name} {share} von {amount}',
+  'effect.paidWithShare.you': 'Du hast {amount} bezahlt, dein Anteil ist {share}',
+  'effect.paidWithShare.other': '{name} hat {amount} bezahlt, der eigene Anteil ist {share}',
+  'effect.paidForOthers.you': 'Du hast alles für andere bezahlt',
+  'effect.paidForOthers.other': '{name} hat alles für andere bezahlt',
+  'effect.received.you': 'Du hast das Geld bekommen',
+  'effect.received.other': '{name} hat das Geld bekommen',
+  'effect.remitted.you': 'So viel musst du nicht mehr zahlen',
+  'effect.remitted.other': 'So viel muss {name} nicht mehr zahlen',
+  'effect.takenOver.you': 'Diesen Teil der Schulden hast du übernommen',
+  'effect.takenOver.other': 'Diesen Teil der Schulden hat {name} übernommen',
+  'effect.waived.you': 'Auf so viel hast du verzichtet',
+  'effect.waived.other': 'Auf so viel hat {name} verzichtet',
+  'effect.relieved.you': 'So viel musst du dadurch weniger zahlen',
+  'effect.relieved.other': 'So viel muss {name} dadurch weniger zahlen',
 
   'writeOff.title': 'Schulden abschreiben',
   'writeOff.debt.you': 'Deine Schulden abgeschrieben',
