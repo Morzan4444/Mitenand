@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ApiError } from '../../api/client'
@@ -44,8 +44,11 @@ export function ShoppingPage() {
     setEditing(undefined)
   }, [isGone])
   const vanishedNotice = useRef<HTMLDivElement>(null)
+  /** Whether the form that was closed last had the focus. */
+  const hadFocus = useRef(false)
   useEffect(() => {
-    if (vanished) vanishedNotice.current?.focus({ preventScroll: true })
+    // Whoever is typing somewhere else must not be interrupted.
+    if (vanished && hadFocus.current) vanishedNotice.current?.focus({ preventScroll: true })
   }, [vanished])
 
   const title = () => document.querySelector('h1')?.focus({ preventScroll: true })
@@ -59,6 +62,7 @@ export function ShoppingPage() {
         {editing?.item.id === item.id ? (
           <ItemForm
             editing={editing}
+            hadFocus={hadFocus}
             onEdit={setEditing}
             onSave={(changes) => {
               if (Object.keys(changes).length > 0) change(item.id, changes)
@@ -91,9 +95,9 @@ export function ShoppingPage() {
       <Loaded query={query}>
         {() => (
           <>
-            <AddForm onAdd={add} refused={failed?.reasons.flatMap(({ names }) => names) ?? []} />
+            <AddForm onAdd={add} refused={failed?.ids ?? []} />
             {(failed || vanished) && (
-              <div className="messages">
+              <Messages>
                 {failed && <FailedNotice failed={failed} onDone={title} />}
                 {vanished && (
                   <VanishedNotice
@@ -105,7 +109,7 @@ export function ShoppingPage() {
                     }}
                   />
                 )}
-              </div>
+              </Messages>
             )}
             {items.length === 0 ? (
               <div className="empty">
@@ -160,7 +164,29 @@ export function ShoppingPage() {
   )
 }
 
-/** Says what did not get through. Stays in view, because the item may be far down in the list. */
+/** Stay in view, because what they are about may be far down in the list. */
+function Messages({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  // Keeps the control with the focus below them, like FormEnd does at the other end.
+  useEffect(() => {
+    const { style } = document.documentElement
+    const observer = new ResizeObserver(() => {
+      style.setProperty('--messages', `${box.current?.offsetHeight ?? 0}px`)
+    })
+    observer.observe(box.current!)
+    return () => {
+      observer.disconnect()
+      style.removeProperty('--messages')
+    }
+  }, [])
+  return (
+    <div ref={box} className="messages">
+      {children}
+    </div>
+  )
+}
+
+/** Says what did not get through. */
 function FailedNotice({ failed: { reasons, retry, dismiss }, onDone }: { failed: Failed; onDone: () => void }) {
   const textOf = (error: Error | null) => {
     const code = error instanceof ApiError ? error.code : 'UNKNOWN'
@@ -202,10 +228,10 @@ interface VanishedProps {
   onClose: () => void
 }
 
-/** Takes the focus, because it was in the form that is no longer there. */
+/** Takes the focus if it was in the form that is no longer there. */
 function VanishedNotice({ ref, name, onClose }: VanishedProps) {
   return (
-    <div ref={ref} tabIndex={-1} className="notice">
+    <div ref={ref} role="status" tabIndex={-1} className="notice">
       <p>{t('shopping.vanished', { name })}</p>
       <button type="button" className="button" onClick={onClose}>
         {t('common.close')}
@@ -218,8 +244,9 @@ function VanishedNotice({ ref, name, onClose }: VanishedProps) {
 const DOUBLE_CLICK_MS = 500
 
 interface AddFormProps {
-  onAdd: (name: string, quantity: string) => void
-  /** Names that could not be added; they are not confirmed. */
+  /** Returns the id of the new item. */
+  onAdd: (name: string, quantity: string) => string
+  /** The ids of those that could not be added. */
   refused: string[]
 }
 
@@ -227,13 +254,19 @@ interface AddFormProps {
 function AddForm({ onAdd, refused }: AddFormProps) {
   const [name, setName] = useState('')
   const [quantity, setQuantity] = useState('')
-  const [added, setAdded] = useState<{ name: string; at: number }>()
+  const [added, setAdded] = useState<{ id: string; name: string }>()
+  const addedAt = useRef(0)
+  const isRefused = added !== undefined && refused.includes(added.id)
+  useEffect(() => {
+    // For good: it is not true again once the refusal has been dismissed.
+    if (isRefused) setAdded(undefined)
+  }, [isRefused])
   const first = useRef<HTMLInputElement>(null)
   return (
     <Form
       onSubmit={() => {
-        onAdd(name, quantity)
-        setAdded({ name: name.trim(), at: Date.now() })
+        setAdded({ id: onAdd(name, quantity), name: name.trim() })
+        addedAt.current = Date.now()
         setName('')
         setQuantity('')
         first.current?.focus()
@@ -258,16 +291,16 @@ function AddForm({ onAdd, refused }: AddFormProps) {
           className="button primary"
           aria-label={t('shopping.add')}
           onClick={(event) => {
-            if (name === '' && added && Date.now() - added.at < DOUBLE_CLICK_MS) event.preventDefault()
+            if (name === '' && Date.now() - addedAt.current < DOUBLE_CLICK_MS) event.preventDefault()
           }}
         >
           <Icon name="add" />
         </button>
         {/* The new item may be out of view, at the end of a long list. */}
         <p role="status">
-          {added && !refused.includes(added.name) && (
+          {added && !isRefused && (
             // A new element for each, so that the same name is read out twice as well.
-            <span key={added.at}>{t('shopping.added', { name: added.name })}</span>
+            <span key={added.id}>{t('shopping.added', { name: added.name })}</span>
           )}
         </p>
       </div>
@@ -314,12 +347,22 @@ function ItemRow({ item: { id, name, quantity, checkedAt }, onCheck, onEdit }: R
 
 interface ItemFormProps {
   editing: Editing
+  /** Set when the form closes. */
+  hadFocus: RefObject<boolean>
   onEdit: (editing: Editing) => void
   onSave: (changes: ItemChanges) => void
   onRemove: () => void
 }
 
-function ItemForm({ editing, onEdit, onSave, onRemove }: ItemFormProps) {
+function ItemForm({ editing, hadFocus, onEdit, onSave, onRemove }: ItemFormProps) {
+  const first = useRef<HTMLInputElement>(null)
+  // The clean-up of a layout effect runs while the form is still in the document.
+  useLayoutEffect(() => {
+    const form = first.current!.form!
+    return () => {
+      hadFocus.current = form.contains(document.activeElement)
+    }
+  }, [hadFocus])
   const { item, name, quantity } = editing
   const save = () => {
     const changes: ItemChanges = {}
@@ -331,6 +374,7 @@ function ItemForm({ editing, onEdit, onSave, onRemove }: ItemFormProps) {
   return (
     <Form onSubmit={save}>
       <TextField
+        ref={first}
         label={t('field.name')}
         value={name}
         onChange={(event) => onEdit({ ...editing, name: event.target.value })}

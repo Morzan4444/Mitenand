@@ -14,6 +14,8 @@ const MAX_IDS = 300
 export interface Failed {
   /** Every reason with the names of the items concerned, as far as they are known. */
   reasons: { error: Error | null; names: string[] }[]
+  /** Of the items that could not be added. */
+  ids: string[]
   /** Sends again what could not be added; missing if there is nothing like that. */
   retry?: () => void
   dismiss: () => void
@@ -69,6 +71,7 @@ export function useShopping(hid: string) {
   const failedAdds = failures.filter(({ operation }) => operation.kind === 'add')
   const failed = failures.length === 0 ? undefined : {
     reasons: reasonsOf(failures, items),
+    ids: failedAdds.flatMap(({ operation }) => (operation.kind === 'add' ? [operation.id] : [])),
     ...(failedAdds.length > 0 && {
       retry: () => {
         forget(failedAdds)
@@ -84,8 +87,12 @@ export function useShopping(hid: string) {
     items,
     /** What could not be added, and what else went wrong with the last change made here. */
     failed,
-    add: (name: string, quantity: string) =>
-      write({ kind: 'add', id: newId(), name: name.trim(), quantity: quantity.trim() || null, at: Date.now() }),
+    /** Returns the id of the new item. */
+    add: (name: string, quantity: string) => {
+      const id = newId()
+      write({ kind: 'add', id, name: name.trim(), quantity: quantity.trim() || null, at: Date.now() })
+      return id
+    },
     change: (id: string, changes: ItemChanges) => write({ kind: 'change', id, changes, at: Date.now() }),
     remove: (ids: string[]) => {
       if (ids.length > 0) write({ kind: 'remove', ids, at: Date.now() })

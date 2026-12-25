@@ -142,6 +142,8 @@ export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey): void 
     while (state.again) {
       await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
       state.again = false
+      // An answer that is still on its way may be from before. The very first one would not be replaced.
+      await queryClient.cancelQueries({ queryKey })
       refresh(queryClient, [queryKey])
       await atMost(MAX_WAIT_MS, refreshed(queryClient, queryKey))
     }

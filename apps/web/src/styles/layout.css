@@ -60,6 +60,7 @@
 /* The end of a long form stays above the navigation */
 
 html {
+  scroll-padding-top: calc(var(--messages, 0px) + var(--space-4));
   scroll-padding-bottom: calc(var(--form-end, 0px) + 5rem);
 }
 

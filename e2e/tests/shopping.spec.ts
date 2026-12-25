@@ -316,9 +316,21 @@ test('ohne Verbindung bleibt alles Erfasste gemeldet und lässt sich nochmals se
   await isOffline(true)
   await nameField(page).fill('Tee')
   await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Tee')
+  // An earlier one of the same name does not hide that this one was added.
+  await isOffline(false)
+  await nameField(page).fill('Tee')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Tee hinzugefügt')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Tee')
+  await isOffline(true)
+  await nameField(page).fill('Reis')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Tee, Reis')
   await page.getByRole('button', { name: 'Verwerfen' }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Einkaufsliste' })).toBeFocused()
+  await expect(page.getByText('hinzugefügt')).toHaveCount(0)
 })
 
 test('Hinzufügen wird bestätigt, auch weit weg vom Ende der Liste, und ein Doppelklick stört nicht', async ({ page }) => {
@@ -343,6 +355,17 @@ test('wird das Abhaken weit unten abgelehnt, ist der Grund dort zu sehen', async
   await expect(page.getByRole('alert')).toContainText('Vorrat 38')
   await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 })
   await expect(nameField(page)).not.toBeInViewport()
+
+  // Going back with the keyboard, the notice covers nothing that has the focus.
+  await page.getByRole('button', { name: 'Vorrat 38 bearbeiten' }).focus()
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Shift+Tab')
+    const isCovered = await page.evaluate(() => {
+      const { left, top, width, height } = document.activeElement!.getBoundingClientRect()
+      return document.elementFromPoint(left + width / 2, top + height / 2)?.closest('.messages') != null
+    })
+    expect(isCovered).toBe(false)
+  }
 })
 
 test('entfernt jemand den Eintrag, der gerade bearbeitet wird, sagt es die Seite', async ({ page }) => {
@@ -359,4 +382,18 @@ test('entfernt jemand den Eintrag, der gerade bearbeitet wird, sagt es die Seite
   await page.getByRole('button', { name: 'Schliessen' }).click()
   await expect(notice).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Einkaufsliste' })).toBeFocused()
+})
+
+test('verschwindet der Eintrag aus dem offenen Formular, bleibt der Fokus dort, wo jemand schon weiterschreibt', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot'])
+  await openList(page, hid)
+  await page.getByRole('button', { name: 'Milch bearbeiten' }).click()
+  await nameField(page).fill('Te')
+  const { items } = await api<{ items: { id: string }[] }>(page.context(), 'GET', `/households/${hid}/shopping`)
+  await api(page.context(), 'POST', `/households/${hid}/shopping/remove`, { ids: [items[0]!.id] })
+  await expect(page.getByRole('status').filter({ hasText: '«Milch» steht nicht mehr auf der Liste.' })).toBeVisible()
+  await expect(nameField(page)).toBeFocused()
+  await page.keyboard.type('e')
+  await expect(nameField(page)).toHaveValue('Tee')
 })

@@ -159,6 +159,7 @@ describe('Ändern', () => {
     act(() => shopping().add('Reis', ''))
     await refuse(1, 1)
     await waitFor(() => expect(failedNames(shopping)).toEqual(['Tee', 'Reis']))
+    expect(shopping().failed!.ids).toEqual(sent.map(({ body }) => (body as { id: string }).id))
     act(() => shopping().change('Milch', { checked: true }))
     await waitFor(() => expect(sent).toHaveLength(3))
     await act(async () => sent[2]!.answer({ data: milk }))
