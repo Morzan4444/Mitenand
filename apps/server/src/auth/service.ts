@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { and, eq, gt, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
-import type { Tx } from '../db/client.js'
+import type { Config } from '../config.js'
+import type { Db, Tx } from '../db/client.js'
 import { emailTokens, invites, memberships, operatorWarnings, sessions, throttles, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { isValidInvite } from '../households/service.js'
@@ -195,7 +196,10 @@ export async function requestReset(deps: AppDeps, email: string, ip: string): Pr
       if (!user) return
       const priority = user.emailVerifiedAt ? 'confirmed' : 'account'
       // It would not go out today, and by tomorrow the link has expired.
-      if (await isQueueFull(tx, config, priority)) return
+      const mayGoOut = user.emailVerifiedAt
+        ? !(await isQueueFull(tx, config, priority))
+        : await countUnconfirmed(tx, config, now())
+      if (!mayGoOut) return
       const { token, expiresAt } = await createEmailToken(tx, user.id, 'reset', now())
       await enqueueMail(tx, { to: email, ...resetMail(config, token), priority, expiresAt })
     })
@@ -275,16 +279,18 @@ async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Prom
 
 /** Asked before looking for an account, so that the answer says nothing about it. */
 async function throttleRegistrations({ config, db, now }: AppDeps): Promise<void> {
+  if (await countUnconfirmed(db, config, now())) return
+  const message = 'Heute sind keine weiteren Registrierungen möglich. Bitte morgen erneut versuchen.'
+  throw new AppError(429, 'REGISTRATIONS_PAUSED', message)
+}
+
+/** Counts a mail to somebody without a confirmed account, or returns false if these have used up their share. */
+async function countUnconfirmed(db: Db | Tx, config: Config, now: Date): Promise<boolean> {
   const limit = config.LIMIT_EMAILS_PER_DAY
-  if (limit === 0) return
+  if (limit === 0) return true
+  if (await isQueueFull(db, config, 'account')) return false
   const max = Math.ceil(limit * REGISTRATION_SHARE)
-  const mayGoOut =
-    !(await isQueueFull(db, config, 'account')) &&
-    (await countAttempt(db, 'mail:registrations', { max, windowMs: DAY }, now()))
-  if (!mayGoOut) {
-    const message = 'Heute sind keine weiteren Registrierungen möglich. Bitte morgen erneut versuchen.'
-    throw new AppError(429, 'REGISTRATIONS_PAUSED', message)
-  }
+  return countAttempt(db, 'mail:registrations', { max, windowMs: DAY }, now)
 }
 
 async function withMinDuration(work: () => Promise<void>): Promise<void> {

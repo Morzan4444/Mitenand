@@ -679,6 +679,16 @@ describe('Mailkontingent des Servers', () => {
     expect(sent).toHaveLength(11)
   })
 
+  test('auch der Reset nie bestätigter Konten zählt zu den Registrierungen', async () => {
+    const own = await setUp(10)
+    const emails = Array.from({ length: 3 }, newEmail)
+    for (const [i, email] of emails.entries()) await own.send('register', email, `203.0.113.${i}`)
+    for (let i = 0; i < 6; i++) {
+      expect((await own.send('forgot', emails[i % 3]!, `198.51.100.${i}`)).statusCode).toBe(202)
+    }
+    expect(await own.db.$count(emailOutbox)).toBe(5)
+  })
+
   test('es wartet höchstens ein Tagesbedarf, und die Antwort verrät nichts', async () => {
     const own = await setUp(3)
     const people = await Promise.all(Array.from({ length: 4 }, () => createUser(own.app, 'Ben')))
