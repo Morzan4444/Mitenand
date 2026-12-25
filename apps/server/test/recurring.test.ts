@@ -3,6 +3,7 @@ import { asc, eq, sql } from 'drizzle-orm'
 import { entries, households, memberships, recurringExpenses, recurringRequests, sessions } from '../src/db/schema.js'
 import { withHouseholdAsSystem } from '../src/households/access.js'
 import { bookDueExpenses } from '../src/recurring/service.js'
+import { MINUTE } from '../src/units.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
 const noon = (day: string) => new Date(`${day}T12:00:00Z`)
@@ -367,7 +368,8 @@ describe('Vorlagen verwalten', () => {
     expect(code(await send({ amount: 1 }))).toEqual([409, 'ID_IN_USE'])
     expect(await wg.list()).toHaveLength(1)
     const requests = await t.db.select().from(recurringRequests)
-    expect(requests).toEqual([{ householdId: wg.householdId, id: input.id, contentHash: expect.stringMatching(/^[0-9a-f]{64}$/) }])
+    const contentHash = expect.stringMatching(/^[0-9a-f]{64}$/)
+    expect(requests).toEqual([{ householdId: wg.householdId, id: input.id, contentHash, createdAt: t.now() }])
   })
 
   test('eine Wiederholung nach einer Änderung liefert den heutigen Stand, nach dem Löschen entsteht nichts neu', async () => {
@@ -535,6 +537,30 @@ describe('Vorlagen verwalten', () => {
     await bookOn('2027-02-10')
     expect(await wg.list()).toMatchObject([{ nextDueOn: null }])
     expect(await wg.ok('PATCH', `/recurring/${id}`, { endOn: null })).toMatchObject({ nextDueOn: '2027-02-28' })
+  })
+
+  test.each([
+    { limit: 2, dropped: 5 },
+    { limit: 0, dropped: 0 },
+  ])('gemerkte Anfragen mit Grenze $limit: $dropped fallen weg, nie die von vorhandenen Vorlagen', async ({ limit, dropped }) => {
+    const before = t.config.LIMIT_TEMPLATES_PER_HOUSEHOLD
+    onTestFinished(() => void (t.config.LIMIT_TEMPLATES_PER_HOUSEHOLD = before))
+    const wg = await setUp()
+    const payloads = Array.from({ length: 24 }, () => wg.template())
+    for (const [i, payload] of payloads.entries()) {
+      t.setNow(new Date(noon(TODAY).getTime() + i * MINUTE))
+      await wg.ok('POST', '/recurring', payload)
+      if (i > 0) await wg.call('DELETE', `/recurring/${payload.id}`)
+    }
+    // Several at once, the oldest first.
+    t.config.LIMIT_TEMPLATES_PER_HOUSEHOLD = limit
+    t.setNow(new Date(noon(TODAY).getTime() + 60 * MINUTE))
+    const { id } = await wg.add()
+    const known = (await t.db.select().from(recurringRequests)).map((request) => request.id)
+    const kept = [payloads[0]!, ...payloads.slice(1 + dropped)].map((payload) => payload.id)
+    expect(known.sort()).toEqual([...kept, id].sort())
+    expect((await wg.call('POST', '/recurring', payloads[0])).statusCode).toBe(200)
+    expect(code(await wg.call('POST', '/recurring', payloads[1 + dropped]))).toEqual([404, 'NOT_FOUND'])
   })
 
   test('gelöschte Vorlagen buchen nicht mehr, ihre Buchungen bleiben', async () => {

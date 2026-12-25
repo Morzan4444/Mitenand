@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { households, memberships, sessions, tasks } from '../src/db/schema.js'
+import { households, memberships, sessions, taskRequests, tasks } from '../src/db/schema.js'
 import { withHousehold } from '../src/households/access.js'
 import { MINUTE } from '../src/units.js'
 import { createHousehold, createTestApp, whileLocked } from './helpers.js'
@@ -221,6 +221,18 @@ describe('Wiederholte und gleichzeitige Anfragen', () => {
     expect(await wg.open()).toEqual([{ ...task, version: 2, title: 'Bad putzen' }])
   })
 
+  test('wird die Aufgabe gerade gelöscht, scheitern wartende Änderungen', async () => {
+    const wg = await setUp()
+    const task = await wg.add('Putzen')
+    const results = await whileLocked(t.db, wg.householdId, [
+      () => wg.call('DELETE', `/${task.id}`),
+      () => wg.put(task, { title: 'Bad putzen' }, 'Ben'),
+      () => wg.call('PUT', `/${task.id}/done`, { done: true }, 'Ben'),
+    ])
+    expect(results.map(code)).toEqual([[204, ''], [404, 'NOT_FOUND'], [404, 'NOT_FOUND']])
+    expect([await wg.open(), (await wg.done()).tasks]).toEqual([[], []])
+  })
+
   test('dieselbe Änderung nochmals ändert nichts, auch mit dem alten Stand', async () => {
     const wg = await setUp()
     const task = await wg.add('Putzen')
@@ -309,6 +321,22 @@ describe('Erledigte', () => {
     expect(times).toEqual(times.toSorted().reverse())
   })
 
+  test('was zwischen zwei Seiten erledigt wird, verschiebt nichts', async () => {
+    const wg = await setUp()
+    const by = wg.members.Anna.membershipId
+    const row = { householdId: wg.householdId, title: 'x', createdBy: by, createdAt: START, doneAt: START, doneBy: by }
+    const rows = Array.from({ length: 60 }, () => ({ ...row, id: randomUUID() }))
+    await t.db.insert(tasks).values(rows)
+    const late = await wg.add('Spät')
+    const first = await wg.done()
+    after(MINUTE)
+    await wg.setDone(late.id, true)
+    const second = await wg.done(first.nextCursor!)
+    const seen = [...first.tasks, ...second.tasks].map((task) => task.id)
+    expect(seen.toSorted()).toEqual(rows.map((task) => task.id).sort())
+    expect((await wg.done()).tasks[0]?.id).toBe(late.id)
+  })
+
   test('genau eine volle Seite hat keine weitere', async () => {
     const wg = await setUp()
     const by = wg.members.Anna.membershipId
@@ -347,11 +375,40 @@ describe('Grenzen', () => {
     expect((await add()).statusCode).toBe(201)
   })
 
-  test('mit 0 gibt es keine Grenze', async () => {
-    setLimit(0)
+  /** Creates tasks, one a minute, and deletes all but the first. */
+  async function withRequests(count: number) {
     const wg = await setUp()
-    await wg.add('Putzen')
+    const payloads = Array.from({ length: count }, (_, i) => ({ id: randomUUID(), title: `Aufgabe ${i}` }))
+    for (const [i, payload] of payloads.entries()) {
+      after(i * MINUTE)
+      expect((await wg.call('POST', '', payload)).statusCode).toBe(201)
+      if (i > 0) await wg.call('DELETE', `/${payload.id}`)
+    }
+    const known = async () => {
+      const rows = await t.db.select().from(taskRequests).where(eq(taskRequests.householdId, wg.householdId))
+      return rows.map((row) => row.id).sort()
+    }
+    return { wg, payloads, ids: payloads.map((payload) => payload.id), known }
+  }
+
+  test('auch die Zahl der gemerkten Anfragen ist begrenzt, ausser für vorhandene Aufgaben', async () => {
+    setLimit(3)
+    const { wg, payloads, ids, known } = await withRequests(30)
+    expect(await known()).toEqual(ids.toSorted())
+    // Several at once, the oldest first, but never the one of a task that still exists.
+    setLimit(2)
+    after(30 * MINUTE)
+    const { id } = await wg.add('Neu')
+    expect(await known()).toEqual([ids[0]!, ...ids.slice(12), id].sort())
+    expect((await wg.call('POST', '', payloads[0])).statusCode).toBe(200)
+    expect(code(await wg.call('POST', '', payloads[12]))).toEqual([404, 'NOT_FOUND'])
+  })
+
+  test('mit 0 gibt es keine Grenze, auch nicht für gemerkte Anfragen', async () => {
+    setLimit(0)
+    const { wg, known } = await withRequests(12)
     await wg.add('Kochen')
+    expect([(await wg.open()).length, (await known()).length]).toEqual([2, 13])
   })
 })
 

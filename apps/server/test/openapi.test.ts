@@ -25,4 +25,7 @@ test('beschreibt alle Routen der Schnittstelle', async () => {
     'email',
     'password',
   ])
+  const note = paths['/api/v1/households/{hid}/tasks'].post.requestBody.content['application/json'].schema.properties.note
+  // JSON Schema expects patterns that are valid with the flag u.
+  expect(['a\nb', 'a\u0007b', 'a\rb'].map((text) => new RegExp(note.pattern, 'u').test(text))).toEqual([true, false, false])
 })

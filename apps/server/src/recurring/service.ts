@@ -9,6 +9,7 @@ import { AppError, loggable, notFound } from '../errors.js'
 import { assertBelow } from '../households/service.js'
 import { currentHousehold, isMemberOn, lockHousehold, withHouseholdAsSystem, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
+import { dropOldRequests } from '../households/requests.js'
 import { bookRecurring } from '../ledger/entries.js'
 import { lockForWriting, roomForEntries, sorted } from '../ledger/rules.js'
 
@@ -106,7 +107,8 @@ export async function createTemplate(
     .values({ ...content, id, householdId: household.id, createdBy: me.id })
     .returning()
   if (!template) throw new Error('recurring expense was not created')
-  await tx.insert(recurringRequests).values({ householdId: household.id, id, contentHash })
+  await dropOldRequests(tx, recurringRequests, recurringExpenses, limits.LIMIT_TEMPLATES_PER_HOUSEHOLD)
+  await tx.insert(recurringRequests).values({ householdId: household.id, id, contentHash, createdAt: now })
   const booked = await bookOpenDates(tx, template, today, entryLimit, now)
   return { template: view(await save(tx, booked.template)), created: true }
 }

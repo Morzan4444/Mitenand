@@ -31,7 +31,7 @@ export const multilineText = z
   .overwrite((text) => text.replaceAll('\r\n', '\n'))
   .trim()
   .max(2000)
-  .regex(/^[^[\p{Cc}--\n]\p{Cs}]*$/v)
+  .regex(/^(?:[^\p{Cc}\p{Cs}]|\n)*$/u)
   .refine(isReadable, unreadableText().code)
 
 /** The name of a person or a household. */
