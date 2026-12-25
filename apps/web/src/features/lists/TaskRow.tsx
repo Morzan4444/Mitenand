@@ -15,10 +15,12 @@ interface Props {
   /** Next to the title. */
   action?: ReactNode
   deletable?: boolean
+  /** The row leaves its list soon after, see `useRepeatedTap`. */
+  onCheck: () => void
 }
 
 /** One task in a list. Reports by itself what did not work, so that it is clear which task is meant. */
-export function TaskRow({ hid, task, facts, action, deletable = false }: Props) {
+export function TaskRow({ hid, task, facts, action, deletable = false, onCheck }: Props) {
   const { id, title, note } = task
   const row = useRef<HTMLLIElement>(null)
   const ids = useId()
@@ -44,6 +46,7 @@ export function TaskRow({ hid, task, facts, action, deletable = false }: Props) 
           checked={check.isPending ? check.variables : isDone}
           onChange={({ target }) => {
             if (check.isPending) return
+            onCheck()
             remove.reset()
             check.mutate(target.checked)
           }}

@@ -15,12 +15,14 @@ import { Choice } from '../money/SplitFields'
 import { OpenTaskFacts } from './OpenTaskFacts'
 import { TaskRow } from './TaskRow'
 import { useDoneTasks } from './useDoneTasks'
+import { useRepeatedTap } from './useRepeatedTap'
 import { useTasks } from './useTasks'
 import { useToday } from './useToday'
 
 export function TasksPage() {
   const household = useHousehold()
   const saved = useJustSaved()
+  const taps = useRepeatedTap()
   const { tasks, members } = useTasks(household.id)
   return (
     <Page title={t('tasks.title')}>
@@ -34,9 +36,9 @@ export function TasksPage() {
         {(list) => (
           <Loaded query={tasks}>
             {(open) => (
-              <div className="sections">
-                <OpenTasks household={household} members={list} tasks={open} />
-                <DoneTasks household={household} />
+              <div className="sections" {...taps.handlers}>
+                <OpenTasks household={household} members={list} tasks={open} onCheck={taps.remember} />
+                <DoneTasks household={household} onCheck={taps.remember} />
               </div>
             )}
           </Loaded>
@@ -46,7 +48,12 @@ export function TasksPage() {
   )
 }
 
-function OpenTasks({ household, members, tasks }: { household: Household; members: Member[]; tasks: Task[] }) {
+interface SectionProps {
+  household: Household
+  onCheck: () => void
+}
+
+function OpenTasks({ household, members, tasks, onCheck }: SectionProps & { members: Member[]; tasks: Task[] }) {
   const today = useToday(household.timezone)
   const people = new People(members, household)
   const [filter, setFilter] = useState<'all' | 'mine'>('all')
@@ -82,6 +89,7 @@ function OpenTasks({ household, members, tasks }: { household: Household; member
               key={task.id}
               hid={household.id}
               task={task}
+              onCheck={onCheck}
               facts={<OpenTaskFacts task={task} members={members} people={people} today={today} />}
               action={
                 <Link to={task.id} className="button quiet" aria-label={t('tasks.editNamed', { title: task.title })}>
@@ -97,7 +105,7 @@ function OpenTasks({ household, members, tasks }: { household: Household; member
 }
 
 /** Only loads anything once it is opened. */
-function DoneTasks({ household }: { household: Household }) {
+function DoneTasks(props: SectionProps) {
   const [isOpen, setIsOpen] = useState(false)
   return (
     <section>
@@ -105,13 +113,13 @@ function DoneTasks({ household }: { household: Household }) {
         <summary>
           <h2 id="done">{t('tasks.done')}</h2>
         </summary>
-        {isOpen && <DoneList household={household} />}
+        {isOpen && <DoneList {...props} />}
       </details>
     </section>
   )
 }
 
-function DoneList({ household: { id: hid, timezone } }: { household: Household }) {
+function DoneList({ household: { id: hid, timezone }, onCheck }: SectionProps) {
   const query = useDoneTasks(hid)
   return (
     <div className="stack">
@@ -126,6 +134,7 @@ function DoneList({ household: { id: hid, timezone } }: { household: Household }
                   key={task.id}
                   hid={hid}
                   task={task}
+                  onCheck={onCheck}
                   facts={
                     <span className="task-facts">
                       <span>{task.doneByName}</span> <span>{task.doneAt && formatMoment(task.doneAt, timezone)}</span>

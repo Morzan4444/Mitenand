@@ -205,3 +205,21 @@ test('mit der Tastatur erledigt, bleibt der Ort erhalten', async ({ page }) => {
   await page.keyboard.press('Space')
   await expect(page.getByRole('heading', { name: 'Aufgaben', level: 1 })).toBeFocused()
 })
+
+test('ein Doppeltippen erledigt nur eine Aufgabe', async ({ page }) => {
+  const hid = await alone(page)
+  for (const name of ['Erste', 'Zweite', 'Dritte']) await addTask(page.context(), hid, { title: name, dueOn: day(1) })
+  for (const [path, left] of [[`/h/${hid}/lists/tasks`, ['Zweite', 'Dritte']], [`/h/${hid}`, ['Dritte']]] as const) {
+    await page.goto(path)
+    const first = page.getByRole('checkbox').first()
+    await expect(first).toBeVisible()
+    const { x, y, width, height } = (await first.boundingBox())!
+    await page.mouse.click(x + width / 2, y + height / 2)
+    // Usually, the next one is in its place by then.
+    await page.waitForTimeout(250)
+    await page.mouse.click(x + width / 2, y + height / 2)
+    await expect(page.getByRole('checkbox')).toHaveCount(left.length)
+    await page.waitForTimeout(600)
+    expect((await stored(page.context(), hid)).map(({ title }) => title)).toEqual(left)
+  }
+})
