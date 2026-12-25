@@ -3,22 +3,11 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
 import { removePhotos } from '../receipts/store.js'
-import { calendarDay, readableText, storableText } from '../validation.js'
-import {
-  createExpense,
-  deleteEntry,
-  getBalances,
-  listDeletedEntries,
-  listEntries,
-  listHistory,
-  showEntry,
-  reportPayment,
-  updateEntry,
-  type Cursor,
-} from './service.js'
+import { calendarDay, id, readableText, storableText } from '../validation.js'
+import { getBalances } from './balances.js'
+import { createExpense, deleteEntry, reportPayment, updateEntry } from './entries.js'
+import { listDeletedEntries, listEntries, listHistory, showEntry, type Cursor } from './views.js'
 
-// PostgreSQL returns ids in lower case; they must be comparable with those from requests.
-export const id = z.uuid().toLowerCase()
 export const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
 const share = z.object({ memberId: id, amount: z.int().min(0).max(MAX_AMOUNT) })
 export const split = z.discriminatedUnion('mode', [

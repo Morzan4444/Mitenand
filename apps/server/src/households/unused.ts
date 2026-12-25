@@ -7,10 +7,9 @@ import { loggable } from '../errors.js'
 import { deleteHousehold } from '../operations/inactivity.js'
 import { memberStatus } from './access.js'
 import { todayIn } from './dates.js'
+import { DAY } from '../units.js'
 
 type Deps = Pick<AppDeps, 'db' | 'now'>
-
-const DAY = 24 * 60 * 60_000
 
 /**
  * Deletes a household that everybody has left and in which nothing was ever booked. There is nothing

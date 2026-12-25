@@ -6,7 +6,8 @@ import { entry as anyEntry } from '../../../packages/money/test/arbitraries.ts'
 import type { Tx } from '../src/db/client.js'
 import { entries, entryShares, memberships } from '../src/db/schema.js'
 import { inHousehold } from '../src/households/access.js'
-import { loadBalances, loadPosition, type Cursor } from '../src/ledger/service.js'
+import { loadBalances, loadPosition } from '../src/ledger/balances.js'
+import type { Cursor } from '../src/ledger/views.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
 // PostgreSQL adds up the balances. packages/money defines what they are, so both must agree.

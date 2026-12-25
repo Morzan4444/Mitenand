@@ -4,12 +4,12 @@ import type { Tx } from '../db/client.js'
 import { receipts, storageUsage } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, withHousehold, type Membership } from '../households/access.js'
-import { assertUnlocked, getEntry, lockForWriting, participants } from '../ledger/service.js'
+import { assertUnlocked, lockForWriting, participants } from '../ledger/rules.js'
+import { getEntry } from '../ledger/views.js'
 import { convertImage } from './images.js'
 import { removePhotos, removeUnreferenced, withTemporaryFile, writePhoto } from './store.js'
+import { MB, GB } from '../units.js'
 
-const MB = 1024 * 1024
-const GB = 1024 * MB
 const MAX_PER_ENTRY = 10
 /** Bounds the disk space that somebody can fill with unfinished uploads. */
 const MAX_UPLOADS_PER_USER = 10

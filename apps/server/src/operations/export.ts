@@ -6,7 +6,7 @@ import type { Tx } from '../db/client.js'
 import { households, memberships, receipts, recurringExpenses, users, type RecurringSplit } from '../db/schema.js'
 import { currentHousehold, inHousehold, memberStatus, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { listEntriesWith } from '../ledger/service.js'
+import { listEntriesWith } from '../ledger/views.js'
 
 const person = z.object({ name: z.string(), me: z.boolean() })
 const shares = z.array(person.extend({ amount: z.int() }))

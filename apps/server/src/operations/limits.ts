@@ -3,9 +3,8 @@ import type { AppDeps } from '../app.js'
 import { households, operatorWarnings, receipts, storageUsage, users } from '../db/schema.js'
 import { countMailsToday, countWaitingMails, enqueueMail } from '../mail/outbox.js'
 import { operatorMail, type LimitName } from './mails.js'
+import { MB, GB } from '../units.js'
 
-const MB = 1024 * 1024
-const GB = 1024 * MB
 const WARN_AT = 0.8
 
 type Deps = Pick<AppDeps, 'config' | 'db' | 'now'>

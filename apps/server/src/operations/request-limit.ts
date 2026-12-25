@@ -2,8 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { readToken } from '../auth/sessions.js'
 import { ipKey } from '../auth/throttle.js'
 import { AppError } from '../errors.js'
-
-const MINUTE = 60_000
+import { MINUTE } from '../units.js'
 
 declare module 'fastify' {
   interface FastifyInstance {

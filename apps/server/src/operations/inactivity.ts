@@ -7,11 +7,11 @@ import { emailOutbox, households, inactivityWarnings, jobRuns, memberships, user
 import { loggable } from '../errors.js'
 import { memberStatus } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { loadBalances } from '../ledger/service.js'
+import { loadBalances } from '../ledger/balances.js'
 import { enqueueMail, isQueueFull } from '../mail/outbox.js'
 import { inactivityMail } from './mails.js'
+import { DAY } from '../units.js'
 
-const DAY = 24 * 60 * 60_000
 /** When the warnings are due, counted from the last activity. */
 const STAGES = [
   { stage: 1, months: 10, days: 0 },

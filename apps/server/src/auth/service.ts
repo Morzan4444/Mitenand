@@ -21,10 +21,7 @@ import {
   tooManyAttempts,
 } from './throttle.js'
 import { createToken, hashToken } from './tokens.js'
-
-const MINUTE = 60_000
-const HOUR = 60 * MINUTE
-const DAY = 24 * HOUR
+import { MINUTE, HOUR, DAY } from '../units.js'
 
 /** For each network, so that nobody can lock somebody else out by trying wrong passwords. */
 const LOGINS_PER_ACCOUNT_AND_NETWORK = { max: 10, windowMs: 15 * MINUTE }

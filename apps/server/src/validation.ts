@@ -34,5 +34,8 @@ export const displayName = z
   .regex(/^[^\p{Cc}\p{Cs}]*$/u)
   .refine(isReadable, unreadableText().code)
 
+// PostgreSQL returns ids in lower case; they must be comparable with those from requests.
+export const id = z.uuid().toLowerCase()
+
 /** A day as YYYY-MM-DD. The lower limit keeps out typing errors and the year 0, which PostgreSQL rejects. */
 export const calendarDay = z.iso.date().refine((day) => day >= '1900-01-01')

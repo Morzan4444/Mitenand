@@ -7,9 +7,8 @@ import { withHousehold } from '../households/access.js'
 import { addReceipt, deleteReceipt, getReceipt } from './service.js'
 import { readPhoto } from './store.js'
 import { receiveFile } from './upload.js'
+import { id } from '../validation.js'
 
-// PostgreSQL returns ids in lower case; they must be comparable with those from requests.
-const id = z.uuid().toLowerCase()
 const receipt = z.object({ id: z.uuid(), entryId: z.uuid(), createdBy: z.uuid(), createdAt: z.date() })
 const ofHousehold = z.object({ hid: z.uuid() })
 const ofReceipt = ofHousehold.extend({ rid: id })

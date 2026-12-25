@@ -9,7 +9,8 @@ import { AppError, loggable, notFound } from '../errors.js'
 import { assertBelow } from '../households/service.js'
 import { currentHousehold, isMemberOn, lockHousehold, withHouseholdAsSystem, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { bookRecurring, lockForWriting, roomForEntries, sorted } from '../ledger/service.js'
+import { bookRecurring } from '../ledger/entries.js'
+import { lockForWriting, roomForEntries, sorted } from '../ledger/rules.js'
 
 type Template = typeof recurringExpenses.$inferSelect
 type PausedReason = NonNullable<Template['pausedReason']>

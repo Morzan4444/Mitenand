@@ -5,8 +5,8 @@ import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
 import { LOCKS } from '../db/locks.js'
 import { emailOutbox, inactivityWarnings } from '../db/schema.js'
+import { MINUTE } from '../units.js'
 
-const MINUTE = 60_000
 const KEPT = 30 * 24 * 60 * MINUTE
 /** Must be longer than one delivery can take. */
 const RESERVATION = 5 * MINUTE
