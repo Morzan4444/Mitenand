@@ -10,6 +10,8 @@ import { currentMembership, lockHousehold, memberStatus, type Household, type Me
 import { todayIn } from './dates.js'
 
 const INVITE_LIFETIME = 7 * 24 * 60 * 60 * 1000
+/** Enough for every day; a single one serves any number of people. */
+const MAX_OPEN_INVITES = 10
 
 export type HouseholdSettings = Pick<Household, 'name' | 'currency' | 'timezone'>
 export type Changes<T> = { [K in keyof T]?: T[K] | undefined }
@@ -87,6 +89,13 @@ export async function acceptInvite({ config, db, now }: AppDeps, userId: string,
     if (all.some((m) => m.userId === userId && memberStatus(m, today) === 'active')) {
       throw new AppError(409, 'ALREADY_MEMBER', 'Du bist bereits Mitglied dieser WG.')
     }
+    // Links from before the exit may still be known to the person. Only somebody who knows about the
+    // exit can invite them back, so the link must come from a later day.
+    const invitedOn = todayIn(household.timezone, invite.createdAt)
+    if (all.some((m) => m.userId === userId && m.leftOn !== null && invitedOn <= m.leftOn)) {
+      const message = 'Die Einladung stammt aus der Zeit vor deinem Auszug. Für die Rückkehr braucht es eine neue.'
+      throw new AppError(410, 'INVITE_BEFORE_EXIT', message)
+    }
     assertFreePlace(all, config.LIMIT_MEMBERS, today)
     await assertMayJoinAnother(tx, userId, config.LIMIT_HOUSEHOLDS_PER_USER, time)
     const me = await join(tx, household.id, userId, 'member', today)
@@ -136,8 +145,12 @@ export async function listMembers(tx: Tx, householdId: string, now: Date) {
     joinedOn: m.joinedOn,
     leftOn: m.leftOn,
     status: memberStatus(m, todayIn(timezone, now)),
+    exitSetByAdmin: isExitSetByAdmin(m),
   }))
 }
+
+/** Only admins can enter an exit for somebody else. */
+export const isExitSetByAdmin = ({ exitSetBy, userId }: Membership) => exitSetBy !== null && exitSetBy !== userId
 
 /** Without the user ids: they would tell which memberships of somebody else belong together. */
 export async function listMembersFor(tx: Tx, me: Membership, now: Date) {
@@ -176,9 +189,13 @@ export function assertFreePlace(members: Membership[], limit: number, today: str
 
 const inviteView = { id: invites.id, code: invites.code, expiresAt: invites.expiresAt }
 
+/** Needs the lock on the household. */
 export async function createInvite(tx: Tx, householdId: string, now: Date) {
-  const expiresAt = new Date(now.getTime() + INVITE_LIFETIME)
-  const [invite] = await tx.insert(invites).values({ householdId, code: createToken(), expiresAt }).returning(inviteView)
+  assertBelow(MAX_OPEN_INVITES, await tx.$count(invites, isOpenIn(householdId, now)), 'Es gibt schon 10 offene Einladungen.')
+  const [invite] = await tx
+    .insert(invites)
+    .values({ householdId, code: createToken(), createdAt: now, expiresAt: new Date(now.getTime() + INVITE_LIFETIME) })
+    .returning(inviteView)
   if (!invite) throw new Error('invite was not created')
   return invite
 }
@@ -187,7 +204,7 @@ export async function listInvites(tx: Tx, householdId: string, now: Date) {
   return tx
     .select(inviteView)
     .from(invites)
-    .where(and(eq(invites.householdId, householdId), isNull(invites.revokedAt), gt(invites.expiresAt, now)))
+    .where(isOpenIn(householdId, now))
     .orderBy(asc(invites.expiresAt), asc(invites.id))
 }
 
@@ -198,6 +215,17 @@ export async function revokeInvite(tx: Tx, householdId: string, inviteId: string
     .where(and(eq(invites.householdId, householdId), eq(invites.id, inviteId)))
   if (!rowCount) throw notFound()
 }
+
+/**
+ * For when somebody who may know the links must not decide any more who gets in. Needs the lock on
+ * the household.
+ */
+export async function revokeOpenInvites(tx: Tx, householdId: string, now: Date): Promise<void> {
+  await tx.update(invites).set({ revokedAt: now }).where(isOpenIn(householdId, now))
+}
+
+const isOpenIn = (householdId: string, now: Date) =>
+  and(eq(invites.householdId, householdId), isNull(invites.revokedAt), gt(invites.expiresAt, now))
 
 const isOpen = (invite: { expiresAt: Date; revokedAt: Date | null }, now: Date) =>
   invite.revokedAt === null && invite.expiresAt > now
@@ -241,6 +269,6 @@ async function assertMayJoinAnother(tx: Tx, userId: string, limit: number, now: 
 }
 
 /** A limit of 0 is switched off. */
-function assertBelow(limit: number, count: number, message: string): void {
+export function assertBelow(limit: number, count: number, message: string): void {
   if (limit > 0 && count >= limit) throw new AppError(409, 'LIMIT_REACHED', message)
 }

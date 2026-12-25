@@ -14,14 +14,19 @@ import {
 } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember, getMember, listMemberships, membershipClosed, updateMember } from '../households/members.js'
-import { assertFreePlace } from '../households/service.js'
-import { createWriteOff, loadBalances, loadPosition } from '../ledger/service.js'
+import { assertFreePlace, isExitSetByAdmin, revokeOpenInvites } from '../households/service.js'
+import { createWriteOff, loadBalances, loadPosition, type Cursor } from '../ledger/service.js'
 import { bookBeforeClosing } from '../recurring/service.js'
 
 // Everything here runs inside of withHousehold. Moving out touches no entry and no balance; the
 // status of a member follows from the dates alone.
 
-/** `leftOn` is the last day. A correction may bring somebody back, if `memberLimit` leaves a place. */
+/**
+ * `leftOn` is the last day. A correction may bring somebody back, if `memberLimit` leaves a place.
+ *
+ * Whoever has to leave must not come back with a link that they already know: an exit entered by an
+ * admin ends all open invitations. For those made until it takes effect, see acceptInvite.
+ */
 export async function setExit(
   tx: Tx,
   me: Membership,
@@ -34,7 +39,12 @@ export async function setExit(
   if (memberStatus(target, today) === 'movedOut' && leftOn >= today) {
     assertFreePlace(await listMemberships(tx), memberLimit, today)
   }
-  return updateMember(tx, target.id, { leftOn }, now)
+  const byAdmin = isExitSetByAdmin(target)
+  if (byAdmin && me.role !== 'admin' && leftOn > target.leftOn!) throw exitSetByAdmin()
+  if (byAdmin || me.userId !== target.userId) await revokeOpenInvites(tx, target.householdId, now)
+  // Leaving earlier than an admin said does not make it the person's own decision.
+  const exitSetBy = byAdmin && me.role !== 'admin' ? target.exitSetBy : me.userId
+  return updateMember(tx, target.id, { leftOn, exitSetBy }, now)
 }
 
 export async function withdrawExit(tx: Tx, me: Membership, membershipId: string, now: Date): Promise<void> {
@@ -44,8 +54,12 @@ export async function withdrawExit(tx: Tx, me: Membership, membershipId: string,
   if (status === 'movedOut') {
     throw new AppError(409, 'ALREADY_MOVED_OUT', 'Die Person ist bereits ausgezogen.')
   }
-  await updateMember(tx, target.id, { leftOn: null }, now)
+  if (isExitSetByAdmin(target) && me.role !== 'admin') throw exitSetByAdmin()
+  await updateMember(tx, target.id, { leftOn: null, exitSetBy: null }, now)
 }
+
+const exitSetByAdmin = () =>
+  new AppError(403, 'EXIT_SET_BY_ADMIN', 'Diesen Auszug können nur Admins zurücknehmen oder verschieben.')
 
 async function findForExit(tx: Tx, me: Membership, membershipId: string, now: Date) {
   const { timezone } = await lockHousehold(tx, currentHousehold)
@@ -54,27 +68,27 @@ async function findForExit(tx: Tx, me: Membership, membershipId: string, now: Da
   return { target, today: todayIn(timezone, now) }
 }
 
-/** `status` is the one of `me`: whoever moved out only sees their own settlements. */
-export async function getSettlement(tx: Tx, me: Membership, status: MemberStatus, membershipId: string, now: Date) {
+/**
+ * `status` is the one of `me`: whoever moved out only sees their own settlements. Returns one page of
+ * the entries; everything else is about all of them. Needs a snapshot, so that they match.
+ */
+export async function getSettlement(
+  tx: Tx,
+  me: Membership,
+  status: MemberStatus,
+  membershipId: string,
+  after: Cursor | undefined,
+  now: Date,
+) {
   const target = await findMember(tx, membershipId)
   if (status !== 'active' && target.userId !== me.userId) throw movedOut()
 
-  const position = await loadPosition(tx, target.id)
-  const mentioned = [
-    target.id,
-    ...position.transfers.flatMap(({ fromId, toId }) => [fromId, toId]),
-    ...position.entries.flatMap(({ payerId, toId, createdBy, shares }) => [
-      payerId,
-      toId,
-      createdBy,
-      ...shares.map((share) => share.memberId),
-    ]),
-  ].filter((id) => id !== null)
+  const { memberIds, ...position } = await loadPosition(tx, target.householdId, target.id, after)
   const members = await tx
     .select({ id: memberships.id, name: users.name })
     .from(memberships)
     .innerJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(memberships.householdId, currentHousehold), inArray(memberships.id, [...new Set(mentioned)])))
+    .where(and(eq(memberships.householdId, currentHousehold), inArray(memberships.id, memberIds)))
     .orderBy(asc(users.name), asc(memberships.id))
   return { ...position, status: (await getMember(tx, target.householdId, target.id, now)).status, members }
 }

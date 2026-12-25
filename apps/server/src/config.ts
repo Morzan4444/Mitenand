@@ -48,6 +48,9 @@ const schema = z
     LIMIT_HOUSEHOLDS_PER_USER: limit(5),
     LIMIT_HOUSEHOLDS_TOTAL: limit(500),
     LIMIT_EMAILS_PER_DAY: limit(200),
+    // Only for expenses. Whoever owes something can always pay it back.
+    LIMIT_ENTRIES_PER_HOUSEHOLD: limit(20_000),
+    LIMIT_TEMPLATES_PER_HOUSEHOLD: limit(100),
     LIMIT_REQUESTS_PER_MINUTE: limit(300),
     // Separated by commas: who sees the numbers of the server and is warned about its limits.
     OPERATOR_EMAILS: emails,

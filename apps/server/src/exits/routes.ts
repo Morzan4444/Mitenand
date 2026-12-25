@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
 import { member, status } from '../households/routes.js'
-import { cents, entry, id, split, transfer } from '../ledger/routes.js'
+import { cents, cursor, entry, formatCursor, id, split, transfer } from '../ledger/routes.js'
 import { calendarDay } from '../validation.js'
 import { closeSettlement, getSettlement, setExit, waive, withdrawExit, writeOff } from './service.js'
 
@@ -45,21 +45,27 @@ export const exitRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params,
+        querystring: z.object({ cursor: cursor.optional() }),
         response: {
           200: z.object({
             status,
             balance: z.int().describe('In Rappen; positiv: bekommt Geld'),
             transfers: z.array(transfer),
-            entries: z.array(entry),
+            entries: z.array(entry).describe('Neueste zuerst; alles andere gilt für die ganze Abrechnung'),
+            nextCursor: z.string().nullable(),
             members: z.array(z.object({ id: z.uuid(), name: z.string() })).describe('Alle, die darin vorkommen'),
           }),
         },
       },
     },
-    async (req) =>
-      withHousehold(deps, { ...req.household, allow: 'any' }, (tx, me, myStatus) =>
-        getSettlement(tx, me, myStatus, req.params.mid, deps.now()),
-      ),
+    async (req) => {
+      const { next, ...settlement } = await withHousehold(
+        deps,
+        { ...req.household, allow: 'any', snapshot: true },
+        (tx, me, myStatus) => getSettlement(tx, me, myStatus, req.params.mid, req.query.cursor, deps.now()),
+      )
+      return { ...settlement, nextCursor: formatCursor(next) }
+    },
   )
 
   app.post('/members/:mid/write-off', { schema: { params, body: settling, response: booked } }, async (req, reply) => {

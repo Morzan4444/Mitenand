@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { entries, entryHistory, memberships } from '../src/db/schema.js'
-import { withHouseholdAsSystem } from '../src/households/access.js'
-import { createExpense } from '../src/ledger/service.js'
 import { createHousehold, createTestApp, whileLocked } from './helpers.js'
 
 // Every test holds the household lock until the requests wait for it in a known order.
@@ -99,12 +97,11 @@ test('Währung ändern und erste Buchung: nur in dieser Reihenfolge möglich', a
   expect((await second.race(b.book, b.change)).map(code)).toEqual([[201, undefined], [409, 'CURRENCY_FIXED']])
 })
 
-test('dieselbe Buchung des Systems, gleichzeitig angelegt, zählt einmal', async () => {
+test('dieselbe Ausgabe, mehrmals gleichzeitig gesendet, zählt einmal', async () => {
   const wg = await setUp()
   const input = wg.expense()
-  const book = () => withHouseholdAsSystem(t, wg.householdId, (tx) => createExpense(tx, input, null, t.now()))
-  const results = await whileLocked(t.db, wg.householdId, [book, book, book])
-  expect(results.map((result) => result.created).sort()).toEqual([false, false, true])
+  const book = () => wg.call('POST', '/expenses', input)
+  expect((await wg.race(book, book, book)).map(code)).toEqual([[201, undefined], [200, undefined], [200, undefined]])
   expect(await t.db.$count(entries, eq(entries.householdId, wg.householdId))).toBe(1)
   expect(await wg.balances()).toMatchObject({ Anna: 100, Ben: -100 })
 })

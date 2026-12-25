@@ -86,12 +86,12 @@ const balances = z.object({
   suggestions: z.array(transfer),
 })
 
-const cursor = z
+export const cursor = z
   .string()
   .transform((text) => text.split('_'))
   .pipe(z.tuple([calendarDay, id]))
   .transform(([date, entryId]): Cursor => ({ date, id: entryId }))
-const formatCursor = (next: Cursor | null) => next && `${next.date}_${next.id}`
+export const formatCursor = (next: Cursor | null) => next && `${next.date}_${next.id}`
 
 const ofHousehold = z.object({ hid: z.uuid() })
 const ofEntry = ofHousehold.extend({ id })
@@ -130,7 +130,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const result = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        createExpense(tx, req.body, me.id, deps.now()),
+        createExpense(tx, req.body, me.id, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
     },

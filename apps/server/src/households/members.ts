@@ -5,7 +5,7 @@ import { AppError, notFound } from '../errors.js'
 import { listExpensesOutside } from '../ledger/service.js'
 import { currentHousehold, lockHousehold, type Membership } from './access.js'
 import { todayIn } from './dates.js'
-import { assertAdminRemains, listMembers, type Changes } from './service.js'
+import { assertAdminRemains, listMembers, revokeOpenInvites, type Changes } from './service.js'
 
 // Everything here runs inside of withHousehold.
 
@@ -15,11 +15,14 @@ export async function findMember(tx: Tx, membershipId: string): Promise<Membersh
   return member
 }
 
-/** The only way to change a role or the dates of a membership. */
+/**
+ * The only way to change a role or the dates of a membership. Admins know the links of all open
+ * invitations, so these end when one of them leaves or is no admin any more.
+ */
 export async function updateMember(
   tx: Tx,
   membershipId: string,
-  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn'>>,
+  changes: Changes<Pick<Membership, 'role' | 'joinedOn' | 'leftOn' | 'exitSetBy'>>,
   now: Date,
 ) {
   const household = await lockHousehold(tx, currentHousehold)
@@ -29,6 +32,9 @@ export async function updateMember(
     await assertDates(tx, target, changes.joinedOn ?? target.joinedOn, leftOn)
   }
   await tx.update(memberships).set(changes).where(isMember(target.id))
+  if (target.role === 'admin' && (changes.role === 'member' || changes.leftOn)) {
+    await revokeOpenInvites(tx, household.id, now)
+  }
   assertAdminRemains(await listMemberships(tx), todayIn(household.timezone, now))
   return getMember(tx, household.id, target.id, now)
 }

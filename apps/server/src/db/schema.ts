@@ -97,6 +97,8 @@ export const memberships = pgTable('memberships', {
   role: text('role', { enum: ['admin', 'member'] }).notNull(),
   joinedOn: date('joined_on').notNull(),
   leftOn: date('left_on'),
+  /** The user who entered the exit. */
+  exitSetBy: uuid('exit_set_by'),
   closedAt: instant('closed_at'),
 })
 
@@ -104,6 +106,7 @@ export const invites = pgTable('invites', {
   id: uuid('id').primaryKey().defaultRandom(),
   householdId: uuid('household_id').notNull(),
   code: text('code').notNull(),
+  createdAt: instant('created_at').notNull().defaultNow(),
   expiresAt: instant('expires_at').notNull(),
   revokedAt: instant('revoked_at'),
 })
@@ -176,7 +179,7 @@ export const recurringExpenses = pgTable(
     endOn: date('end_on'),
     lastBookedOn: date('last_booked_on'),
     missedOn: date('missed_on').array().notNull().default([]),
-    pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID'] }),
+    pausedReason: text('paused_reason', { enum: ['PAYER_LEFT', 'SPLIT_INVALID', 'ENTRY_LIMIT'] }),
     createdBy: uuid('created_by').notNull(),
   },
   (t) => [primaryKey({ columns: [t.householdId, t.id] })],
