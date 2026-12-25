@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { call, client } from './client'
 import type { Json } from './queries'
 
@@ -24,3 +24,31 @@ export const tasksQuery = (hid: string) =>
       return tasks
     },
   })
+
+/** The done tasks, the latest first, in pages. The key lies below the one of the open tasks, so both are loaded again together. */
+export const doneTasksQuery = (hid: string) =>
+  infiniteQueryOptions({
+    queryKey: [...tasksQuery(hid).queryKey, 'done'],
+    queryFn: ({ pageParam: cursor }) => loadDoneTasks(hid, cursor),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: ({ nextCursor }) => nextCursor ?? undefined,
+    // A task that moved between two pages while they were loaded must not appear twice.
+    select: ({ pages }) => [...new Map(pages.flatMap(({ tasks }) => tasks).map((task) => [task.id, task])).values()],
+  })
+
+const loadDoneTasks = (hid: string, cursor?: string) =>
+  call(
+    client.GET('/api/v1/households/{hid}/tasks/done', { params: { path: { hid }, query: { ...(cursor && { cursor }) } } }),
+  )
+
+/** The task as it is stored now, open or done; undefined if it was deleted. */
+export async function loadTask(hid: string, id: string): Promise<Task | undefined> {
+  const { tasks } = await call(client.GET('/api/v1/households/{hid}/tasks', { params: { path: { hid } } }))
+  let found = tasks.find((task) => task.id === id)
+  for (let cursor: string | null | undefined; !found && cursor !== null; ) {
+    const page = await loadDoneTasks(hid, cursor)
+    found = page.tasks.find((task) => task.id === id)
+    cursor = page.nextCursor
+  }
+  return found
+}

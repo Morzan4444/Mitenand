@@ -69,7 +69,8 @@
 }
 
 input:not([type='radio'], [type='checkbox']),
-select {
+select,
+textarea {
   width: 100%;
   min-width: 0;
   min-height: var(--touch);
@@ -77,6 +78,12 @@ select {
   border: 1.5px solid var(--control);
   border-radius: var(--radius);
   background: var(--paper);
+}
+
+textarea {
+  field-sizing: content;
+  min-height: 6rem;
+  resize: vertical;
 }
 
 input[aria-invalid] {
@@ -770,6 +777,76 @@ td {
   flex: 1;
   min-width: 0;
   padding: var(--space-4);
+}
+
+/* Tasks: rows of the same kind, with more to them */
+
+.task {
+  flex-wrap: wrap;
+}
+
+.task-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  color: var(--ink-soft);
+  font-size: var(--text-s);
+}
+
+.task-facts .overdue {
+  color: var(--brick);
+  font-weight: 600;
+}
+
+/* Buttons stay next to the title, whatever its length, unless too little of it would be left. */
+.task > .check {
+  flex: 1 1 10rem;
+  padding-right: var(--space-3);
+}
+
+/* A word needs more room than an icon. */
+.task > button.button {
+  width: auto;
+  margin-left: auto;
+}
+
+.task > details {
+  flex: 1 0 100%;
+  min-width: 0;
+  /* Below the title: beside the checkbox and its gap. */
+  padding: 0 var(--space-4) var(--space-3) calc(var(--space-4) + 1.5rem + var(--space-3));
+}
+
+.task > .notice {
+  flex: 1 0 100%;
+  border-radius: 0;
+}
+
+summary {
+  align-content: center;
+  min-height: 2.75rem;
+  color: var(--shutter);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+summary > h2 {
+  display: inline;
+  color: var(--ink);
+}
+
+/* As high as the heading alone, so that it lines up with the one next to it. */
+.done-tasks > summary {
+  margin-top: calc((1.1 * var(--text-l) - 2.75rem) / 2);
+}
+
+.done-tasks[open] > summary {
+  margin-bottom: var(--space-4);
+}
+
+.note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* A name plate of its own, without a list around it */

@@ -8,6 +8,7 @@ import { t } from '../../i18n/de'
 import { OwnBalance } from '../money/OwnBalance'
 import { ownBalance, People } from '../money/people'
 import { PausedTemplates } from '../recurring/PausedTemplates'
+import { DueTasks } from './DueTasks'
 import { Facade } from './Facade'
 import { useHousehold } from './HouseholdLayout'
 import { NextSteps } from './NextSteps'
@@ -46,6 +47,7 @@ export function HomePage() {
                 {residents.length === 1 && mayInvite && <p>{t('home.alone')}</p>}
               </div>
               <div className="home-next">
+                <DueTasks household={household} />
                 <OpenShopping hid={household.id} />
                 <Loaded query={recurring}>
                   {(templates) => (

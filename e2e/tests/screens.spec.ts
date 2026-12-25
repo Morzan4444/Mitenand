@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext } from '@playwright/test'
+import { day, flat } from '../support/money.ts'
 import { check } from '../support/screens.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
 
@@ -157,3 +158,80 @@ async function putOnList(context: BrowserContext, hid: string, items: string[][]
     if (checked) await api(context, 'PATCH', `/households/${hid}/shopping/${id}`, { checked: true })
   }
 }
+
+test('Aufgaben', async ({ page, newPerson }) => {
+  test.slow()
+  const { hid, url, anna, ben, caro, moveOut } = await flat(page, newPerson)
+  const context = page.context()
+  const add = async (content: object, done = false) => {
+    const id = randomUUID()
+    await api(context, 'POST', `/households/${hid}/tasks`, { id, ...content })
+    if (done) await api(context, 'PUT', `/households/${hid}/tasks/${id}/done`, { done })
+    return id
+  }
+  await page.goto(url('/lists/tasks'))
+  await expect(page.getByText('Nichts zu tun')).toBeVisible()
+  await check(page, 'tasks-empty')
+  await page.getByRole('link', { name: 'Neue Aufgabe' }).click()
+  await expect(page.getByRole('heading', { name: 'Neue Aufgabe' })).toBeVisible()
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByText('Bitte ausfüllen.')).toBeVisible()
+  await check(page, 'task-new-invalid')
+
+  const long = 'Den Keller aufräumen, das alte Sofa zum Entsorgungshof bringen und nachfragen, ob jemand die Velos noch braucht'
+  const glass = await add({ title: 'Altglas wegbringen', assigneeId: anna.id, dueOn: day(-3) })
+  await add({ title: 'Velo flicken', assigneeId: caro.id, dueOn: day(1), note: 'Flickzeug liegt im Keller' })
+  await add({ title: long, assigneeId: ben.id, dueOn: day(0), note: `${long}.\n\n${'Donaudampfschifffahrtsgesellschaftskapitänsmütze'.repeat(4)}\n\n- Sofa\n- Velos\n- Farbe` })
+  await add({ title: 'Glühbirne im Bad ersetzen' })
+  await add({ title: 'Kühlschrank abtauen', dueOn: day(5) })
+  await add({ title: 'Abfall', assigneeId: ben.id }, true)
+  await add({ title: long, note: 'Mit dem Auto von Bens Eltern' }, true)
+  await page.goto(url(`/members/${caro.id}/exit`))
+  await expect(page.getByText('1 offene Aufgabe')).toBeVisible()
+  await check(page, 'exit-tasks')
+  await moveOut(caro)
+  await page.goto(url('/lists/tasks'))
+  await page.getByText('Notiz', { exact: true }).nth(0).click()
+  await page.getByText('Notiz', { exact: true }).nth(1).click()
+  await page.getByText('Erledigt', { exact: true }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(7)
+  await check(page, 'tasks')
+  await page.setViewportSize({ ...page.viewportSize()!, width: 320 })
+  await page.getByRole('button', { name: 'Löschen Abfall' }).click()
+  await check(page, 'tasks-320')
+  await page.setViewportSize({ ...page.viewportSize()!, width: test.info().project.name === 'phone' ? 390 : 1280 })
+  await page.route('**/tasks/*/done', (route) => route.abort())
+  await page.getByRole('checkbox', { name: 'Altglas wegbringen' }).click()
+  await expect(page.getByRole('alert')).toContainText('Keine Verbindung')
+  await check(page, 'tasks-failed')
+
+  await page.getByRole('link', { name: 'Altglas wegbringen bearbeiten' }).click()
+  await expect(page.getByRole('heading', { name: 'Aufgabe bearbeiten' })).toBeVisible()
+  await check(page, 'task-edit')
+  await page.getByLabel('Was ist zu tun?').fill('Altglas und Büchsen wegbringen')
+  await api(ben.context, 'PUT', `/households/${hid}/tasks/${glass}`, {
+    version: 1,
+    title: 'Altglas zum Bahnhof bringen',
+    note: 'Bis 20 Uhr',
+    assigneeId: ben.id,
+    dueOn: day(0),
+  })
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByRole('heading', { name: 'Neue Fassung' })).toBeVisible()
+  await check(page, 'task-conflict')
+  await api(context, 'DELETE', `/households/${hid}/tasks/${glass}`)
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByRole('alert')).toContainText('inzwischen jemand gelöscht')
+  await check(page, 'task-deleted')
+  await page.goto(url(`/lists/tasks/${glass}`))
+  await expect(page.getByText('Diese Aufgabe ist erledigt oder gelöscht.')).toBeVisible()
+  await check(page, 'task-not-open')
+
+  for (let i = 1; i <= 40; i++) await add({ title: `Aufgabe ${i}`, assigneeId: i % 3 ? null : ben.id, dueOn: day(i - 6) })
+  await page.goto(url())
+  await expect(page.getByRole('list', { name: 'Fällige Aufgaben' }).getByRole('listitem')).toHaveCount(5)
+  await check(page, 'home-tasks')
+  await page.goto(url('/lists/tasks'))
+  await expect(page.getByRole('checkbox')).toHaveCount(44)
+  await check(page, 'tasks-many')
+})

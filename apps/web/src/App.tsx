@@ -20,8 +20,11 @@ import { ExitPage } from './features/exit/ExitPage'
 import { SettlementEntryPage } from './features/exit/SettlementEntryPage'
 import { SettlementPage } from './features/exit/SettlementPage'
 import { WaivePage, WriteOffPage } from './features/exit/SettlePages'
+import { EditTaskPage } from './features/lists/EditTaskPage'
 import { ListsLayout } from './features/lists/ListsLayout'
+import { NewTaskPage } from './features/lists/NewTaskPage'
 import { ShoppingPage } from './features/lists/ShoppingPage'
+import { TasksPage } from './features/lists/TasksPage'
 import { DeletedPage } from './features/money/DeletedPage'
 import { EditEntryPage } from './features/money/EditEntryPage'
 import { EntryPage } from './features/money/EntryPage'
@@ -73,6 +76,9 @@ export function App() {
           <Route path="lists" element={<ListsLayout />}>
             <Route index element={<Navigate to="shopping" replace />} />
             <Route path="shopping" element={<ShoppingPage />} />
+            <Route path="tasks" element={<TasksPage />} />
+            <Route path="tasks/new" element={<NewTaskPage />} />
+            <Route path="tasks/:tid" element={<EditTaskPage />} />
           </Route>
           <Route path="members/:mid/exit" element={<ExitPage />} />
           <Route path="members/:mid/settlement" element={<SettlementPage />} />

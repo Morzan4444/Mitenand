@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
+import { tasksQuery } from '../../api/lists'
 import { exitKeys, type Entry } from '../../api/money'
 import { householdsQuery, membersQuery, type Household, type Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
@@ -95,6 +96,7 @@ function ExitForm({ household, members, member, isMe }: Props) {
     <>
       <p>{isMe ? t('exit.explain.you') : t('exit.explain.other', { name: member.name })}</p>
       {setBy && <p>{t(`exit.setByAdmin.${setBy}`)}</p>}
+      <OpenTasks hid={household.id} memberId={member.id} />
       <Form onSubmit={() => save.mutate()}>
         <TextField
           label={t('exit.leftOn')}
@@ -135,6 +137,24 @@ function ExitForm({ household, members, member, isMe }: Props) {
         <Link to={`${base}/members/${member.id}/settlement`}>{t('balances.settlement')}</Link>
       )}
     </>
+  )
+}
+
+/** How many open tasks this person leaves behind; nothing if there are none. */
+function OpenTasks({ hid, memberId }: { hid: string; memberId: string }) {
+  return (
+    <Loaded query={useQuery(tasksQuery(hid))}>
+      {(tasks) => {
+        const count = tasks.filter(({ assigneeId }) => assigneeId === memberId).length
+        if (count === 0) return null
+        return (
+          <p>
+            {count === 1 ? t('exit.tasks.one') : t('exit.tasks', { count: String(count) })}{' '}
+            <Link to={`/h/${hid}/lists/tasks`}>{t('tasks.toList')}</Link>
+          </p>
+        )
+      }}
+    </Loaded>
   )
 }
 

@@ -7,12 +7,14 @@ interface Props {
   label: string
   /** Replaces the label after the first press; the second press runs the action. */
   confirmLabel: string
+  /** What it is about, for screen readers, if there are several such buttons. */
+  about?: string
   disabled?: boolean
   onConfirm: () => void
 }
 
 /** For actions that cannot be undone. Leaving the button takes the first press back. */
-export function ConfirmButton({ label, confirmLabel, disabled, onConfirm }: Props) {
+export function ConfirmButton({ label, confirmLabel, about, disabled, onConfirm }: Props) {
   const [asking, setAsking] = useState(false)
   const [ready, setReady] = useState(false)
   useEffect(() => {
@@ -37,6 +39,7 @@ export function ConfirmButton({ label, confirmLabel, disabled, onConfirm }: Prop
       }}
     >
       <span aria-live="polite">{asking ? confirmLabel : label}</span>
+      {about && <span className="visually-hidden"> {about}</span>}
     </button>
   )
 }

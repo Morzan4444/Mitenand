@@ -1,0 +1,87 @@
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+import type { Task } from '../../api/lists'
+import type { Household, Member } from '../../api/queries'
+import { ConfirmButton } from '../../components/ConfirmButton'
+import { ErrorNotice } from '../../components/ErrorNotice'
+import { Loaded, Loading } from '../../components/Loading'
+import { Page } from '../../components/Page'
+import { t } from '../../i18n/de'
+import { useHousehold } from '../household/HouseholdLayout'
+import { TaskForm } from './TaskForm'
+import { deleteTask, useTaskWrite } from './taskWrites'
+import { useTasks } from './useTasks'
+
+export function EditTaskPage() {
+  const household = useHousehold()
+  const { tid = '' } = useParams()
+  const { tasks, members } = useTasks(household.id)
+  return (
+    <Page title={t('tasks.edit')} back={`/h/${household.id}/lists/tasks`}>
+      <Loaded query={members}>
+        {(list) => (
+          <Loaded query={tasks}>
+            {(open) => (
+              <EditTask
+                key={tid}
+                household={household}
+                members={list}
+                task={open.find(({ id }) => id === tid)}
+                isFetching={tasks.isFetching}
+              />
+            )}
+          </Loaded>
+        )}
+      </Loaded>
+    </Page>
+  )
+}
+
+interface Props {
+  household: Household
+  members: Member[]
+  /** Nothing if it is not among the open ones. */
+  task: Task | undefined
+  isFetching: boolean
+}
+
+function EditTask({ household, members, task, isFetching }: Props) {
+  const list = `/h/${household.id}/lists/tasks`
+  // If somebody finishes or deletes it while the form is open, the inputs stay.
+  const [last, setLast] = useState(task)
+  if (task && task !== last) setLast(task)
+  if (!last) {
+    // The list may be from before the task was created.
+    if (isFetching) return <Loading />
+    return (
+      <>
+        <p>{t('tasks.notOpen')}</p>
+        <Link to={list}>{t('tasks.toList')}</Link>
+      </>
+    )
+  }
+  return (
+    <>
+      <TaskForm household={household} members={members} task={last} />
+      <DeleteTask hid={household.id} id={last.id} list={list} />
+    </>
+  )
+}
+
+function DeleteTask({ hid, id, list }: { hid: string; id: string; list: string }) {
+  const navigate = useNavigate()
+  const remove = useTaskWrite(hid, id, () => deleteTask(hid, id), () => navigate(list, { replace: true }))
+  return (
+    <section className="aside stack">
+      <ErrorNotice error={remove.error} />
+      <div>
+        <ConfirmButton
+          label={t('common.delete')}
+          confirmLabel={t('common.deleteConfirm')}
+          disabled={remove.isPending}
+          onConfirm={() => remove.mutate()}
+        />
+      </div>
+    </section>
+  )
+}

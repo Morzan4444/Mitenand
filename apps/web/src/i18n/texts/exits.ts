@@ -11,6 +11,8 @@ export const exitsTexts = {
     'Eine andere Admin-Person hat deinen Auszug eingetragen. Als Admin kannst du ihn trotzdem ändern oder zurücknehmen.',
   'exit.setByAdmin.you':
     'Eine Admin-Person hat deinen Auszug eingetragen. Zurücknehmen oder verschieben können ihn nur Admins. Früher ausziehen kannst du selbst eintragen.',
+  'exit.tasks.one': 'Zugeteilt ist noch 1 offene Aufgabe. Sie bleibt nach dem Auszug stehen, bis jemand sie übernimmt.',
+  'exit.tasks': 'Zugeteilt sind noch {count} offene Aufgaben. Sie bleiben nach dem Auszug stehen, bis jemand sie übernimmt.',
   'exit.leftOn': 'Letzter Tag in der WG',
   'exit.leftOnHint': 'Ausgaben bis und mit diesem Tag können weiterhin geteilt werden.',
   'exit.leftOnHintMovedOut': 'War das Datum falsch? Mit einem Tag ab heute gilt die Person wieder als hier wohnhaft.',
