@@ -68,6 +68,7 @@ export async function requireUser(req: FastifyRequest): Promise<User> {
 
   const { expiresAt, ...user } = found
   req.server.rememberAccount(credentials.tokenHash, user.id)
+  await req.takeSlot(user.id)
   // Once a day is enough and saves a write per request.
   if (expiresAt.getTime() - time.getTime() < LIFETIME - DAY) {
     await db

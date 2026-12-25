@@ -34,7 +34,8 @@ export const receiptRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req, reply) => {
       const target = { id: req.query.id, entryId: req.params.id }
       try {
-        const result = await addReceipt(deps, req.household, target, (path) => receiveFile(reply, path))
+        const receive = (path: string) => receiveFile(reply, path)
+        const result = await addReceipt(deps, req.household, target, receive, req.outsideOfSlot)
         return reply.status(result.created ? 201 : 200).send(result.receipt)
       } catch (error) {
         // Server errors are logged by the error handler.

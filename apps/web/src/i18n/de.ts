@@ -562,6 +562,7 @@ const de = {
   'error.NOT_ALLOWED': 'Löschen können ein Foto nur Admins und wer es hochgeladen hat.',
   'error.NOT_AN_EXPENSE': 'Fotos gibt es nur bei Ausgaben.',
   'error.TOO_MANY_RECEIPTS': 'Mehr als 10 Fotos pro Ausgabe gehen nicht.',
+  'error.SERVER_BUSY': 'Der Server ist gerade ausgelastet. Versuche es gleich nochmals.',
   'error.SERVER_STORAGE_FULL': 'Auf diesem Server ist kein Platz mehr für Fotos.',
   'error.FILE_MISSING': 'Das Foto ist nicht angekommen. Versuche es nochmals.',
   'error.UNSUPPORTED_IMAGE': 'Das lässt sich nicht als Foto lesen. Möglich sind JPEG, PNG oder WebP.',

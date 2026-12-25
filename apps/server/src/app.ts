@@ -15,6 +15,7 @@ import { registerOpenApi } from './openapi.js'
 import { accountRoutes } from './operations/account.js'
 import { operatorRoutes } from './operations/operator.js'
 import { registerRequestLimit } from './operations/request-limit.js'
+import { registerSlots } from './operations/slots.js'
 
 export interface AppDeps {
   config: Config
@@ -70,6 +71,7 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
   await app.register(cookie)
   registerSessionCookie(app)
   registerRequestLimit(app)
+  registerSlots(app)
   await app.register(authRoutes, { prefix: '/api/v1' })
   await app.register(accountRoutes, { prefix: '/api/v1' })
   await app.register(operatorRoutes, { prefix: '/api/v1' })

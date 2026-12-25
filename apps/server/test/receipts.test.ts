@@ -314,7 +314,8 @@ describe('Hochladen', () => {
         `select from pg_locks where relation = 'receipts'::regclass and not granted
          and database = (select oid from pg_database where datname = current_database())`,
       )
-      expect(rows).toHaveLength(10)
+      // The others wait until these are done, see operations/slots.ts.
+      expect(rows).toHaveLength(3)
     })
     for (const { req } of uploads) req.destroy()
     await vi.waitFor(async () => {
@@ -324,6 +325,20 @@ describe('Hochladen', () => {
     await other.query('rollback')
     await vi.waitFor(() => wg.uploaded(entryId))
     await vi.waitFor(async () => expect(await wg.files()).toHaveLength(1))
+  })
+
+  test('stockende Uploads halten die übrigen Anfragen der Person nicht auf', async () => {
+    const wg = await setUp()
+    const entryId = await wg.addExpense()
+    const uploads = await Promise.all(Array.from({ length: 5 }, () => openUpload(wg, entryId)))
+    for (const { req } of uploads) req.write(PART_START + 'x')
+    // All of them have begun, which takes a place for a moment.
+    await vi.waitFor(async () => expect(await wg.files()).toHaveLength(5))
+    const { headers } = wg.members.Anna
+    const loaded = await Promise.all(Array.from({ length: 8 }, () => t.app.inject({ url: wg.base, headers })))
+    expect(loaded.map((res) => res.statusCode)).toEqual(Array(8).fill(200))
+    for (const { req } of uploads) req.destroy()
+    await vi.waitFor(() => expectNothingStored(wg))
   })
 
   test('stockende Uploads enden nach der Frist und geben Platz und Datei frei', async () => {

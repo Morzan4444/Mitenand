@@ -6,8 +6,12 @@ import { LOCKS } from './locks.js'
 
 const MIGRATIONS_DIR = join(import.meta.dirname, 'migrations')
 
-export function createDb(url: string) {
-  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000 })
+/** In milliseconds, for connections that answer requests: somebody is waiting, and others need them too. */
+export const REQUEST_TIMEOUTS = { lock_timeout: 5000, statement_timeout: 15_000 }
+
+/** Without `timeouts`, jobs and migrations may take as long as they need. */
+export function createDb(url: string, timeouts?: typeof REQUEST_TIMEOUTS) {
+  const pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 5000, ...timeouts })
   // Without a listener, a dropped idle connection would crash the process.
   pool.on('error', (error) => console.error('Idle database connection failed:', error.message))
   return drizzle({ client: pool })
