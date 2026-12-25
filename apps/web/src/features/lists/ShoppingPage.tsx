@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ConfirmButton } from '../../components/ConfirmButton'
-import { ErrorNotice } from '../../components/ErrorNotice'
+import { ApiError } from '../../api/client'
 import { TextField } from '../../components/Field'
 import { Form } from '../../components/Form'
 import { Icon } from '../../components/Icon'
 import { Loaded } from '../../components/Loading'
 import { Page } from '../../components/Page'
-import { t } from '../../i18n/de'
+import { errorText, t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import type { FromShopping } from '../money/NewExpensePage'
-import { joinNames } from './names'
-import { useShopping, type ItemChanges, type ListItem } from './useShopping'
+import { useRepeatedTap } from './useRepeatedTap'
+import { useShopping, type Failed, type ItemChanges, type ListItem } from './useShopping'
 
 const NAME = { required: true, maxLength: 100, pattern: '.*\\S.*', autoComplete: 'off' }
 const QUANTITY = { maxLength: 40, autoComplete: 'off' }
@@ -35,6 +35,22 @@ export function ShoppingPage() {
     closed.current = undefined
   }, [editing])
 
+  // Somebody else has removed the item whose form is open.
+  const [vanished, setVanished] = useState<string>()
+  const isGone = editing !== undefined && query.data !== undefined && !items.some(({ id }) => id === editing.item.id)
+  useEffect(() => {
+    if (!isGone) return
+    setVanished(editing!.item.name)
+    setEditing(undefined)
+  }, [isGone])
+  const vanishedNotice = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (vanished) vanishedNotice.current?.focus({ preventScroll: true })
+  }, [vanished])
+
+  const title = () => document.querySelector('h1')?.focus({ preventScroll: true })
+  const openHeading = useRef<HTMLHeadingElement>(null)
+  const taps = useRepeatedTap()
   const open = items.filter(({ checkedAt }) => !checkedAt)
   const checked = items.filter(({ checkedAt }) => checkedAt)
   const rows = (list: ListItem[]) =>
@@ -57,8 +73,14 @@ export function ShoppingPage() {
         ) : (
           <ItemRow
             item={item}
-            onCheck={(checked) => change(item.id, { checked })}
-            onEdit={() => setEditing({ item, name: item.name, quantity: item.quantity ?? '' })}
+            onCheck={(checked) => {
+              taps.remember()
+              change(item.id, { checked })
+            }}
+            onEdit={() => {
+              setVanished(undefined)
+              setEditing({ item, name: item.name, quantity: item.quantity ?? '' })
+            }}
           />
         )}
       </li>
@@ -69,21 +91,31 @@ export function ShoppingPage() {
       <Loaded query={query}>
         {() => (
           <>
-            <AddForm onAdd={add} />
-            <ErrorNotice
-              error={failed?.error}
-              texts={{ NOT_FOUND: t('shopping.gone') }}
-              {...(failed?.names.length && { note: t('shopping.failed', { names: joinNames(failed.names) }) })}
-            />
+            <AddForm onAdd={add} refused={failed?.reasons.flatMap(({ names }) => names) ?? []} />
+            {(failed || vanished) && (
+              <div className="messages">
+                {failed && <FailedNotice failed={failed} onDone={title} />}
+                {vanished && (
+                  <VanishedNotice
+                    ref={vanishedNotice}
+                    name={vanished}
+                    onClose={() => {
+                      setVanished(undefined)
+                      title()
+                    }}
+                  />
+                )}
+              </div>
+            )}
             {items.length === 0 ? (
               <div className="empty">
                 <h2>{t('shopping.empty.title')}</h2>
                 <p>{t('shopping.empty.lead')}</p>
               </div>
             ) : (
-              <div className="sections">
+              <div className="sections" {...taps.handlers}>
                 <section>
-                  <h2 id="open">{t('shopping.open')}</h2>
+                  <h2 id="open" ref={openHeading} tabIndex={-1}>{t('shopping.open')}</h2>
                   {open.length === 0 ? (
                     <p>{t('shopping.allChecked')}</p>
                   ) : (
@@ -109,7 +141,12 @@ export function ShoppingPage() {
                       <ConfirmButton
                         label={t('shopping.removeChecked')}
                         confirmLabel={t('shopping.removeConfirm')}
-                        onConfirm={() => remove(checked.map(({ id }) => id))}
+                        onConfirm={() => {
+                          remove(checked.map(({ id }) => id))
+                          // The button leaves together with the items.
+                          if (open.length > 0) openHeading.current?.focus()
+                          else title()
+                        }}
                       />
                     </div>
                   </section>
@@ -123,15 +160,80 @@ export function ShoppingPage() {
   )
 }
 
+/** Says what did not get through. Stays in view, because the item may be far down in the list. */
+function FailedNotice({ failed: { reasons, retry, dismiss }, onDone }: { failed: Failed; onDone: () => void }) {
+  const textOf = (error: Error | null) => {
+    const code = error instanceof ApiError ? error.code : 'UNKNOWN'
+    return code === 'NOT_FOUND' ? t('shopping.gone') : errorText(code)
+  }
+  const button = (label: string, action: () => void) => (
+    <button
+      type="button"
+      className="button"
+      onClick={() => {
+        action()
+        // The button is gone afterwards.
+        onDone()
+      }}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <div role="alert" className="notice error">
+      {reasons.map(({ error, names }, index) => (
+        <div key={index}>
+          <p>{textOf(error)}</p>
+          {/* All of them: what could not be added is written nowhere else. */}
+          {names.length > 0 && <p>{t('shopping.failed', { names: names.join(', ') })}</p>}
+        </div>
+      ))}
+      <div className="actions">
+        {retry && button(t('common.retry'), retry)}
+        {button(t(retry ? 'shopping.dismiss' : 'common.close'), dismiss)}
+      </div>
+    </div>
+  )
+}
+
+interface VanishedProps {
+  ref: RefObject<HTMLDivElement | null>
+  name: string
+  onClose: () => void
+}
+
+/** Takes the focus, because it was in the form that is no longer there. */
+function VanishedNotice({ ref, name, onClose }: VanishedProps) {
+  return (
+    <div ref={ref} tabIndex={-1} className="notice">
+      <p>{t('shopping.vanished', { name })}</p>
+      <button type="button" className="button" onClick={onClose}>
+        {t('common.close')}
+      </button>
+    </div>
+  )
+}
+
+/** The second click of a double click comes when the fields are already empty again. */
+const DOUBLE_CLICK_MS = 500
+
+interface AddFormProps {
+  onAdd: (name: string, quantity: string) => void
+  /** Names that could not be added; they are not confirmed. */
+  refused: string[]
+}
+
 /** Ready for the next item at once, without waiting for the server. */
-function AddForm({ onAdd }: { onAdd: (name: string, quantity: string) => void }) {
+function AddForm({ onAdd, refused }: AddFormProps) {
   const [name, setName] = useState('')
   const [quantity, setQuantity] = useState('')
+  const [added, setAdded] = useState<{ name: string; at: number }>()
   const first = useRef<HTMLInputElement>(null)
   return (
     <Form
       onSubmit={() => {
         onAdd(name, quantity)
+        setAdded({ name: name.trim(), at: Date.now() })
         setName('')
         setQuantity('')
         first.current?.focus()
@@ -151,9 +253,23 @@ function AddForm({ onAdd }: { onAdd: (name: string, quantity: string) => void })
           onChange={(event) => setQuantity(event.target.value)}
           {...QUANTITY}
         />
-        <button type="submit" className="button primary" aria-label={t('shopping.add')}>
+        <button
+          type="submit"
+          className="button primary"
+          aria-label={t('shopping.add')}
+          onClick={(event) => {
+            if (name === '' && added && Date.now() - added.at < DOUBLE_CLICK_MS) event.preventDefault()
+          }}
+        >
           <Icon name="add" />
         </button>
+        {/* The new item may be out of view, at the end of a long list. */}
+        <p role="status">
+          {added && !refused.includes(added.name) && (
+            // A new element for each, so that the same name is read out twice as well.
+            <span key={added.at}>{t('shopping.added', { name: added.name })}</span>
+          )}
+        </p>
       </div>
     </Form>
   )

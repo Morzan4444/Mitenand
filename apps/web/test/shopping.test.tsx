@@ -139,9 +139,87 @@ describe('Ändern', () => {
     await waitFor(() => expect(sent).toHaveLength(2))
     await act(async () => sent[1]!.answer({ status: 404, code: 'NOT_FOUND' }))
     await waitFor(() => expect(names()).toEqual(['Milch', 'Brot', '(Eier)']))
-    expect(shopping().failed).toMatchObject({ error: { code: 'LIST_FULL' }, names: ['Tee'] })
+    expect(shopping().failed!.reasons).toMatchObject([{ error: { code: 'LIST_FULL' }, names: ['Tee'] }])
+  })
+
+  /** Refuses everything that is sent from here on. */
+  const refuse = async (first: number, count: number, status = 409, code = 'LIST_FULL') => {
+    for (let i = first; i < first + count; i++) {
+      await waitFor(() => expect(sent).toHaveLength(i + 1))
+      await act(async () => sent[i]!.answer({ status, code }))
+    }
+  }
+  const failedNames = (shopping: () => ReturnType<typeof useShopping>) =>
+    shopping().failed?.reasons.flatMap(({ names }) => names)
+
+  test('was sich nicht hinzufügen liess, bleibt gemeldet, bis es ankommt; nochmals senden behält die ids', async () => {
+    const { shopping, names } = await open()
+    act(() => shopping().add('Tee', '2'))
+    await refuse(0, 1)
+    act(() => shopping().add('Reis', ''))
+    await refuse(1, 1)
+    await waitFor(() => expect(failedNames(shopping)).toEqual(['Tee', 'Reis']))
+    act(() => shopping().change('Milch', { checked: true }))
+    await waitFor(() => expect(sent).toHaveLength(3))
+    await act(async () => sent[2]!.answer({ data: milk }))
+    expect(failedNames(shopping)).toEqual(['Tee', 'Reis'])
+
+    act(() => shopping().failed!.retry!())
+    await waitFor(() => expect(shopping().failed).toBeUndefined())
+    expect(names()).toEqual(['Milch', 'Brot', 'Tee', 'Reis', '(Eier)'])
+    await waitFor(() => expect(sent).toHaveLength(4))
+    expect(sent[3]!.body).toEqual(sent[0]!.body)
+    await act(async () => sent[3]!.answer({ data: { item: item((sent[0]!.body as { id: string }).id, 4, { name: 'Tee' }) } }))
+    await refuse(4, 1)
+    expect(sent[4]!.body).toEqual(sent[1]!.body)
+    await waitFor(() => expect(failedNames(shopping)).toEqual(['Reis']))
+    act(() => shopping().failed!.dismiss())
+    await waitFor(() => expect(shopping().failed).toBeUndefined())
+  })
+
+  test('verschiedene Gründe stehen je bei ihren Namen; andere Fehler vergisst die nächste Änderung', async () => {
+    const { shopping } = await open()
+    act(() => shopping().add('Tee', ''))
+    await refuse(0, 1)
+    act(() => shopping().change('Brot', { checked: true }))
+    await refuse(1, 1, 500, 'INTERNAL_ERROR')
+    await waitFor(() => expect(shopping().failed!.reasons).toMatchObject([
+      { error: { code: 'LIST_FULL' }, names: ['Tee'] },
+      { error: { code: 'INTERNAL_ERROR' }, names: ['Brot'] },
+    ]))
     act(() => shopping().remove(['Eier']))
-    await waitFor(() => expect(names()).toEqual(['Milch', 'Brot']))
+    await waitFor(() => expect(failedNames(shopping)).toEqual(['Tee']))
+    act(() => shopping().failed!.dismiss())
+    await refuse(2, 1, 500, 'INTERNAL_ERROR')
+    await waitFor(() => expect(failedNames(shopping)).toEqual(['Eier']))
+    expect(shopping().failed!.retry).toBeUndefined()
+  })
+
+  test.each([
+    ['Ändern', (s: ReturnType<typeof useShopping>) => s.change('Milch', { checked: true, quantity: '2 l' }),
+      [{ ...milk, quantity: '2 l', checkedAt: at(30) }, bread, eggs]],
+    ['Entfernen', (s: ReturnType<typeof useShopping>) => s.remove(['Milch', 'Eier']), [bread]],
+  ])('ging beim %s nur die Antwort verloren, meldet die Liste nichts', async (_, act_, after) => {
+    const { shopping } = await open()
+    act(() => act_(shopping()))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    stored = after
+    await act(async () => sent[0]!.answer({ status: 502 }))
+    await waitFor(() => expect(shopping().failed).toBeDefined())
+    await waitFor(() => expect(shopping().failed).toBeUndefined())
+  })
+
+  test('was doch angekommen ist, wird auch dann nicht mehr gemeldet, wenn es später jemand entfernt', async () => {
+    const { queryClient, shopping, names } = await open()
+    act(() => shopping().add('Tee', ''))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    stored = [...stored, item((sent[0]!.body as { id: string }).id, 4, { name: 'Tee' })]
+    await act(async () => sent[0]!.answer({ status: 502 }))
+    await waitFor(() => expect(shopping().failed).toBeDefined())
+    await waitFor(() => expect(shopping().failed).toBeUndefined())
+    stored = [milk]
+    await act(() => queryClient.refetchQueries(shoppingQuery('h')))
+    await waitFor(() => expect(names()).toEqual(['Milch']))
     expect(shopping().failed).toBeUndefined()
   })
 

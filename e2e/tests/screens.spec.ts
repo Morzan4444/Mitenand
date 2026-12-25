@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import type { BrowserContext } from '@playwright/test'
+import { RUN_DIR } from '../support/run.ts'
 import { check } from '../support/screens.ts'
 import { api, createHousehold, createInvite, db, expect, signUp, test } from '../support/test.ts'
 
@@ -136,6 +138,28 @@ test('Einkaufsliste', async ({ page, context }) => {
   await page.getByRole('checkbox', { name: 'Brot' }).click()
   await expect(page.getByRole('alert')).toContainText('Brot')
   await check(page, 'shopping-failed')
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  for (const name of ['Olivenöl', 'Gemüse für die Lasagne am Samstag', 'Kaffee']) {
+    await page.getByLabel('Was fehlt?').fill(name)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toContainText(name)
+  }
+  await check(page, 'shopping-not-added')
+  await page.unroute('**/shopping')
+  await page.getByRole('button', { name: 'Nochmals versuchen' }).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(10)
+  await page.getByLabel('Was fehlt?').fill('Salz')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Salz hinzugefügt')).toBeVisible()
+  await page.getByRole('button', { name: 'Salz bearbeiten' }).click()
+  await expect
+    .poll(() => db('select from shopping_items where household_id = $1 and name = $2', [hid, 'Salz']))
+    .toHaveLength(1)
+  const { items } = await api<{ items: { id: string; name: string }[] }>(context, 'GET', `/households/${hid}/shopping`)
+  const added = items.filter(({ name }) => ['Olivenöl', 'Gemüse für die Lasagne am Samstag', 'Kaffee', 'Salz'].includes(name))
+  await api(context, 'POST', `/households/${hid}/shopping/remove`, { ids: added.map(({ id }) => id) })
+  await expect(page.getByText('«Salz» steht nicht mehr auf der Liste.')).toBeVisible()
+  await check(page, 'shopping-vanished')
   await page.goto(`/h/${hid}`)
   await expect(page.getByText('4 Einträge offen')).toBeVisible()
   await check(page, 'home-shopping')
@@ -148,6 +172,13 @@ test('Einkaufsliste', async ({ page, context }) => {
   await page.goto(`/h/${hid}/lists/shopping`)
   await expect(page.getByRole('checkbox')).toHaveCount(60)
   await check(page, 'shopping-60')
+  await page.route('**/shopping/*', (route) => route.abort())
+  await page.getByRole('checkbox', { name: 'Vorrat 40' }).click()
+  await expect(page.getByRole('alert')).toContainText('Vorrat 40')
+  await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 })
+  // Only what is in view.
+  const file = `shopping-far-down-${test.info().project.name}.png`
+  await page.screenshot({ path: join(RUN_DIR, 'screens', file) })
 })
 
 async function putOnList(context: BrowserContext, hid: string, items: string[][], checked = false) {

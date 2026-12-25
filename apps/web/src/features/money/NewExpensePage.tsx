@@ -47,13 +47,14 @@ function ShoppingExpense({ ids, ...props }: Props & { ids: string[] }) {
   const { query, items, remove } = useShopping(props.household.id)
   return (
     <Loaded fullPage query={query}>
-      {() => <NewExpense {...props} shopping={{ items: items.filter(({ id }) => ids.includes(id)), remove }} />}
+      {() => <NewExpense {...props} shopping={{ checked: items.filter(({ id, checkedAt }) => checkedAt && ids.includes(id)), remove }} />}
     </Loaded>
   )
 }
 
 interface NewExpenseProps extends Props {
-  shopping?: { items: ListItem[]; remove: (ids: string[]) => void }
+  /** The items to pay for that are checked at present. */
+  shopping?: { checked: ListItem[]; remove: (ids: string[]) => void }
 }
 
 function NewExpense({ household, members, shopping }: NewExpenseProps) {
@@ -65,7 +66,7 @@ function NewExpense({ household, members, shopping }: NewExpenseProps) {
   const { queue } = usePhotoQueue()
   const money = `/h/${hid}/money`
   // As they were when the form was opened, like the description made from them.
-  const [bought] = useState(shopping?.items ?? [])
+  const [bought] = useState(shopping?.checked ?? [])
   const [takeOff, setTakeOff] = useState(true)
 
   const peopleOf = (draft: ExpenseDraft) => peopleFor(draft, members, todayIn(household.timezone)).people
@@ -79,7 +80,9 @@ function NewExpense({ household, members, shopping }: NewExpenseProps) {
       // They go on by themselves; the page of the expense shows how far they are.
       queue.send({ hid, entryId: id, title: description }, photos.photos)
       // Not awaited: the expense is saved, whatever becomes of this. The list tells if it failed.
-      if (takeOff) shopping?.remove(bought.map(({ id }) => id))
+      // Somebody who has unchecked an item since still needs it.
+      const taken = shopping?.checked.filter(({ id }) => bought.some((item) => item.id === id)) ?? []
+      if (takeOff) shopping?.remove(taken.map(({ id }) => id))
       const next = photos.photos.length === 0 ? money : `${money}/entries/${id}`
       return navigate(next, { replace: true, state: { saved: true } })
     },

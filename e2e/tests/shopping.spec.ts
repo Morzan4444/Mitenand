@@ -78,6 +78,7 @@ test('abhaken, entfernen, umbenennen', async ({ page }) => {
   await box(page, 'Milch').click()
   await page.getByRole('button', { name: 'Abgehakte entfernen' }).click()
   await page.getByRole('button', { name: 'Wirklich entfernen?' }).click()
+  await expect(page.getByRole('heading', { name: 'Offen' })).toBeFocused()
   await expect(page.getByRole('heading', { name: 'Im Korb' })).toHaveCount(0)
   await expect.poll(() => stored(page, hid)).toEqual(['Ruchbrot'])
   await page.reload()
@@ -227,4 +228,135 @@ test('wer auszieht, sieht keine Liste und hat keine Verbindung', async ({ page, 
   await expect(ben.page).toHaveURL(new RegExp(`/members/${ben.id}/settlement$`))
   await expect(ben.page.getByRole('link', { name: 'Listen' })).toHaveCount(0)
   expect(events).toEqual([])
+})
+
+test('ein Doppeltipp hakt nicht auch den nächsten Eintrag ab', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot', 'Eier', 'Tee', 'Reis'])
+  await openList(page, hid)
+  await expect(openItems(page)).toHaveCount(5)
+  /** Where the name of the first item in the list is; whatever is there after a change gets the next tap. */
+  const place = async (name: string) => {
+    const { x, y } = (await page.getByRole('list', { name }).getByRole('listitem').first().locator('.name').boundingBox())!
+    return { x: x + 5, y: y + 5 }
+  }
+  const { x, y } = await place('Offen')
+  await page.mouse.click(x, y)
+  await page.waitForTimeout(200)
+  await page.mouse.click(x, y)
+  await page.waitForTimeout(700)
+  await expect(openItems(page)).toHaveCount(4)
+
+  // The same directly on the box.
+  const box = (await openItems(page).first().boundingBox())!
+  await page.mouse.click(box.x + 5, box.y + 5)
+  await page.waitForTimeout(200)
+  await page.mouse.click(box.x + 5, box.y + 5)
+  await page.waitForTimeout(700)
+  await expect(openItems(page)).toHaveCount(3)
+
+  // Another row is meant.
+  await page.mouse.click(x, y)
+  await page.waitForTimeout(100)
+  await page.mouse.click(x, y + 50)
+  await expect(openItems(page)).toHaveCount(1)
+  await page.waitForTimeout(700)
+
+  const inBasket = await place('Im Korb')
+  await page.mouse.click(inBasket.x, inBasket.y)
+  await page.waitForTimeout(200)
+  await page.mouse.click(inBasket.x, inBasket.y)
+  await page.waitForTimeout(700)
+  await expect(basket(page)).toHaveCount(3)
+})
+
+test('was jemand während des Erfassens wieder auf offen stellt, bleibt auf der Liste', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot', 'Eier'], true)
+  await openList(page, hid)
+  const { items } = await api<{ items: { id: string; name: string }[] }>(page.context(), 'GET', `/households/${hid}/shopping`)
+  const uncheck = (name: string) =>
+    api(page.context(), 'PATCH', `/households/${hid}/shopping/${items.find((item) => item.name === name)!.id}`, { checked: false })
+  await page.getByRole('link', { name: 'Ausgabe erfassen' }).click()
+  await expect(page.getByLabel('Wofür?')).toHaveValue('Eier, Brot, Milch')
+  await uncheck('Eier')
+  await page.reload()
+  await expect(page.getByLabel('Wofür?')).toHaveValue('Brot, Milch')
+  // The list loaded after connecting must not be taken for the one after the change.
+  await page.waitForTimeout(1000)
+  const reloaded = page.waitForResponse((res) => res.request().method() === 'GET' && res.url().endsWith('/shopping'))
+  await uncheck('Milch')
+  await reloaded
+  await expect(page.getByLabel('Wofür?')).toHaveValue('Brot, Milch')
+  await page.getByLabel('Betrag').fill('3')
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByRole('link', { name: 'Brot, Milch' })).toBeVisible()
+  await expect.poll(() => stored(page, hid)).toEqual(['Milch', 'Eier'])
+})
+
+test('ohne Verbindung bleibt alles Erfasste gemeldet und lässt sich nochmals senden oder verwerfen', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  const isOffline = (on: boolean) =>
+    on
+      ? page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+      : page.unroute('**/shopping')
+  await isOffline(true)
+  for (const name of ['Milch', 'Brot']) {
+    await nameField(page).fill(name)
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toContainText(name)
+  }
+  await expect(page.getByRole('alert')).toContainText('Das ist nicht angekommen: Milch, Brot')
+  await expect(page.getByText('Brot hinzugefügt')).toHaveCount(0)
+  await isOffline(false)
+  await page.getByRole('button', { name: 'Nochmals versuchen' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect.poll(() => stored(page, hid)).toEqual(['Milch', 'Brot'])
+  await isOffline(true)
+  await nameField(page).fill('Tee')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Verwerfen' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Einkaufsliste' })).toBeFocused()
+})
+
+test('Hinzufügen wird bestätigt, auch weit weg vom Ende der Liste, und ein Doppelklick stört nicht', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  await nameField(page).fill('Milch')
+  await page.getByRole('button', { name: 'Hinzufügen' }).dblclick()
+  await expect(page.getByRole('status')).toHaveText('Milch hinzugefügt')
+  await expect(openItems(page)).toHaveCount(1)
+  await expect(page.getByText('Bitte ausfüllen.')).toHaveCount(0)
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Hinzufügen' }).click()
+  await expect(page.getByText('Bitte ausfüllen.')).toBeVisible()
+})
+
+test('wird das Abhaken weit unten abgelehnt, ist der Grund dort zu sehen', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, Array.from({ length: 40 }, (_, i) => `Vorrat ${i + 1}`))
+  await openList(page, hid)
+  await page.route('**/shopping/*', (route) => route.abort())
+  await box(page, 'Vorrat 38').click()
+  await expect(page.getByRole('alert')).toContainText('Vorrat 38')
+  await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 })
+  await expect(nameField(page)).not.toBeInViewport()
+})
+
+test('entfernt jemand den Eintrag, der gerade bearbeitet wird, sagt es die Seite', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot'])
+  await openList(page, hid)
+  await page.getByRole('button', { name: 'Milch bearbeiten' }).click()
+  await page.getByLabel('Name').fill('Hafermilch')
+  const { items } = await api<{ items: { id: string }[] }>(page.context(), 'GET', `/households/${hid}/shopping`)
+  await api(page.context(), 'POST', `/households/${hid}/shopping/remove`, { ids: [items[0]!.id] })
+  const notice = page.getByText('«Milch» steht nicht mehr auf der Liste.')
+  await expect(notice).toBeVisible()
+  await expect(page.locator(':focus')).toContainText('«Milch»')
+  await page.getByRole('button', { name: 'Schliessen' }).click()
+  await expect(notice).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Einkaufsliste' })).toBeFocused()
 })
