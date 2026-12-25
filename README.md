@@ -44,7 +44,7 @@ Die App läuft jetzt auf `http://127.0.0.1:3000` und ist nur vom Server selbst e
 
 Wer eine WG erstellt, ist deren Admin. Ein eigenes Betreiberkonto gibt es nicht: Die Adressen in `OPERATOR_EMAILS` registrieren sich wie alle anderen.
 
-Startet die App nicht, nennt `docker compose logs app db` den Grund, zum Beispiel eine fehlende Einstellung. Steht dort, dass `create-user.sh` nicht gelesen werden kann, hilft `chmod -R a+rX database`. Danach auf einem neuen Server mit `docker compose down --volumes` die halb eingerichtete Datenbank löschen und neu starten.
+Startet die App nicht, nennt `docker compose logs app db` den Grund, zum Beispiel eine fehlende Einstellung. Steht dort, dass `create-user.sh` nicht gelesen werden kann, hilft `chmod -R a+rX database`. Steht dort `role "wgapp" does not exist`, wurde der erste Start unterbrochen. In beiden Fällen ist die Datenbank nur halb eingerichtet: mit `docker compose down --volumes` löschen und neu starten. Das **löscht alle Daten**, also nur auf einem neuen Server, auf dem noch niemand die App benutzt hat.
 
 Fehlt in `.env` sowohl `APP_IMAGE` als auch `COMPOSE_FILE`, sucht Compose vergeblich ein Image namens `set-app_image-or-compose_file-in-env-file`.
 
@@ -81,7 +81,10 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `LIMIT_MEMBERS` | `15` | Aktive Mitglieder pro WG |
 | `LIMIT_HOUSEHOLDS_PER_USER` | `5` | WGs pro Konto |
 | `LIMIT_HOUSEHOLDS_TOTAL` | `500` | WGs auf dem ganzen Server |
-| `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten bis zum nächsten Tag. Unter 25 kann eine einzelne Person einen grossen Teil davon aufbrauchen. |
+| `LIMIT_HOUSEHOLD_CREATIONS_PER_DAY` | `5` | Neue WGs pro Konto innert 24 Stunden |
+| `LIMIT_ENTRIES_PER_HOUSEHOLD` | `20000` | Buchungen pro WG. Danach gibt es keine neuen Ausgaben mehr, und wiederkehrende pausieren. Zahlungen bleiben möglich, damit die WG abrechnen kann. |
+| `LIMIT_TEMPLATES_PER_HOUSEHOLD` | `100` | Wiederkehrende Ausgaben pro WG, auch beendete |
+| `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten, solange ihr Link gilt. Registrierungen dürfen höchstens die Hälfte brauchen, danach sind neue erst später wieder möglich. Ein Fünftel ist für bestätigte Konten reserviert. Setze nicht weniger als 25, sonst kann eine einzelne Person die Registrierung für alle blockieren. |
 | `LIMIT_REQUESTS_PER_MINUTE` | `300` | Anfragen pro Minute und Konto oder IP-Adresse |
 | `COMPOSE_FILE` | in der Vorlage `compose.yaml:compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
 | `APP_IMAGE` | **nötig** ohne `COMPOSE_FILE` | Fertiges Image, zum Beispiel `ghcr.io/morzan4444/mitenand:<version>` |
@@ -111,6 +114,8 @@ create database wgapp owner wgapp;
 
 Viele verwaltete Datenbanken erlauben `BYPASSRLS` nicht. Ohne dieses Recht bricht der Start mit einer Meldung ab. Kläre es, bevor du eine mietest.
 
+Die App braucht bis zu 20 Verbindungen zur Datenbank gleichzeitig.
+
 **Nur ein App-Container:** Das Anfragelimit zählt im Arbeitsspeicher. Mehrere Container gleichzeitig sind nicht vorgesehen.
 
 ## HTTPS
@@ -129,6 +134,8 @@ Dazu in `.env`: `PUBLIC_URL=https://wg.example.com` und `TRUST_PROXY=1`.
 
 - **Zu klein:** Alle Besucher scheinen dieselbe IP-Adresse zu haben und teilen sich deren Grenzen. Dann sperrt eine Person mit vielen Anfragen, Fehlversuchen oder Registrierungen alle anderen aus.
 - **Zu gross:** Besucher können ihre IP-Adresse selbst erfinden und so die Grenzen gegen Passwortraten und Massenregistrierung umgehen. Dasselbe gilt, wenn die App am Proxy vorbei erreichbar ist. Lass `APP_BIND` deshalb auf `127.0.0.1`.
+
+Mit HTTPS merken sich Browser ein Jahr lang, dass diese Adresse nur verschlüsselt erreichbar ist. Zurück zu HTTP geht es unter derselben Adresse also nicht so leicht.
 
 Schreibt der Proxy ein Zugriffslog, stehen darin auch Einladungslinks. Wer einen gültigen Link kennt, kann der WG beitreten.
 
@@ -149,7 +156,7 @@ mkdir -p -m 700 "$target" &&
 docker compose start app
 ```
 
-Nur wenn die Zeile «Fertig» erscheint, ist das Backup vollständig. Kopiere es danach auf einen anderen Rechner, zusammen mit der Datei `.env`. Es enthält persönliche Daten und gehört verschlüsselt aufbewahrt. Alte Backups löscht niemand für dich.
+Nur wenn die Zeile «Fertig» erscheint, ist das Backup vollständig. Kopiere es danach auf einen anderen Rechner, zusammen mit der Datei `.env`. Es enthält persönliche Daten und allenfalls noch gültige Links aus E-Mails, die auf den Versand warten, zum Beispiel zum Zurücksetzen eines Passworts. Bewahre es verschlüsselt auf. Alte Backups löscht niemand für dich.
 
 ### Wiederherstellung auf einem neuen Server
 
@@ -254,6 +261,16 @@ Die App nutzt keine Dienste, die nach Verbrauch abrechnen, und wächst nicht von
 - **Warnung:** Wer in `OPERATOR_EMAILS` steht, erhält bei 80 Prozent einer Grenze eine E-Mail.
 
 Ist eine Grenze erreicht, geht nur das nicht mehr, was sie betrifft. Alles andere läuft weiter.
+
+## Schutz und verbleibende Risiken
+
+Die Grenzen schützen davor, dass einzelne Personen den Server für alle füllen oder verlangsamen, Passwörter durchprobieren oder über deinen Mailzugang massenhaft E-Mails verschicken. Ganz verhindern lässt sich das nicht:
+
+- **Viele Adressen:** Wer viele IP-Adressen hat, kann die Registrierungen eines Tages für alle aufbrauchen. Bestätigte Konten erhalten ihre E-Mails trotzdem. `REGISTRATION_ENABLED=false` hilft, sobald alle ein Konto haben.
+- **Aussperren:** Mit vielen falschen Passwörtern aus vielen Netzen lässt sich ein Konto für kurze Zeit sperren. Ein neues Passwort hebt die Sperre auf.
+- **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten.
+- **Einladungslinks:** Wer einen offenen Link kennt, kann beitreten. Ein Link gilt 7 Tage, Admins können ihn vorher widerrufen. Wenn ein Admin jemanden austrägt oder selbst geht, verfallen alle offenen Links der WG.
+- **Protokolle:** Die App schreibt die IP-Adresse jeder Anfrage ins Protokoll. Das sind persönliche Daten, ebenso in den Protokollen deines Reverse Proxys.
 
 ## Entwicklung
 
