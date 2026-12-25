@@ -49,8 +49,8 @@ async function latestLink(email: string) {
 }
 const latestToken = async (email: string) => (await latestLink(email)).params.get('token')!
 
-const sessionCookie = (res: Awaited<ReturnType<typeof post>>) => {
-  const cookie = res.cookies.find((c) => c.name === 'wg_session')
+const sessionCookie = (res: Awaited<ReturnType<typeof post>>, name = 'wg_session') => {
+  const cookie = res.cookies.find((c) => c.name === name)
   if (!cookie) throw new Error('no session cookie')
   return cookie
 }
@@ -406,11 +406,16 @@ describe('Sitzungen', () => {
     onTestFinished(() => https.close())
     const { user: ben } = await createUser(https.app, 'Ben')
     const res = await post('login', { email: ben.email, password: TEST_PASSWORD }, {}, https.app)
-    const { secure, value } = sessionCookie(res)
-    expect(secure).toBe(true)
+    // With this prefix, browsers refuse a cookie that another host of the same domain has set.
+    const { value, ...attributes } = sessionCookie(res, '__Host-wg_session')
+    expect(attributes).toMatchObject({ httpOnly: true, secure: true, sameSite: 'Lax', path: '/' })
+    expect(attributes).not.toHaveProperty('domain')
+    const me = async (cookie: string) =>
+      (await https.app.inject({ url: '/api/v1/me', headers: { cookie } })).statusCode
+    expect(await me(`wg_session=${value}`)).toBe(401)
 
     const rename = async (origin: string) => {
-      const headers = { cookie: `wg_session=${value}`, origin }
+      const headers = { cookie: `__Host-wg_session=${value}`, origin }
       const payload = { name: 'Ben' }
       return (await https.app.inject({ method: 'PATCH', url: '/api/v1/me', headers, payload })).statusCode
     }

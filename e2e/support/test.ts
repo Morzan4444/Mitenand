@@ -58,7 +58,18 @@ export const createHousehold = (context: BrowserContext, name: string) =>
 export const createInvite = (context: BrowserContext, householdId: string) =>
   api<{ id: string; code: string }>(context, 'POST', `/households/${householdId}/invites`)
 
+function watch(context: BrowserContext, violations: string[]) {
+  context.on('console', (message) => {
+    const text = message.text()
+    // The recording of traces loads pictures again that the browser could not read. The app never does.
+    if (text.startsWith("Connecting to 'blob:")) return
+    if (text.includes('Content Security Policy')) violations.push(text)
+  })
+}
+
 interface Fixtures {
+  /** What the browser refused because of the Content-Security-Policy. A test fails if anything is left here. */
+  violations: string[]
   /** Opens a separate browser session, as if on another person's device. */
   newPerson: () => Promise<Page>
 }
@@ -71,10 +82,20 @@ export const test = base.extend<Fixtures & { limits: void }>({
     },
     { auto: true },
   ],
-  newPerson: async ({ browser }, use) => {
+  violations: async ({}, use) => {
+    const violations: string[] = []
+    await use(violations)
+    expect(violations).toEqual([])
+  },
+  context: async ({ context, violations }, use) => {
+    watch(context, violations)
+    await use(context)
+  },
+  newPerson: async ({ browser, violations }, use) => {
     const contexts: BrowserContext[] = []
     await use(async () => {
       const context = await browser.newContext()
+      watch(context, violations)
       contexts.push(context)
       return context.newPage()
     })

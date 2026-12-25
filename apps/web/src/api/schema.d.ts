@@ -3051,6 +3051,13 @@ export interface paths {
                         "application/json": unknown;
                     };
                 };
+                /** @description Unverändert, siehe If-None-Match */
+                304: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
             };
         };
         put?: never;

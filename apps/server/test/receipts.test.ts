@@ -169,7 +169,7 @@ describe('Hochladen', () => {
       'x-content-type-options': 'nosniff',
       'content-disposition': 'inline',
     })
-    expect(photo.headers['cache-control']).toMatch(/^private, max-age=\d+, immutable$/)
+    expect(photo.headers['cache-control']).toBe('private, no-cache')
     const after = await sharp(photo.rawPayload).metadata()
     expect(after).toMatchObject({ format: 'webp', width: 667, height: 2000 })
     for (const key of ['exif', 'xmp', 'iptc', 'icc', 'orientation'] as const) expect(after[key]).toBeUndefined()
@@ -610,6 +610,26 @@ describe('Grenzen', () => {
   })
 })
 
+test('der Browser fragt bei jedem Foto nach und lädt es nur einmal; ohne Zugang nützt die Kopie nichts', async () => {
+  const wg = await setUp()
+  const id = await wg.uploaded(await wg.addExpense())
+  const url = `${wg.base}/receipts/${id}`
+  const { headers } = wg.members.Ben
+  const etag = (await t.app.inject({ url, headers })).headers.etag as string
+  expect(etag).toMatch(/^"[\w-]+"$/)
+  const again = (known: string, as = headers) => t.app.inject({ url, headers: { ...as, 'if-none-match': known } })
+  // A proxy that compresses marks it as weak.
+  for (const known of [etag, `W/${etag}`, `"x", ${etag}`]) {
+    const res = await again(known)
+    expect([res.statusCode, res.body]).toEqual([304, ''])
+    expect(res.headers).toMatchObject({ etag, 'cache-control': 'private, no-cache' })
+  }
+  expect((await again('"x"')).statusCode).toBe(200)
+  expect((await again(etag, (await createUser(t.app, 'Fremde')).headers)).statusCode).toBe(404)
+  await wg.call('DELETE', `/receipts/${id}`)
+  expect((await again(etag)).statusCode).toBe(404)
+})
+
 describe('Berechtigungen', () => {
   test('Fremde: 404, und nichts wird gespeichert', async () => {
     const wg = await setUp()
@@ -625,7 +645,7 @@ describe('Berechtigungen', () => {
     for (const method of ['GET', 'DELETE'] as const) {
       const res = await t.app.inject({ method, url: `${wg.base}/receipts/${id}`, headers })
       expect(code(res)).toEqual([404, 'NOT_FOUND'])
-      expect(res.headers['cache-control']).toBeUndefined()
+      expect(res.headers['cache-control']).toBe('no-store')
     }
     expect(await wg.files()).toHaveLength(1)
   })
@@ -741,7 +761,7 @@ describe('Zusammenspiel mit Buchungen', () => {
     await rm(join(uploadDir, wg.householdId), { recursive: true })
     const res = await wg.call('GET', `/receipts/${id}`)
     expect(code(res)).toEqual([404, 'NOT_FOUND'])
-    expect(res.headers['cache-control']).toBeUndefined()
+    expect(res.headers['cache-control']).toBe('no-store')
     // Deleting still works.
     expect((await wg.call('DELETE', `/receipts/${id}`)).statusCode).toBe(204)
   })

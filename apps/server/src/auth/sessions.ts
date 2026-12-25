@@ -1,11 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { and, eq, gt, sql } from 'drizzle-orm'
+import type { Config } from '../config.js'
 import type { Db, Tx } from '../db/client.js'
 import { sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
+import { usesHttps } from '../headers.js'
 import { createToken, hashToken } from './tokens.js'
 
-const COOKIE = 'wg_session'
+/** With the prefix, browsers refuse a cookie that another host of the same domain has set. It needs HTTPS. */
+const cookieName = (config: Config) => (usesHttps(config) ? '__Host-wg_session' : 'wg_session')
 const DAY = 24 * 60 * 60 * 1000
 const LIFETIME = 90 * DAY
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
@@ -28,11 +31,12 @@ declare module 'fastify' {
 }
 
 export function registerSessionCookie(app: FastifyInstance): void {
-  const secure = new URL(app.deps.config.PUBLIC_URL).protocol === 'https:'
+  const secure = usesHttps(app.deps.config)
+  const name = cookieName(app.deps.config)
   app.decorateRequest('setSessionCookie')
   app.addHook('onRequest', async (req, reply) => {
     req.setSessionCookie = (token) => {
-      reply.setCookie(COOKIE, token ?? '', {
+      reply.setCookie(name, token ?? '', {
         path: '/',
         httpOnly: true,
         sameSite: 'lax',
@@ -94,7 +98,7 @@ export async function endSession(req: FastifyRequest): Promise<void> {
 /** The token as sent, without knowing whether it is valid. */
 export function readToken(req: FastifyRequest) {
   const bearer = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
-  const token = bearer ?? req.cookies[COOKIE]
+  const token = bearer ?? req.cookies[cookieName(req.server.deps.config)]
   if (!token) return null
   return { token, tokenHash: hashToken(token), fromCookie: !bearer }
 }

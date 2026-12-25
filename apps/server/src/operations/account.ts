@@ -10,6 +10,7 @@ import type { Tx } from '../db/client.js'
 import { emailOutbox, emailTokens, households, memberships, sessions, users } from '../db/schema.js'
 import { AppError } from '../errors.js'
 import { setExit } from '../exits/service.js'
+import { clearBrowserCache } from '../headers.js'
 import { inHousehold, memberStatus, type Household } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
 import { findMember } from '../households/members.js'
@@ -29,10 +30,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
     await throttle(deps.db, `export:account:${id}`, EXPORTS, deps.now())
     const data = await exportAccount(deps, id)
     const day = data.exportedAt.toISOString().slice(0, 10)
-    reply.headers({
-      'content-disposition': `attachment; filename="wg-app-export-${day}.json"`,
-      'cache-control': 'no-store',
-    })
+    reply.header('content-disposition', `attachment; filename="wg-app-export-${day}.json"`)
     return data
   })
 
@@ -48,6 +46,7 @@ export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
       const { id } = await requireUser(req)
       await deleteAccount(deps, id, req.body.password)
       req.setSessionCookie(null)
+      clearBrowserCache(reply)
       return reply.status(204).send()
     },
   )
