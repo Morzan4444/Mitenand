@@ -13,7 +13,9 @@ export function PausedTemplates({ templates, people, hid }: { templates: Templat
         <h2>{t('recurring.paused', { description: template.description })}</h2>
         <p>{pauseReason(template, people.name)}</p>
         <Link to={`/h/${hid}/money/recurring/${template.id}`} className="button">
-          {t('recurring.correct', { description: template.description })}
+          {t(template.pausedReason === 'ENTRY_LIMIT' ? 'recurring.editNamed' : 'recurring.correct', {
+            description: template.description,
+          })}
         </Link>
       </section>
     ))

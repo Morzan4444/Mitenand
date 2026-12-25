@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ApiError, call, client, hasCode } from '../../api/client'
 import { sameContent } from '../../api/content'
 import { entryKeys, entryQuery, historyQuery, type Change, type Entry, type EntryContent } from '../../api/money'
-import type { Household } from '../../api/queries'
+import { fetchForWrite, type Household } from '../../api/queries'
 import type { paths } from '../../api/schema'
 import { mergeDraft } from './expense'
 
@@ -52,8 +52,8 @@ export function useEntryForm<Draft extends object>({ household, id, entry, read,
 
   const load = async () => {
     const [current, history] = await Promise.all([
-      queryClient.fetchQuery({ ...entryQuery(hid, id), staleTime: 0 }),
-      queryClient.fetchQuery({ ...historyQuery(hid, id), staleTime: 0 }),
+      fetchForWrite(queryClient, entryQuery(hid, id)),
+      fetchForWrite(queryClient, historyQuery(hid, id)),
     ])
     if (current.deletedAt) throw new ApiError(404, 'NOT_FOUND')
     // Every change adds one version and one item to the history.

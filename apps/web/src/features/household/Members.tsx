@@ -9,7 +9,14 @@ import { SelectField, TextField } from '../../components/Field'
 import { Form, SubmitButton } from '../../components/Form'
 import { formatDay, t } from '../../i18n/de'
 
-export function Members({ household, members }: { household: Household; members: Member[] }) {
+interface Props {
+  household: Household
+  members: Member[]
+  /** An admin has become an ordinary member. */
+  onLinksRevoked: () => void
+}
+
+export function Members({ household, members, onLinksRevoked }: Props) {
   const current = members.filter(({ status }) => status === 'active')
   const former = members.filter(({ status }) => status !== 'active')
   return (
@@ -17,7 +24,7 @@ export function Members({ household, members }: { household: Household; members:
       <h2 id="members">{t('members.title')}</h2>
       <ul className="plates" aria-labelledby="members">
         {current.map((member) => (
-          <MemberPlate key={member.id} household={household} member={member} />
+          <MemberPlate key={member.id} household={household} member={member} onLinksRevoked={onLinksRevoked} />
         ))}
       </ul>
       {former.length > 0 && (
@@ -43,7 +50,7 @@ export function Members({ household, members }: { household: Household; members:
   )
 }
 
-function MemberPlate({ household, member }: { household: Household; member: Member }) {
+function MemberPlate({ household, member, onLinksRevoked }: Omit<Props, 'members'> & { member: Member }) {
   const [editing, setEditing] = useState<boolean>()
   const { id, name, role, joinedOn, leftOn } = member
   const isMe = id === household.me.id
@@ -77,14 +84,26 @@ function MemberPlate({ household, member }: { household: Household; member: Memb
           {t('exit.link')}
         </Link>
       )}
-      {editing && <MemberForm household={household} member={member} onClose={() => setEditing(false)} />}
+      {editing && (
+        <MemberForm
+          household={household}
+          member={member}
+          onLinksRevoked={onLinksRevoked}
+          onClose={() => setEditing(false)}
+        />
+      )}
     </li>
   )
 }
 
 type Values = Pick<Member, 'role' | 'joinedOn'>
 
-function MemberForm({ household, member, onClose }: { household: Household; member: Member; onClose: () => void }) {
+interface FormProps extends Omit<Props, 'members'> {
+  member: Member
+  onClose: () => void
+}
+
+function MemberForm({ household, member, onLinksRevoked, onClose }: FormProps) {
   const queryClient = useQueryClient()
   // What the fields show, whatever others change meanwhile.
   const [opened] = useState<Values>({ role: member.role, joinedOn: member.joinedOn })
@@ -96,7 +115,8 @@ function MemberForm({ household, member, onClose }: { household: Household; memb
       const path = { hid: household.id, mid: member.id }
       await call(client.PATCH('/api/v1/households/{hid}/members/{mid}', { params: { path }, body }))
     },
-    onSuccess: async () => {
+    onSuccess: async (_, { role }) => {
+      if (opened.role === 'admin' && role === 'member') onLinksRevoked()
       // The own role is part of the list of households.
       await refreshed(queryClient, membersQuery(household.id).queryKey, householdsQuery.queryKey)
       onClose()

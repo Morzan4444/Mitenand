@@ -40,6 +40,7 @@ export const member = z.object({
   joinedOn: z.string(),
   leftOn: z.string().nullable(),
   status,
+  exitSetByAdmin: z.boolean().describe('Nur Admins können diesen Auszug zurücknehmen oder verschieben'),
 })
 const listedMember = member.extend({
   isSelf: z.boolean().describe('Auch bei früheren eigenen Mitgliedschaften'),

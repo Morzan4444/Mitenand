@@ -15,6 +15,7 @@ const member = (id: string, name: string, more: Partial<Member> = {}): Member =>
   joinedOn: '2026-01-01',
   leftOn: null,
   status: 'active',
+  exitSetByAdmin: false,
   isSelf: false,
   ...more,
 })
@@ -151,6 +152,10 @@ test('ausgefallene Termine: vom ersten nicht gebuchten bis gestern', () => {
   expect(missedDates({ ...template, nextDueOn: '2026-06-15' }, '2026-06-29')).toEqual(['2026-06-15', '2026-06-22'])
   expect(missedDates({ ...template, nextDueOn: '2026-06-29' }, '2026-06-29')).toEqual([])
   expect(missedDates({ ...template, nextDueOn: null }, '2026-06-29')).toEqual([])
+  // Without room, the date of today does not wait for a booking either.
+  const full = { ...template, pausedReason: 'ENTRY_LIMIT' as const }
+  expect(missedDates({ ...full, nextDueOn: '2026-06-29' }, '2026-06-29')).toEqual(['2026-06-29'])
+  expect(missedDates({ ...full, nextDueOn: '2026-07-06' }, '2026-06-29')).toEqual([])
 })
 
 test('IDs entstehen auch ohne HTTPS', () => {

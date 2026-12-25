@@ -1,8 +1,8 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
-import { cents, description, id, split } from '../ledger/routes.js'
-import { calendarDay } from '../validation.js'
+import { cents, id, split } from '../ledger/routes.js'
+import { calendarDay, readableText } from '../validation.js'
 import { createTemplate, deleteTemplate, listTemplates, resumeTemplate, updateTemplate } from './service.js'
 
 const [equal, weights, exact] = split.options
@@ -18,7 +18,7 @@ const recurringSplit = z.discriminatedUnion('mode', [
 const rhythm = z.object({ unit: z.enum(['week', 'month', 'year']), interval: z.int().min(1).max(120) })
 
 const content = z.object({
-  description: description.min(1),
+  description: readableText.min(1),
   amount: cents,
   payerId: id,
   split: recurringSplit,
@@ -27,7 +27,7 @@ const content = z.object({
   endOn: calendarDay.nullable().describe('Letzter möglicher Termin'),
 })
 const resume = z.object({
-  skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen'),
+  skipMissed: z.boolean().default(false).describe('Ausgelassene Termine vor heute nicht nachtragen; bei ENTRY_LIMIT auch den von heute nicht'),
 })
 const template = z.object({
   id: z.uuid(),
@@ -38,7 +38,7 @@ const template = z.object({
   rhythm,
   startOn: z.string(),
   endOn: z.string().nullable(),
-  pausedReason: z.enum(['PAYER_LEFT', 'SPLIT_INVALID']).nullable(),
+  pausedReason: z.enum(['PAYER_LEFT', 'SPLIT_INVALID', 'ENTRY_LIMIT']).nullable(),
   createdBy: z.uuid(),
   nextDueOn: z
     .string()
@@ -68,7 +68,7 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const result = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        createTemplate(tx, me, req.body, deps.now()),
+        createTemplate(tx, me, req.body, deps.config, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.template)
     },
@@ -89,8 +89,8 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     async (req) => {
       const { resume, ...changes } = req.body
       return withHousehold(deps, { ...req.household, lock: true }, async (tx, me) => {
-        const updated = await updateTemplate(tx, me, req.params.id, changes, deps.now())
-        return resume ? resumeTemplate(tx, me, req.params.id, resume.skipMissed, deps.now()) : updated
+        const updated = await updateTemplate(tx, me, req.params.id, changes, deps.config, deps.now())
+        return resume ? resumeTemplate(tx, me, req.params.id, resume.skipMissed, deps.config, deps.now()) : updated
       })
     },
   )
@@ -115,7 +115,7 @@ export const recurringRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req) =>
       withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        resumeTemplate(tx, me, req.params.id, req.body?.skipMissed ?? false, deps.now()),
+        resumeTemplate(tx, me, req.params.id, req.body?.skipMissed ?? false, deps.config, deps.now()),
       ),
   )
 }

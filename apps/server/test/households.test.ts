@@ -94,7 +94,7 @@ describe('WGs', () => {
     expect((await call('GET', '/households', headers)).json()).toEqual([household])
     expect((await call('GET', `/households/${household.id}`, headers)).json()).toEqual(household)
     expect((await call('GET', `/households/${household.id}/members`, headers)).json()).toEqual([
-      { id: household.me.id, name: 'Anna', role: 'admin', joinedOn: '2027-02-01', leftOn: null, status: 'active', isSelf: true },
+      { id: household.me.id, name: 'Anna', role: 'admin', joinedOn: '2027-02-01', leftOn: null, status: 'active', exitSetByAdmin: false, isSelf: true },
     ])
     const [row] = await t.db.select().from(households).where(eq(households.id, household.id))
     expect(row?.lastActivityAt).toEqual(t.now())
@@ -255,7 +255,9 @@ describe('Einladungen', () => {
     expect(code(await accept(inviteCode, headers))).toEqual([409, 'ALREADY_MEMBER'])
 
     later(DAY)
-    const rejoined = await accept(inviteCode, headers)
+    expect(code(await accept(inviteCode, headers))).toEqual([410, 'INVITE_BEFORE_EXIT'])
+    const { code: newCode } = await invite(householdId, members.Anna.headers)
+    const rejoined = await accept(newCode, headers)
     expect(rejoined.statusCode).toBe(200)
     expect(rejoined.json().me.id).not.toBe(membershipId)
     const mine = and(eq(memberships.householdId, householdId), eq(memberships.userId, userId))
@@ -274,8 +276,8 @@ describe('Mitglieder', () => {
     later(DAY)
     const res = await call('GET', `/households/${householdId}/members`, members.Anna.headers)
     expect(res.json()).toEqual([
-      { id: members.Anna.membershipId, name: 'Anna', role: 'admin', joinedOn: '2027-01-10', leftOn: null, status: 'active', isSelf: true },
-      { id: members.Ben.membershipId, name: 'Ben', role: 'member', joinedOn: '2027-01-10', leftOn: '2027-01-10', status: 'movedOut', isSelf: false },
+      { id: members.Anna.membershipId, name: 'Anna', role: 'admin', joinedOn: '2027-01-10', leftOn: null, status: 'active', exitSetByAdmin: false, isSelf: true },
+      { id: members.Ben.membershipId, name: 'Ben', role: 'member', joinedOn: '2027-01-10', leftOn: '2027-01-10', status: 'movedOut', exitSetByAdmin: false, isSelf: false },
     ])
     expect(res.body).not.toContain('@')
   })

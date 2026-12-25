@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
 import { removePhotos } from '../receipts/store.js'
-import { calendarDay } from '../validation.js'
+import { calendarDay, readableText, storableText } from '../validation.js'
 import {
   createExpense,
   deleteEntry,
@@ -20,12 +20,6 @@ import {
 // PostgreSQL returns ids in lower case; they must be comparable with those from requests.
 export const id = z.uuid().toLowerCase()
 export const cents = z.int().min(1).max(MAX_AMOUNT).describe('Betrag in Rappen')
-// Neither control characters nor half surrogate pairs, which PostgreSQL cannot store.
-export const description = z
-  .string()
-  .trim()
-  .max(200)
-  .regex(/^[^\p{Cc}\p{Cs}]*$/u)
 const share = z.object({ memberId: id, amount: z.int().min(0).max(MAX_AMOUNT) })
 export const split = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('equal'), memberIds: z.array(id) }),
@@ -35,12 +29,12 @@ export const split = z.discriminatedUnion('mode', [
 
 const expense = z.object({
   date: calendarDay,
-  description: description.min(1),
+  description: readableText.min(1),
   amount: cents,
   payerId: id,
   split,
 })
-const payment = z.object({ date: calendarDay, description, amount: cents, payerId: id, toId: id })
+const payment = z.object({ date: calendarDay, description: readableText, amount: cents, payerId: id, toId: id })
 const version = z.int().min(1).describe('Stand, auf dem die Änderung beruht')
 
 const content = z.object({
@@ -86,12 +80,12 @@ const balances = z.object({
   suggestions: z.array(transfer),
 })
 
-const cursor = z
+export const cursor = z
   .string()
   .transform((text) => text.split('_'))
   .pipe(z.tuple([calendarDay, id]))
   .transform(([date, entryId]): Cursor => ({ date, id: entryId }))
-const formatCursor = (next: Cursor | null) => next && `${next.date}_${next.id}`
+export const formatCursor = (next: Cursor | null) => next && `${next.date}_${next.id}`
 
 const ofHousehold = z.object({ hid: z.uuid() })
 const ofEntry = ofHousehold.extend({ id })
@@ -130,7 +124,7 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (req, reply) => {
       const result = await withHousehold(deps, { ...req.household, lock: true }, (tx, me) =>
-        createExpense(tx, req.body, me.id, deps.now()),
+        createExpense(tx, req.body, me.id, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
     },
@@ -141,13 +135,13 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofHousehold,
-        body: payment.extend({ id, date: calendarDay.optional(), description: description.default('') }),
+        body: payment.extend({ id, date: calendarDay.optional(), description: readableText.default('') }),
         response: { 200: entry.describe('Bereits vorhanden'), 201: entry },
       },
     },
     async (req, reply) => {
       const result = await withHousehold(deps, { ...req.household, allow: 'any', lock: true }, (tx, me, status) =>
-        reportPayment(tx, me, status, req.body, deps.now()),
+        reportPayment(tx, me, status, req.body, deps.config.LIMIT_ENTRIES_PER_HOUSEHOLD, deps.now()),
       )
       return reply.status(result.created ? 201 : 200).send(result.entry)
     },
@@ -158,9 +152,10 @@ export const ledgerRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofEntry,
+        // The description may be an old one that would not be accepted any more, see updateEntry.
         body: z.discriminatedUnion('kind', [
-          expense.extend({ kind: z.literal('expense'), version }),
-          payment.extend({ kind: z.literal('payment'), version }),
+          expense.extend({ kind: z.literal('expense'), description: storableText.min(1), version }),
+          payment.extend({ kind: z.literal('payment'), description: storableText, version }),
         ]),
         response: { 200: entry },
       },

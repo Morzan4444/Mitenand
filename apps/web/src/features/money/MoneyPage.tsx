@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, type UseInfiniteQueryResult, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from 'react-router'
 import { balancesQuery, entriesQuery, recurringQuery, type Balances, type Entry } from '../../api/money'
 import { membersQuery, type Household } from '../../api/queries'
@@ -83,10 +83,7 @@ function BalanceSection({ household, data, people }: { household: Household; dat
   )
 }
 
-const useEntries = (hid: string) => useInfiniteQuery(entriesQuery(hid))
-type EntriesResult = ReturnType<typeof useEntries>
-
-function Bookings({ query, people }: { query: EntriesResult; people: People }) {
+function Bookings({ query, people }: { query: UseInfiniteQueryResult<Entry[]>; people: People }) {
   return (
     <section>
       <h2 id="bookings">{t('bookings.title')}</h2>
@@ -116,11 +113,11 @@ function Bookings({ query, people }: { query: EntriesResult; people: People }) {
 }
 
 /** The pages that are there; `MoreButton` tells by itself that the next one is missing. */
-export const shownPages = (query: EntriesResult): UseQueryResult<Entry[]> =>
-  (query.isFetchNextPageError ? { ...query, error: null } : query) as UseQueryResult<Entry[]>
+export const shownPages = <T,>(query: UseInfiniteQueryResult<T>): UseQueryResult<T> =>
+  (query.isFetchNextPageError ? { ...query, error: null } : query) as UseQueryResult<T>
 
 /** Loads the next page of entries. */
-export function MoreButton({ query }: { query: EntriesResult }) {
+export function MoreButton({ query }: { query: UseInfiniteQueryResult<unknown> }) {
   if (!query.hasNextPage) return null
   return (
     <>

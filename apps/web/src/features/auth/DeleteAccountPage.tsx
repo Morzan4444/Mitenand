@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { ApiError, call, client, hasCode } from '../../api/client'
@@ -120,7 +120,7 @@ function Current({ household }: { household: Household }) {
 
 /** After moving out, now or in an earlier stay: whoever moved back in can still have one open. */
 function OpenSettlement({ household, mid }: { household: Household; mid: string }) {
-  const query = useQuery(settlementQuery(household.id, mid))
+  const query = useInfiniteQuery(settlementQuery(household.id, mid))
   return (
     <Loaded query={query}>
       {({ balance }) =>
@@ -149,7 +149,7 @@ function ownBalanceText(household: Household, cents: number): string {
 function DeletionError({ error }: { error: unknown }) {
   const { data: households = [] } = useQuery(householdsQuery)
   const details = (error instanceof ApiError ? error.details : undefined) as
-    | { household?: { id: string; name: string }; entries?: Entry[] }
+    | { household?: { id: string; name: string }; entries?: Entry[]; more?: boolean }
     | undefined
   const name = details?.household?.name ?? ''
   const household = households.find(({ id }) => id === details?.household?.id)
@@ -181,6 +181,7 @@ function DeletionError({ error }: { error: unknown }) {
           ))}
         </ul>
       )}
+      {details?.more && <p>{t('exit.moreExpenses')}</p>}
     </>
   )
 }
