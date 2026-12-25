@@ -657,6 +657,42 @@ describe('Schutz vor Mailfluten', () => {
     expect(await mailsTo(user.email)).toHaveLength(5)
   })
 
+  test.each([
+    ['einer IPv4-Adresse', () => '203.0.113.7'],
+    ['einem /56', (i: number) => `2001:db8:a:77${i + 10}::1`],
+    ['einem /48', (i: number) => `2001:db8:a:${i + 10}00::1`],
+  ])('20 Anfragen aus %s: die eigene aus einem anderen Netz kommt trotzdem an', async (_, address) => {
+    const { user } = await createUser(t.app, 'Anna')
+    const send = (path: string, email: string, remoteAddress: string) => {
+      const payload = path === 'forgot' ? { email } : { email, name: 'X', password: PASSWORD }
+      return t.app.inject({ method: 'POST', url: `/api/v1/auth/${path}`, payload, remoteAddress })
+    }
+    for (let i = 0; i < 20; i++) expect((await send('forgot', user.email, address(i))).statusCode).toBe(202)
+    expect(await mailsTo(user.email)).toHaveLength(5)
+    expect((await send('forgot', user.email, '198.51.100.9')).statusCode).toBe(202)
+    expect(await mailsTo(user.email)).toHaveLength(6)
+    const token = await latestToken(user.email)
+    expect((await post('reset', { token, password: 'neues passwort' })).statusCode).toBe(204)
+  })
+
+  test('beim Registrieren ebenso; über alle Netze gehen höchstens 10 Mails pro Stunde an eine Adresse', async () => {
+    const email = newEmail()
+    const from = async (remoteAddress: string, count: number) => {
+      const payload = { email, name: 'X', password: PASSWORD }
+      const codes = []
+      for (let i = 0; i < count; i++) {
+        codes.push((await t.app.inject({ method: 'POST', url: '/api/v1/auth/register', payload, remoteAddress })).statusCode)
+      }
+      return codes
+    }
+    expect(await from('192.0.2.7', 6)).toEqual([...Array(5).fill(202), 429])
+    expect(await from('192.0.2.8', 4)).toEqual(Array(4).fill(202))
+    expect(await from('192.0.2.9', 2)).toEqual([202, 429])
+    // A reset does not suffer from registrations that somebody else has sent.
+    expect((await post('forgot', { email })).statusCode).toBe(202)
+    expect(await mailsTo(email)).toHaveLength(11)
+  })
+
   test('höchstens 20 Mails pro Stunde von einer IP-Adresse', async () => {
     const results = await Promise.all(Array.from({ length: 21 }, () => post('forgot', { email: newEmail() })))
     expect(results.filter((r) => r.statusCode === 429)).toHaveLength(1)
@@ -721,7 +757,7 @@ describe('Mailkontingent des Servers', () => {
       expect((await own.send('forgot', targets[i % 4]!, `203.0.113.${i % 5}`)).statusCode).toBe(202)
       if (i % 20 === 19) await own.deliver()
     }
-    expect(await own.db.$count(emailOutbox)).toBe(20)
+    expect(await own.db.$count(emailOutbox)).toBe(40)
     await own.send('forgot', other!, '198.51.100.1')
     expect((await own.deliver()).map((mail) => mail.to)).toEqual([other])
     own.setNow(new Date(START.getTime() + 34 * HOUR))
@@ -872,7 +908,7 @@ test('deleteExpired räumt nur Abgelaufenes auf', async () => {
   expect(await counts()).toEqual([1, 1, 4])
   own.setNow(new Date(START.getTime() + HOUR))
   await deleteExpired(own)
-  expect(await counts()).toEqual([1, 0, 2]) // The attempts per day are still needed.
+  expect(await counts()).toEqual([1, 0, 3]) // The attempts per day are still needed.
   own.setNow(new Date(START.getTime() + 90 * DAY))
   await deleteExpired(own)
   expect(await counts()).toEqual([0, 0, 0])

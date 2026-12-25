@@ -18,6 +18,7 @@ import {
   resetThrottle,
   resetThrottles,
   throttle,
+  tooManyAttempts,
 } from './throttle.js'
 import { createToken, hashToken } from './tokens.js'
 
@@ -34,11 +35,14 @@ const LOGINS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
 const LOGINS_SITE_SHARE = 4
 const VERIFICATIONS_PER_TOKEN = { max: 10, windowMs: 15 * MINUTE }
 const VERIFICATIONS_PER_IP = { max: 50, windowMs: 15 * MINUTE }
-const MAILS_PER_ADDRESS = { max: 5, windowMs: HOUR }
+/** To one address, for each network, so that nobody can use up what its owner needs, and over all of them. */
+const REGISTRATIONS_PER_ADDRESS = { max: 5, total: 10, windowMs: HOUR }
 /** Resets come before all other mails, so a few accounts must not use up the mails of everybody. */
-const RESETS_PER_ADDRESS = { max: 5, windowMs: DAY }
+const RESETS_PER_ADDRESS = { max: 5, total: 10, windowMs: DAY }
 const MAILS_PER_IP = { max: 20, windowMs: HOUR }
 const MAILS_SITE_SHARE = 2
+/** So that a small daily limit does not lock out a whole household. */
+const MIN_MAILS_PER_IP = 5
 /** What one IP address may use of the daily limit for all mails. */
 const IP_SHARE = 0.2
 /** What all registrations together may use of it, however many addresses they come from. */
@@ -53,16 +57,14 @@ const OPERATOR_WARNINGS_KEPT = 30 * DAY
 /** Longer than the work takes for a known address, so that the duration does not reveal one. */
 const MIN_DURATION = 150
 
-/** Followed by the network, or by "all". */
+// Each followed by the network, or by "all".
 const accountKey = (email: string) => `login:account:${email}:`
-const mailKey = (email: string) => `mail:address:${email}`
-const resetKey = (email: string) => `mail:reset:${email}`
+const mailKey = (email: string) => `mail:address:${email}:`
+const resetKey = (email: string) => `mail:reset:${email}:`
 
 /** The counters contain the address of an account that is about to be deleted. */
 export async function forgetThrottlesOf(tx: Tx, email: string): Promise<void> {
-  await resetThrottles(tx, accountKey(email))
-  await resetThrottle(tx, mailKey(email))
-  await resetThrottle(tx, resetKey(email))
+  for (const keyOf of [accountKey, mailKey, resetKey]) await resetThrottles(tx, keyOf(email))
 }
 
 /** Stands in for a name that somebody else may have chosen. */
@@ -80,7 +82,7 @@ export async function register(deps: AppDeps, input: Registration, ip: string): 
   // The address of the client first, so that nobody can try out invite codes without limit.
   await throttleMailsOfIp(deps, ip)
   await assertMayRegister(deps, input.inviteCode)
-  await throttle(db, mailKey(input.email), MAILS_PER_ADDRESS, now())
+  if (!(await countMailTo(db, mailKey(input.email), ip, REGISTRATIONS_PER_ADDRESS, now()))) throw tooManyAttempts()
   await throttleRegistrations(deps)
   await withMinDuration(async () => {
     const { email, name } = input
@@ -195,8 +197,6 @@ export async function requestReset(deps: AppDeps, email: string, ip: string): Pr
   const { config, db, now } = deps
   await throttleMailsOfIp(deps, ip)
   await withMinDuration(async () => {
-    // Without an error: a stranger may have asked for these mails, and their links work as well.
-    if (!(await countAttempt(db, mailKey(email), MAILS_PER_ADDRESS, now()))) return
     await db.transaction(async (tx) => {
       // Locked, so that the account cannot be deleted before the token refers to it.
       const [user] = await tx
@@ -208,8 +208,8 @@ export async function requestReset(deps: AppDeps, email: string, ip: string): Pr
       const priority = user.emailVerifiedAt ? 'confirmed' : 'account'
       // It would not go out today, and by tomorrow the link has expired.
       if (await isQueueFull(tx, config, priority)) return
-      // The links that were already sent keep working.
-      if (!(await countAttempt(tx, resetKey(email), RESETS_PER_ADDRESS, now()))) return
+      // Without an error, which would reveal the account. The links that were already sent keep working.
+      if (!(await countMailTo(tx, resetKey(email), ip, RESETS_PER_ADDRESS, now()))) return
       if (!user.emailVerifiedAt && !(await countUnconfirmed(tx, config, now()))) return
       const { token, expiresAt } = await createEmailToken(tx, user.id, 'reset', now())
       await enqueueMail(tx, { to: email, ...resetMail(config, token), priority, expiresAt })
@@ -282,10 +282,24 @@ async function throttleMailsOfIp({ config, db, now }: AppDeps, ip: string): Prom
   for (const { key, share } of networksOf(ip, MAILS_SITE_SHARE)) {
     await throttle(db, `mail:ip:${key}`, { ...MAILS_PER_IP, max: MAILS_PER_IP.max * share }, now())
     if (limit === 0) continue
-    // At least a few, so that a small limit does not lock out a whole household.
-    const max = Math.max(MAILS_PER_ADDRESS.max, Math.floor(limit * IP_SHARE)) * share
+    const max = Math.max(MIN_MAILS_PER_IP, Math.floor(limit * IP_SHARE)) * share
     await throttle(db, `mail:ip-day:${key}`, { max, windowMs: DAY }, now())
   }
+}
+
+/** Counts a mail to an address, or returns false if this network or all together have asked for enough of them. */
+async function countMailTo(
+  db: Db | Tx,
+  prefix: string,
+  ip: string,
+  { max, total, windowMs }: typeof RESETS_PER_ADDRESS,
+  now: Date,
+): Promise<boolean> {
+  // Not more for a /48: it could use up the total alone.
+  for (const { key } of networksOf(ip, 1)) {
+    if (!(await countAttempt(db, prefix + key, { max, windowMs }, now))) return false
+  }
+  return countAttempt(db, `${prefix}all`, { max: total, windowMs }, now)
 }
 
 /** Asked before looking for an account, so that the answer says nothing about it. */
