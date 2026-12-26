@@ -137,11 +137,14 @@ Die App zeigt die drei Links auf allen Seiten ohne Anmeldung, bei der Registrier
 Damit die Einkaufsliste ohne Verbindung geht, liegen im Browser jeder angemeldeten Person:
 
 - die Einkaufslisten ihrer WGs, wie sie zuletzt zu sehen waren, dazu die Namen dieser WGs,
-- eigene Änderungen an diesen Listen, die der Server noch nicht hat. Das Gerät reicht sie bis zu 30 Tage lang nach.
+- eigene Änderungen an diesen Listen, die der Server noch nicht hat. Das Gerät reicht sie bis zu 30 Tage lang nach,
+- die interne Nummer der Person, zu der das gehört.
+
+Dazu merkt sich der Browser die interne Nummer der WG, die zuletzt offen war, damit die App beim nächsten Mal dort startet.
 
 Passwörter, E-Mail-Adressen, Namen von Personen, Buchungen, Belegfotos und Aufgaben sind nicht dabei. Die Daten sind nicht verschlüsselt: Wer das entsperrte Gerät in der Hand hat, kann sie lesen.
 
-Abmelden und das Löschen des Kontos entfernen all das, auch noch nicht gesendete Änderungen. Endet die Anmeldung von selbst oder durch ein neues Passwort, verschwinden die Listen, sobald das Gerät wieder Verbindung hat. Nicht gesendete Änderungen bleiben dann liegen, bis sich dieselbe Person wieder anmeldet.
+Abmelden entfernt all das, auch noch nicht gesendete Änderungen. Nur die Nummer der zuletzt geöffneten WG bleibt; sie verschwindet erst, wenn das Konto auf diesem Gerät gelöscht wird. Endet die Anmeldung von selbst oder durch ein neues Passwort, verschwinden die Listen, sobald das Gerät wieder Verbindung hat. Nicht gesendete Änderungen bleiben dann liegen, bis sich dieselbe Person wieder anmeldet. Meldet sich auf dem Gerät jemand anderes an, werden sie gelöscht.
 
 ## HTTPS
 

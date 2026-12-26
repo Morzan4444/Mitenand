@@ -108,6 +108,8 @@ function ExitForm({ household, members, member, isMe }: Props) {
           value={leftOn}
           min={member.joinedOn}
           max={isFixed ? member.leftOn! : '9999-12-31'}
+          // What is on its way counts. Resetting it would also lose what follows after saving.
+          readOnly={save.isPending}
           onChange={(event) => {
             setLeftOn(event.target.value)
             save.reset()

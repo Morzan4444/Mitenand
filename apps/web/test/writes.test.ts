@@ -1,3 +1,4 @@
+import { QueryObserver } from '@tanstack/react-query'
 import { ApiError } from '../src/api/client'
 import { Changes, sameContent } from '../src/api/content'
 import { entryKeys } from '../src/api/money'
@@ -72,6 +73,21 @@ describe('Was eine laufende Änderung selbst noch lädt', () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalled())
     answer('alt')
     await expect(loading).resolves.toBe('alt')
+  })
+
+  test('auch dann nicht, wenn eine Seite schon dasselbe lädt: deren Antwort kann von vorher sein', async () => {
+    const queryClient = createQueryClient()
+    const loadsOfPage = vi.fn(() => new Promise<string>(() => {}))
+    const page = new QueryObserver(queryClient, { ...options, queryFn: loadsOfPage })
+    onTestFinished(page.subscribe(() => {}))
+    let answer = (_: string) => {}
+    const loading = fetchForWrite(queryClient, { ...options, queryFn: () => new Promise<string>((done) => (answer = done)) })
+    const cancel = vi.spyOn(queryClient, 'cancelQueries')
+    refreshSoon(queryClient, ['household', 'h', 'entries'])
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalled())
+    answer('neu')
+    await expect(loading).resolves.toBe('neu')
+    expect(page.getCurrentResult().data).toBe('neu')
   })
 
   test('endet, wenn sich jemand anderes anmeldet', async () => {

@@ -1,5 +1,7 @@
-import type { QueryClient } from '@tanstack/react-query'
-import { shoppingQuery } from '../../api/lists'
+import { CancelledError, type QueryClient } from '@tanstack/react-query'
+import { isUnreachable } from '../../api/client'
+import { shoppingQuery, type ListItem } from '../../api/lists'
+import { fetchForWrite } from '../../api/queries'
 import { lastKnown } from './lastKnown'
 import { outbox } from './outbox'
 import { overlay } from './overlay'
@@ -10,12 +12,23 @@ import { overlay } from './overlay'
  */
 export async function takeOffChecked(queryClient: QueryClient, hid: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return
-  const query = shoppingQuery(hid)
-  const items =
-    queryClient.getQueryData(query.queryKey) ??
-    // Forgotten because something has changed since, see `refresh`.
-    (await queryClient.fetchQuery(query).catch(() => lastKnown(queryClient).store.items(hid)))
-  const checked = overlay(items ?? [], outbox(queryClient).pending(hid)).filter(({ checkedAt }) => checkedAt)
+  const checked = overlay(await load(queryClient, hid), outbox(queryClient).pending(hid)).filter(({ checkedAt }) => checkedAt)
   const taken = checked.map(({ id }) => id).filter((id) => ids.includes(id))
   if (taken.length > 0) outbox(queryClient).add(hid, { kind: 'remove', ids: taken })
+}
+
+/** The list as it is now. Empty if that cannot be known, so that nothing is taken off by mistake. */
+async function load(queryClient: QueryClient, hid: string): Promise<ListItem[]> {
+  const { store } = lastKnown(queryClient)
+  const { user } = store
+  for (;;) {
+    try {
+      return await fetchForWrite(queryClient, shoppingQuery(hid))
+    } catch (error) {
+      // Without a connection, what this device last knew has to do.
+      if (isUnreachable(error)) return store.items(hid) ?? []
+      // The outbox ends every load when it gets a change through. A new person ends it for good.
+      if (!(error instanceof CancelledError) || user === undefined || store.user !== user) return []
+    }
+  }
 }

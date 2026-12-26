@@ -1,4 +1,5 @@
 import {
+  CancelledError,
   focusManager,
   hashKey,
   MutationCache,
@@ -161,14 +162,21 @@ async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
 
 /**
  * For what a write has to load while it is running. Unlike a page that was left, it still waits for
- * the answer, so that no refresh may take the request away. A new person still ends it.
+ * the answer, so that no refresh may take the request away. A new person still ends it. What a page
+ * is just loading does not count: a refresh could end that, and it may be from before a change.
  */
 export async function fetchForWrite<T, K extends QueryKey>(
   queryClient: QueryClient,
   options: FetchQueryOptions<T, Error, T, K>,
 ): Promise<T> {
+  await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true, predicate: isNotForWrite })
+  const answers = () => queryClient.getQueryState(options.queryKey)?.dataUpdateCount
+  const before = answers()
   try {
-    return await queryClient.fetchQuery({ ...options, staleTime: 0, meta: { forWrite: true } })
+    const data = await queryClient.fetchQuery({ ...options, staleTime: 0, meta: { forWrite: true } })
+    // When a load is cancelled, TanStack Query passes off what was there before as its result.
+    if (before !== undefined && answers() === before) throw new CancelledError()
+    return data
   } finally {
     // It may be from before another write, so no page may open with it.
     queryClient.removeQueries({ queryKey: options.queryKey, exact: true, type: 'inactive' })
