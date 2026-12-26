@@ -7,13 +7,22 @@ const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('session
 export const tellOtherWindows = () => channel?.postMessage('changed')
 
 /** Somebody has signed out on purpose; the end of a session alone does not count. */
-export const tellSignedOut = () => channel?.postMessage('signedOut')
-const onSignOut = new Set<() => void>()
-export const onSignOutInOtherWindow = (listener: () => void) => void onSignOut.add(listener)
-channel?.addEventListener('message', ({ data }) => {
-  if (data === 'signedOut') onSignOut.forEach((listener) => listener())
+export interface SignOut {
+  user: string
+  /** A window that was suspended hears of it only later, when somebody may have signed in again. */
+  at: number
+}
+export const tellSignedOut = (signOut: SignOut) => channel?.postMessage({ signedOut: signOut })
+const onSignOut = new Set<(signOut: SignOut) => void>()
+export const onSignOutInOtherWindow = (listener: (signOut: SignOut) => void) => void onSignOut.add(listener)
+channel?.addEventListener('message', ({ data }: MessageEvent<{ signedOut?: SignOut }>) => {
+  const { signedOut } = data
+  if (signedOut) onSignOut.forEach((listener) => listener(signedOut))
 })
 
 export function onChangeInOtherWindow(listener: () => void): void {
-  if (channel) channel.onmessage = listener
+  if (!channel) return
+  channel.onmessage = ({ data }) => {
+    if (data === 'changed') listener()
+  }
 }

@@ -58,4 +58,5 @@ export function Loaded<T>({ query, fullPage, quiet = false, children }: LoadedPr
   )
 }
 
-const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404)
+const isRefusal = (error: unknown) =>
+  error instanceof ApiError && [403, 404].includes(error.status) && !isUnreachable(error)

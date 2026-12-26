@@ -209,13 +209,13 @@ export function createQueryClient(): QueryClient {
     },
   })
   forgetOnUserChange(queryClient)
-  onChangeInOtherWindow(() => startOver(queryClient))
+  onChangeInOtherWindow(() => startOver(queryClient, { byOtherWindow: true }))
   return queryClient
 }
 
 /** The session belongs to somebody else now. */
-function startOver(queryClient: QueryClient): void {
-  forget(queryClient)
+function startOver(queryClient: QueryClient, change?: UserChange): void {
+  forget(queryClient, change)
   // Without `me`, no screen of the previous person stays, and with it no button to press.
   void queryClient.resetQueries(meQuery)
 }
@@ -252,18 +252,23 @@ function forgetOnUserChange(queryClient: QueryClient): void {
   })
 }
 
-const forgetters = new WeakMap<QueryClient, (() => void)[]>()
+interface UserChange {
+  /** That window has already taken care of what is stored on the device. */
+  byOtherWindow: boolean
+}
+type Forgetter = (change?: UserChange) => void
+const forgetters = new WeakMap<QueryClient, Forgetter[]>()
 
 /** For what belongs to the signed-in person but is not in the cache. */
-export const onUserChange = (queryClient: QueryClient, listener: () => void) =>
+export const onUserChange = (queryClient: QueryClient, listener: Forgetter) =>
   void forgetters.set(queryClient, [...(forgetters.get(queryClient) ?? []), listener])
 
-function forget(queryClient: QueryClient): void {
+function forget(queryClient: QueryClient, change?: UserChange): void {
   queryClient.removeQueries({ predicate: isNotMe })
   // Those that still wait for their turn would run in the name of the next person.
   const mutations = queryClient.getMutationCache()
   mutations.findAll({ mutationKey: ['household'] }).forEach((mutation) => mutations.remove(mutation))
-  forgetters.get(queryClient)?.forEach((listener) => listener())
+  forgetters.get(queryClient)?.forEach((listener) => listener(change))
 }
 
 /** Takes over a new session. */

@@ -1,9 +1,9 @@
 import { hashKey, useQueryClient, type Query, type QueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
-import { ApiError, isUnreachable } from '../../api/client'
+import { ApiError, hasCode, isUnreachable } from '../../api/client'
 import { shoppingQuery, type ListItem } from '../../api/lists'
-import { onSignOutInOtherWindow, tellSignedOut } from '../../api/otherWindows'
-import { householdsQuery, meQuery, onUserChange, type Household, type User } from '../../api/queries'
+import { onSignOutInOtherWindow, tellSignedOut, type SignOut } from '../../api/otherWindows'
+import { householdsQuery, meQuery, onUserChange, refreshSoon, type Household, type User } from '../../api/queries'
 import { DeviceStore, type KnownHousehold } from './deviceStore'
 
 /** With poor reception, a request can hang for a long time. */
@@ -24,6 +24,10 @@ export class LastKnown {
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Whether the server has said who is signed in. */
   #isConfirmed = false
+  /** Of which households something was stored when the list of households was last asked for ... */
+  #storedWhenAsked = new Set<string>()
+  /** ... and when the one in the cache was. */
+  #storedBeforeAnswer = new Set<string>()
 
   constructor(queryClient: QueryClient) {
     this.#queryClient = queryClient
@@ -31,12 +35,12 @@ export class LastKnown {
     queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated') return
       const { query, action } = event
-      if (action.type === 'success') this.#onAnswer(query)
+      if (action.type === 'success') this.#onAnswer(query, action.manual === true)
       else if (action.type === 'fetch') this.#onRequest(query)
       else if (action.type === 'failed' || action.type === 'error') this.#onFailure(query, action.error)
     })
-    onUserChange(queryClient, () => this.#leave())
-    onSignOutInOtherWindow(() => this.#clear())
+    onUserChange(queryClient, (change) => this.#leave(change))
+    onSignOutInOtherWindow(this.onSignedOutElsewhere)
     window.addEventListener('online', () => this.reload())
     const me = queryClient.getQueryData(meQuery.queryKey)
     if (me !== undefined) this.#onMe(me)
@@ -46,17 +50,30 @@ export class LastKnown {
   readonly households = () => this.#standIns.get(hashKey(householdsQuery.queryKey)) as KnownHousehold[] | undefined
   readonly items = (hid: string) => this.#standIns.get(hashKey(shoppingQuery(hid).queryKey)) as ListItem[] | undefined
 
-  /** After signing out. Reaches the other windows as well. */
-  forgetAll(): void {
-    this.#clear()
-    tellSignedOut()
+  /** After this person has signed out. Reaches the other windows as well. */
+  forgetAll(user: string): void {
+    this.#standIns.clear()
+    this.#isConfirmed = false
+    this.store.clear()
+    tellSignedOut({ user, at: Date.now() })
   }
+  readonly onSignedOutElsewhere = ({ user, at }: SignOut): void => this.store.signedOut(user, at)
 
   /** The person no longer lives there, or the household no longer exists. */
   loseHousehold(hid: string): void {
-    this.#standIns.delete(hashKey(shoppingQuery(hid).queryKey))
-    this.store.dropHousehold(hid)
+    this.#dropHousehold(hid)
     void this.#queryClient.invalidateQueries({ queryKey: householdsQuery.queryKey })
+  }
+
+  #dropHousehold(hid: string): void {
+    const { queryKey } = shoppingQuery(hid)
+    this.#standIns.delete(hashKey(queryKey))
+    this.store.dropHousehold(hid)
+    void this.#queryClient.cancelQueries({ queryKey })
+    this.#queryClient.removeQueries({ queryKey, type: 'inactive' })
+    // While a page shows it, removing the query would make the page ask again and again.
+    const error = new ApiError(404, 'NOT_FOUND')
+    this.#queryClient.getQueryCache().find({ queryKey })?.setState({ data: undefined, status: 'error', error })
   }
 
   /** The server has confirmed a change; until the list is loaded again, so that nothing jumps back. */
@@ -82,6 +99,7 @@ export class LastKnown {
   }
 
   #onRequest(query: Query): void {
+    if (query.queryKey[0] === 'households') this.#storedWhenAsked = this.store.householdIds()
     if (query.state.data !== undefined || !isKept(query)) return
     const { queryHash } = query
     // Nobody has to wait for each of them in turn.
@@ -100,7 +118,7 @@ export class LastKnown {
     }
     this.#standIns.delete(query.queryHash)
     const hid = hidOf(query)
-    const isGone = error instanceof ApiError && ['MOVED_OUT', 'NOT_FOUND'].includes(error.code)
+    const isGone = hasCode(error, 'MOVED_OUT') || hasCode(error, 'NOT_FOUND')
     if (hid !== undefined && isGone) this.loseHousehold(hid)
     else this.store.changed()
   }
@@ -132,7 +150,8 @@ export class LastKnown {
     return { id }
   }
 
-  #onAnswer(query: Query): void {
+  /** `isManual`: not from the server, but known to this window by other means. */
+  #onAnswer(query: Query, isManual: boolean): void {
     if (!isKept(query)) return
     clearTimeout(this.#timers.get(query.queryHash))
     const stoodIn = this.#standIns.delete(query.queryHash)
@@ -140,7 +159,10 @@ export class LastKnown {
     const hid = hidOf(query)
     if (hid !== undefined) this.#onItems(hid, data as ListItem[])
     else if (query.queryKey[0] === 'me') this.#onMe(data as User | null)
-    else this.#onHouseholds(data as Household[])
+    else {
+      if (!isManual) this.#storedBeforeAnswer = this.#storedWhenAsked
+      this.#onHouseholds(data as Household[], isManual)
+    }
     if (stoodIn) {
       this.store.changed()
       this.reload()
@@ -149,23 +171,35 @@ export class LastKnown {
 
   #onMe(me: User | null): void {
     if (!me) return this.#leave({ nobodyIsSignedIn: true })
+    const isKnown = this.#isConfirmed && this.store.user === me.id
     if (this.store.user !== me.id) this.#standIns.clear()
     this.#isConfirmed = true
     this.store.enter(me.id)
-    // They may have arrived before.
+    if (isKnown) return
+    // These may have arrived before.
     const households = this.#queryClient.getQueryData(householdsQuery.queryKey)
     if (households) this.#onHouseholds(households)
     for (const query of this.#queryClient.getQueryCache().findAll({ queryKey: ['household'] })) {
       const hid = hidOf(query)
-      if (hid !== undefined && query.state.data) this.#onItems(hid, query.state.data as ListItem[])
+      const isActive = !households || households.some(({ id, me }) => id === hid && me.status === 'active')
+      if (hid !== undefined && isActive && query.state.data) this.#onItems(hid, query.state.data as ListItem[])
     }
   }
   // Before the server has said who is signed in, these may be the answers for somebody else.
-  #onHouseholds(households: Household[]): void {
+  #onHouseholds(households: Household[], isManual = false): void {
     if (!this.#isConfirmed) return
     const active = households.filter(({ me }) => me.status === 'active')
-    this.store.setHouseholds(active)
-    this.store.keepHouseholds(active.map(({ id }) => id))
+    // The answer may be older than the joining of a household in another window. Only what was
+    // already there when this window asked is gone if it is missing now.
+    const isActive = (id: string) => active.some((household) => household.id === id)
+    const isNamed = (id: string) => households.some((household) => household.id === id)
+    const isGone = (id: string) =>
+      !isActive(id) && (isManual ? isNamed(id) : this.#storedBeforeAnswer.has(id))
+    const others = this.store.households()?.filter(({ id }) => !isActive(id) && !isGone(id)) ?? []
+    this.store.setHouseholds([...active, ...others])
+    for (const id of new Set([...this.store.householdIds(), ...households.map(({ id }) => id)])) {
+      if (isGone(id)) this.#dropHousehold(id)
+    }
   }
   #onItems(hid: string, items: ListItem[]): void {
     if (this.#isConfirmed) this.store.setItems(hid, items)
@@ -177,20 +211,20 @@ export class LastKnown {
     if (!items) return
     const { queryKey } = shoppingQuery(hid)
     const state = this.#queryClient.getQueryState(queryKey)
+    if (state?.data && state.fetchStatus === 'fetching') {
+      // The answer on its way may be from before.
+      void this.#queryClient.cancelQueries({ queryKey })
+      refreshSoon(this.#queryClient, queryKey)
+    }
     // It stays as old as it is, so that this window still loads it by itself.
     if (state?.data) this.#queryClient.setQueryData(queryKey, items, { updatedAt: state.dataUpdatedAt })
     else if (this.items(hid)) this.#standIns.set(hashKey(queryKey), items)
   }
 
-  #leave(options?: { nobodyIsSignedIn: boolean }): void {
+  #leave(options?: Parameters<DeviceStore['leave']>[0]): void {
     this.#standIns.clear()
     this.#isConfirmed = false
     this.store.leave(options)
-  }
-  #clear(): void {
-    this.#standIns.clear()
-    this.#isConfirmed = false
-    this.store.clear()
   }
 }
 

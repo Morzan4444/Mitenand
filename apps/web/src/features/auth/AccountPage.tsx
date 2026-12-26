@@ -46,7 +46,7 @@ export function AccountPage() {
         <dt>{t('account.email')}</dt>
         <dd>{me.email}</dd>
       </dl>
-      <Logout />
+      <Logout userId={me.id} />
       <section className="aside stack">
         <h2>{t('export.title')}</h2>
         <p>{t('export.lead')}</p>
@@ -63,14 +63,14 @@ export function AccountPage() {
 }
 
 /** Asks first if something would get lost. */
-function Logout() {
+function Logout({ userId }: { userId: string }) {
   const queryClient = useQueryClient()
   const logout = useMutation({
     mutationFn: () => call(client.POST('/api/v1/auth/logout')),
     meta: { affects: [] },
     onSuccess: async () => {
       await signOut(queryClient)
-      lastKnown(queryClient).forgetAll()
+      lastKnown(queryClient).forgetAll(userId)
       // A full page load leaves nothing of this person in memory.
       window.location.assign('/login')
     },
@@ -81,9 +81,15 @@ function Logout() {
   const [asking, setAsking] = useState(false)
   const isAsking = asking && unsaved > 0
   const question = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const wasAsking = useRef(false)
   useEffect(() => {
-    // The button that was pressed is gone.
+    // What had the focus is gone each time.
     if (isAsking) question.current?.focus()
+    else if (wasAsking.current && document.activeElement === document.body) button.current?.focus()
+    wasAsking.current = isAsking
+    // It does not come back by itself with the next change.
+    if (!isAsking) setAsking(false)
   }, [isAsking])
   return (
     <>
@@ -104,6 +110,7 @@ function Logout() {
         </div>
       ) : (
         <button
+          ref={button}
           type="button"
           className="button"
           disabled={logout.isPending}
