@@ -230,6 +230,15 @@ describe('Was mit einer Änderung geschieht, je nach Antwort', () => {
     expect(requests().slice(before)).toEqual(['PATCH h/shopping/{id} {"checked":true}'])
   })
 
+  test('404 beim Hinzufügen: die WG gibt es nicht mehr, von ihr bleibt nichts', async () => {
+    respond = () => ({ status: 404, code: 'NOT_FOUND' })
+    const { queue } = openWindow(newPerson())
+    queue.add('h', add('Tee'))
+    await wait()
+    expect(queue.failed('h')).toEqual([])
+    expect(keys().filter((key) => /:(items|op):h/.test(key))).toEqual([])
+  })
+
   test('ausgezogen: von der WG bleibt nichts auf dem Gerät, von der anderen alles', async () => {
     respond = ({ request }) => (request.includes(' h/') ? { status: 403, code: 'MOVED_OUT' } : 'nothing')
     const { queue } = openWindow(newPerson())
@@ -266,6 +275,20 @@ describe('Welche WGs auf dem Gerät bleiben', () => {
     expect(items()).toBeUndefined()
     queryClient.setQueryData(meQuery.queryKey, { ...anna })
     expect(ofH()).toEqual([])
+  })
+
+  test('eine weitere Antwort auf «me» schreibt nichts Älteres aus dem Cache auf das Gerät', async () => {
+    respond = () => ({ status: 403, code: 'MOVED_OUT' })
+    const anna = newPerson()
+    const { queryClient, queue } = openWindow(anna, 'g')
+    queue.add('h', add('Tee'))
+    await wait(1000)
+    // Another window has stored something newer, of which this one has not heard yet.
+    const newer = JSON.stringify({ v: 1, data: [milk, { ...milk, id: 'Tee' }] })
+    localStorage.setItem(`lists:${anna.id}:items:g`, newer)
+    queryClient.setQueryData(meQuery.queryKey, { ...anna })
+    expect(localStorage.getItem(`lists:${anna.id}:items:g`)).toBe(newer)
+    expect(localStorage.getItem(`lists:${anna.id}:households`)).not.toContain('WG h')
   })
 
   test.each([['MOVED_OUT', 403], ['NOT_FOUND', 404]])('sagt es die Antwort auf die Liste selbst (%s), ist alles weg, und sie wird nicht endlos geladen', async (code, status) => {
@@ -390,6 +413,36 @@ describe('Reihenfolge', () => {
     expect(sent.map(({ body }) => body)).toEqual([{ id: 'Tee', name: 'Tee', quantity: null }, { checked: true }, { checked: false }])
   })
 
+  test('kommt etwas durch, beginnt das Warten wieder bei 5 s', async () => {
+    respond = () => 'nothing'
+    const { queue } = openWindow(newPerson())
+    queue.add('h', add('Tee'))
+    queue.add('h', add('Brot'))
+    await wait(5000)
+    expect(sent).toHaveLength(2)
+    respond = (request) => ((request.body as { id: string }).id === 'Tee' ? ok(request) : 'nothing')
+    await wait(10_000)
+    expect(sent).toHaveLength(4)
+    await wait(5000)
+    expect(sent).toHaveLength(5)
+  })
+
+  test('eine Antwort auf die Liste von vorher ersetzt nicht, was inzwischen bestätigt ist', async () => {
+    respond = ok
+    const { queryClient, queue, items } = openWindow(newPerson())
+    let answer = () => {}
+    vi.mocked(client.GET).mockImplementationOnce((() =>
+      new Promise((resolve) => (answer = () => resolve(answerOf({ data: { items: [milk] } }))))) as never)
+    new QueryObserver(queryClient, shoppingQuery('h')).subscribe(() => {})
+    void queryClient.refetchQueries(shoppingQuery('h'))
+    await wait()
+    queue.add('h', add('Tee'))
+    await wait(100)
+    answer()
+    await wait(100)
+    expect(items()).toMatchObject([{ id: 'Milch' }, { id: 'Tee' }])
+  })
+
   test('ein Problem des Servers mit einer WG hält die andere nicht auf, ihre eigenen Änderungen schon', async () => {
     respond = (request) => (request.request.includes(' h/') ? { status: 500, code: 'INTERNAL_ERROR' } : ok(request))
     const { queue } = openWindow(newPerson())
@@ -463,6 +516,25 @@ describe('Zwei Fenster', () => {
     note()
     await wait(1000)
     expect(sent).toHaveLength(0)
+  })
+
+  test('ohne Schlösser: auch wenn der andere Zettel erst einen Augenblick später kommt', async () => {
+    vi.unstubAllGlobals()
+    const { queue } = openWindow(newPerson())
+    queue.add('h', add('Tee'))
+    await wait(20)
+    note()
+    await wait(1000)
+    expect(sent).toHaveLength(0)
+  })
+
+  test('ohne Schlösser: ein Zettel, der nach einer Umstellung der Uhr zu lange gilt, zählt nicht', async () => {
+    vi.unstubAllGlobals()
+    const { queue } = openWindow(newPerson())
+    note(60 * 60 * 1000)
+    queue.add('h', add('Tee'))
+    await wait(100)
+    expect(sent).toHaveLength(1)
   })
 
   test('ohne Schlösser: hat inzwischen ein anderes übernommen, sendet das erste nicht weiter', async () => {
@@ -562,6 +634,21 @@ describe('Der Speicher des Geräts', () => {
     await wait()
     expect([kinds(queue), queue.isOpen()]).toEqual([[], false])
     setItem.mockRestore()
+  })
+
+  test('was ein anderes Fenster danach speichern konnte, gilt', async () => {
+    const anna = newPerson()
+    const { queryClient, known } = openWindow(anna)
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('voll', 'QuotaExceededError')
+    })
+    queryClient.setQueryData(shoppingQuery('h').queryKey, [])
+    setItem.mockRestore()
+    expect(known.store.items('h')).toEqual([])
+    const key = `lists:${anna.id}:items:h`
+    localStorage.setItem(key, JSON.stringify({ v: 1, data: [milk] }))
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+    expect(known.store.items('h')).toEqual([milk])
   })
 
   test('auch wenn schon der Zugriff darauf scheitert', async () => {
@@ -706,6 +793,26 @@ describe('Ohne Verbindung geöffnet', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(keys()).toContain(`lists:${ben.id}:me`)
     expect(known.me()).toEqual({ id: ben.id })
+  })
+
+  test('ist nicht klar, wer zuletzt da war, öffnet sich nichts', async () => {
+    await annaWasHere()
+    localStorage.setItem('lists:jemand:me', JSON.stringify({ v: 1, data: {} }))
+    const window = openWindow()
+    show(window)
+    await wait(10_000)
+    expect(window.known.me()).toBeUndefined()
+    expect(window.known.items('h')).toBeUndefined()
+  })
+
+  test('endet die Sitzung, steht auch in diesem Fenster nichts mehr da', async () => {
+    await annaWasHere()
+    const window = openWindow()
+    show(window)
+    await wait()
+    expect(window.known.items('h')).toEqual([milk])
+    await signOut(window.queryClient)
+    expect([window.known.me(), window.known.households(), window.known.items('h')]).toEqual([undefined, undefined, undefined])
   })
 
   test('hängen die Anfragen nur, dauert es 3 Sekunden', async () => {
@@ -864,6 +971,40 @@ describe('Wechsel der Person', () => {
     await wait(100)
     late.known.onSignedOutElsewhere({ user: anna.id, at: Date.now() })
     expect(keys()).toEqual([`lists:${ben.id}:me`, expect.stringContaining(`lists:${ben.id}:op:h:`)])
+  })
+
+  /** A message of another window, which arrives only with real timers. */
+  async function hear(message: unknown) {
+    vi.useRealTimers()
+    new BroadcastChannel('session').postMessage(message)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+
+  test('meldet sich in einem anderen Fenster jemand ab, geht auch, was dieses noch geschrieben hat', async () => {
+    respond = () => 'nothing'
+    const anna = newPerson()
+    openWindow(anna).queue.add('h', add('Tee'))
+    await wait()
+    expect(operationKeys()).toHaveLength(1)
+    await hear({ signedOut: { user: anna.id, at: Date.now() } })
+    expect(operationKeys()).toEqual([])
+  })
+
+  test('ist dieselbe Person in einem anderen Fenster neu angemeldet, bleibt deren Stand', async () => {
+    const anna = newPerson()
+    const { known } = openWindow(anna)
+    const stored = keys()
+    await hear('changed')
+    expect(known.store.user).toBeUndefined()
+    expect(keys()).toEqual(stored)
+  })
+
+  test('nach dem Abmelden in einem anderen Fenster schreibt dieses keine Liste mehr', async () => {
+    const { queryClient } = openWindow(newPerson())
+    localStorage.clear()
+    queryClient.setQueryData(shoppingQuery('h').queryKey, [milk])
+    queryClient.setQueryData(householdsQuery.queryKey, [household('h')])
+    expect(keys()).toEqual([])
   })
 
   test('nennt der Server die WG nicht mehr, geht auf dem Gerät auch, was dafür wartet', async () => {
