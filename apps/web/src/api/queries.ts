@@ -11,7 +11,7 @@ import {
 } from '@tanstack/react-query'
 import { ApiError, call, client, hasCode, showUser } from './client'
 import { withDistinctNames } from './names'
-import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
+import { onChangeInOtherWindow, sessionMark, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
 
 export type Json<Path extends keyof paths> = paths[Path] extends {
@@ -31,14 +31,23 @@ export const meQuery = queryOptions({
   // A second line of defence: windows tell each other about a new session, see otherWindows.ts.
   refetchOnWindowFocus: 'always',
   queryFn: async (): Promise<User | null> => {
-    try {
-      return await call(client.GET('/api/v1/me'))
-    } catch (error) {
-      if (hasCode(error, 'UNAUTHENTICATED')) return null
-      throw error
+    for (;;) {
+      const session = sessionMark.get()
+      const me = await askMe()
+      // Otherwise somebody has signed in or out in the meantime, maybe in another window.
+      if (sessionMark.get() === session) return me
     }
   },
 })
+
+async function askMe(): Promise<User | null> {
+  try {
+    return await call(client.GET('/api/v1/me'))
+  } catch (error) {
+    if (hasCode(error, 'UNAUTHENTICATED')) return null
+    throw error
+  }
+}
 
 export const householdsQuery = queryOptions({
   queryKey: ['households'],
@@ -280,6 +289,8 @@ export const signOut = (queryClient: QueryClient) => setMe(queryClient, null)
 async function setMe(queryClient: QueryClient, user: User | null): Promise<void> {
   // An answer that is still on its way belongs to the previous session.
   await queryClient.cancelQueries(meQuery)
+  // First, so that no other window still acts on an older answer. Signing out removes it, see LastKnown.
+  if (user) sessionMark.renew()
   storeMe(queryClient, user)
 }
 

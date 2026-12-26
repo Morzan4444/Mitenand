@@ -2,7 +2,7 @@ import { hashKey, useQueryClient, type Query, type QueryClient, type UseQueryRes
 import { useSyncExternalStore } from 'react'
 import { ApiError, hasCode, isUnreachable } from '../../api/client'
 import { shoppingQuery, type ListItem } from '../../api/lists'
-import { onSignOutInOtherWindow, tellSignedOut, type SignOut } from '../../api/otherWindows'
+import { onSignOutInOtherWindow, sessionMark, tellSignedOut, type SignOut } from '../../api/otherWindows'
 import { householdsQuery, meQuery, onUserChange, refreshSoon, type Household, type User } from '../../api/queries'
 import { DeviceStore, type KnownHousehold } from './deviceStore'
 
@@ -170,12 +170,16 @@ export class LastKnown {
   }
 
   #onMe(me: User | null): void {
-    if (!me) return this.#leave({ nobodyIsSignedIn: true })
-    const isKnown = this.#isConfirmed && this.store.user === me.id
+    if (!me) {
+      sessionMark.remove()
+      return this.#leave({ nobodyIsSignedIn: true })
+    }
+    // Nothing new. Another window may have signed out since, and what it has removed must not come back.
+    if (this.#isConfirmed && this.store.user === me.id) return
+    sessionMark.ensure()
     if (this.store.user !== me.id) this.#standIns.clear()
     this.#isConfirmed = true
     this.store.enter(me.id)
-    if (isKnown) return
     // These may have arrived before.
     const households = this.#queryClient.getQueryData(householdsQuery.queryKey)
     if (households) this.#onHouseholds(households)

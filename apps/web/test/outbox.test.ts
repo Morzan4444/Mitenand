@@ -1030,3 +1030,173 @@ describe('Wechsel der Person', () => {
     expect(operationKeys()).toEqual([])
   })
 })
+
+describe('Eine Antwort auf «me», die von vorher ist', () => {
+  /** Holds back the first answer to `me`; everything after it is answered as usual. */
+  function holdMe(person: typeof me) {
+    let answer = () => {}
+    const answers = vi.mocked(client.GET).getMockImplementation() as unknown as (path: string) => Promise<unknown>
+    let isFirst = true
+    vi.mocked(client.GET).mockImplementation(((path: string) => {
+      if (path !== '/api/v1/me' || !isFirst) return answers(path)
+      isFirst = false
+      return new Promise((resolve) => {
+        answer = () => resolve(person ? answerOf({ data: person }) : answerOf({ status: 401, code: 'UNAUTHENTICATED' }))
+      })
+    }) as never)
+    return () => answer()
+  }
+  const asked = () => vi.mocked(client.GET).mock.calls.filter((call) => call[0 as never] === '/api/v1/me').length
+  const signOutIn = async ({ queryClient, known }: ReturnType<typeof openWindow>, id: string) => {
+    await signOut(queryClient)
+    known.forgetAll(id)
+  }
+  const nothingOpens = async () => {
+    online = false
+    const later = openWindow()
+    show(later)
+    await wait(10_000)
+    expect([later.known.me(), later.known.items('h')]).toEqual([undefined, undefined])
+  }
+
+  test('bringt nach dem Abmelden in einem anderen Fenster nichts zurück', async () => {
+    const anna = newPerson()
+    const other = openWindow(anna)
+    const answer = holdMe(anna)
+    online = true
+    const late = openWindow()
+    show(late)
+    await wait()
+    await signOutIn(other, anna.id)
+    answer()
+    await wait(1000)
+    expect(late.queryClient.getQueryData(meQuery.queryKey)).toBeNull()
+    expect(asked()).toBe(2)
+    expect(Object.keys(localStorage)).toEqual([])
+    await nothingOpens()
+  })
+
+  test('auch nicht in einem Fenster, das die Person schon kennt', async () => {
+    const anna = newPerson()
+    const other = openWindow(anna)
+    const late = openWindow(anna)
+    await signOutIn(other, anna.id)
+    // For example the answer to a new name.
+    late.queryClient.setQueryData(meQuery.queryKey, { ...anna, name: 'Anna B.' })
+    late.queryClient.setQueryData(shoppingQuery('h').queryKey, [milk])
+    expect(Object.keys(localStorage)).toEqual([])
+    await nothingOpens()
+  })
+
+  test.each([['kennt', true], ['noch nicht kennt', false]])('löscht nichts von Ben, wenn das Fenster Anna %s', async (_, isKnown) => {
+    const anna = newPerson()
+    const ben = newPerson('Ben')
+    const other = openWindow(anna)
+    const late = openWindow(isKnown ? anna : null)
+    const answer = holdMe(anna)
+    if (!isKnown) show(late)
+    await wait()
+    await signOutIn(other, anna.id)
+    await signIn(other.queryClient, ben)
+    other.queryClient.setQueryData(shoppingQuery('h').queryKey, [milk])
+    respond = () => 'nothing'
+    other.queue.add('h', add('Bens Tee'))
+    await wait(100)
+    const bens = keys()
+    expect(bens).toHaveLength(3)
+    if (isKnown) late.queryClient.setQueryData(meQuery.queryKey, { ...anna })
+    else {
+      online = true
+      me = ben
+      answer()
+      await wait(100)
+      expect(late.queryClient.getQueryData(meQuery.queryKey)).toEqual(ben)
+      expect(asked()).toBe(2)
+    }
+    expect(keys()).toEqual(expect.arrayContaining(bens))
+    expect(keys().filter((key) => key.includes(anna.id))).toEqual([])
+  })
+
+  test('auch wenn sich Ben anmeldet, ohne dass sich Anna abgemeldet hat', async () => {
+    const anna = newPerson()
+    const ben = newPerson('Ben')
+    const other = openWindow(anna)
+    const answer = holdMe(anna)
+    const late = openWindow()
+    show(late)
+    await wait()
+    await signIn(other.queryClient, ben)
+    online = true
+    me = ben
+    answer()
+    await wait(100)
+    expect(late.queryClient.getQueryData(meQuery.queryKey)).toEqual(ben)
+    expect(keys().filter((key) => key.includes(anna.id))).toEqual([])
+  })
+
+  test('«niemand ist angemeldet» löscht nicht die Liste von Ben, der es inzwischen ist', async () => {
+    const answer = holdMe(null)
+    const late = openWindow()
+    show(late)
+    await wait()
+    const ben = newPerson('Ben')
+    const other = openWindow()
+    await signIn(other.queryClient, ben)
+    other.queryClient.setQueryData(shoppingQuery('h').queryKey, [milk])
+    online = true
+    me = ben
+    answer()
+    await wait(100)
+    expect(late.queryClient.getQueryData(meQuery.queryKey)).toEqual(ben)
+    expect(keys()).toContain(`lists:${ben.id}:items:h`)
+  })
+
+  test('sonst wird nur einmal gefragt: beim Öffnen, beim Auffrischen und wenn der Speicher gesperrt ist', async () => {
+    online = true
+    me = newPerson()
+    const first = openWindow()
+    show(first)
+    await wait(100)
+    expect(asked()).toBe(1)
+    const mark = localStorage.getItem('session')
+    expect(mark).toBeTruthy()
+    const second = openWindow()
+    show(second)
+    await wait(100)
+    expect(asked()).toBe(2)
+    expect(localStorage.getItem('session')).toBe(mark)
+    void first.queryClient.refetchQueries(meQuery)
+    void second.queryClient.refetchQueries(meQuery)
+    await wait(1000)
+    expect(asked()).toBe(4)
+    expect(first.items()).toEqual([milk])
+
+    await signOutIn(first, me.id)
+    await signIn(first.queryClient, me)
+    await wait(100)
+    expect(keys()).toContain(`lists:${me.id}:me`)
+    void second.queryClient.refetchQueries(meQuery)
+    await wait(60_000)
+    expect(asked()).toBe(5)
+
+    vi.stubGlobal('localStorage', undefined)
+    const blocked = openWindow()
+    show(blocked)
+    await wait(60_000)
+    expect(asked()).toBe(6)
+    expect(blocked.queryClient.getQueryData(meQuery.queryKey)).toEqual(me)
+  })
+
+  test('öffnen zwei Fenster gleichzeitig, fragt keines endlos', async () => {
+    online = true
+    me = newPerson()
+    const windows = [openWindow(), openWindow()]
+    windows.forEach(show)
+    await wait(60_000)
+    expect(asked()).toBeLessThanOrEqual(3)
+    for (const { queryClient, items } of windows) {
+      expect(queryClient.getQueryData(meQuery.queryKey)).toEqual(me)
+      expect(items()).toEqual([milk])
+    }
+  })
+})
