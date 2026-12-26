@@ -62,6 +62,41 @@ describe('Routen unter /households/:hid', () => {
     }
   })
 
+  test('nach dem Abmelden gilt die Sitzung nirgends mehr', async () => {
+    const { headers } = (await newHousehold()).members.Anna
+    const logout = await t.app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers })
+    expect(logout.statusCode).toBe(204)
+    for (const route of householdRoutes()) {
+      expect([route, (await request(route, a.householdId, headers)).statusCode]).toEqual([route, 401])
+    }
+  })
+
+  test('schreiben kann mit dem Cookie nur die eigene Seite, und nur im Namen der angezeigten Person', async () => {
+    const { headers, userId } = a.members.Anna
+    const cookie = `wg_session=${headers.authorization.replace('Bearer ', '')}`
+    const own = { cookie, origin: new URL(t.config.PUBLIC_URL).origin }
+    const refused: [Record<string, string>, number, string][] = [
+      [{ cookie }, 403, 'FOREIGN_ORIGIN'],
+      [{ cookie, origin: 'null' }, 403, 'FOREIGN_ORIGIN'],
+      [{ cookie, origin: 'https://evil.example' }, 403, 'FOREIGN_ORIGIN'],
+      [{ ...own, 'x-acting-user': b.members.Anna.userId }, 409, 'OTHER_USER'],
+    ]
+    const writing = householdRoutes().filter(({ method }) => !['GET', 'HEAD'].includes(method))
+    for (const url of ['/shopping', '/shopping/:id', '/shopping/remove', '/tasks', '/tasks/:id', '/tasks/:id/done']) {
+      expect(writing.map((route) => route.url)).toContain(SCOPE + url)
+    }
+    for (const route of writing) {
+      for (const [sent, status, code] of refused) {
+        const res = await request(route, a.householdId, sent)
+        expect([route, sent, res.statusCode, res.json().error.code]).toEqual([route, sent, status, code])
+        expect(res.headers).not.toHaveProperty('access-control-allow-origin')
+      }
+    }
+    // The same request from the own page gets further.
+    const allowed = { ...own, 'x-acting-user': userId }
+    expect((await request({ method: 'POST' as 'GET', url: `${SCOPE}/shopping` }, a.householdId, allowed)).statusCode).toBe(400)
+  })
+
   test('nach abgeschlossener Schlussabrechnung überall 404', async () => {
     const own = await newHousehold()
     const { membershipId, headers } = own.members.Ben
@@ -145,6 +180,53 @@ describe('Routen unter /households/:hid', () => {
       })
       expect([res.statusCode, res.json()]).toEqual([404, NOT_FOUND])
     }
+  })
+
+  test('mit IDs von Einträgen, Aufgaben und Personen einer anderen WG geschieht über die eigene nichts', async () => {
+    const call = (wg: typeof a, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, payload?: object) =>
+      t.app.inject({
+        method,
+        url: `/api/v1/households/${wg.householdId}${path}`,
+        headers: wg.members.Anna.headers,
+        ...(payload && { payload }),
+      })
+    const [item, task, done] = [randomUUID(), randomUUID(), randomUUID()]
+    await call(b, 'POST', '/shopping', { id: item, name: 'Geheimes' })
+    await call(b, 'POST', '/tasks', { id: task, title: 'Geheimes' })
+    await call(b, 'POST', '/tasks', { id: done, title: 'Geheimes' })
+    await call(b, 'PUT', `/tasks/${done}/done`, { done: true })
+    const all = async () => [
+      (await call(b, 'GET', '/shopping')).json(),
+      (await call(b, 'GET', '/tasks')).json(),
+      (await call(b, 'GET', '/tasks/done')).json(),
+    ]
+    const before = await all()
+    expect(before).toMatchObject([{ items: [{ id: item }] }, { tasks: [{ id: task }] }, { tasks: [{ id: done }] }])
+
+    const content = { version: 1, title: 'x', note: '', assigneeId: null, dueOn: null }
+    const assigneeId = b.members.Ben.membershipId
+    const own = randomUUID()
+    expect((await call(a, 'POST', '/tasks', { id: own, title: 'Eigenes' })).statusCode).toBe(201)
+    const attempts = [
+      { res: await call(a, 'PATCH', `/shopping/${item}`, { checked: true }), status: 404 },
+      { res: await call(a, 'POST', '/shopping/remove', { ids: [item] }), status: 204 },
+      ...(await Promise.all(
+        [task, done].flatMap((id) => [
+          call(a, 'PUT', `/tasks/${id}`, content),
+          call(a, 'PUT', `/tasks/${id}/done`, { done: id === task }),
+          call(a, 'DELETE', `/tasks/${id}`),
+        ]),
+      )).map((res) => ({ res, status: 404 })),
+      // The same answer as for somebody who does not exist.
+      { res: await call(a, 'POST', '/tasks', { id: randomUUID(), title: 'x', assigneeId }), status: 400 },
+      { res: await call(a, 'PUT', `/tasks/${own}`, { ...content, assigneeId }), status: 400 },
+      // A forged position between the pages.
+      { res: await call(a, 'GET', `/tasks/done?cursor=2030-01-01T00:00:00.000Z_${done}`), status: 200 },
+    ]
+    for (const { res, status } of attempts) {
+      expect([res.statusCode, res.body]).toEqual([status, expect.not.stringContaining('Geheimes')])
+    }
+    expect(await all()).toEqual(before)
   })
 
   test('Admins erreichen über ihre eigene WG nichts aus einer anderen', async () => {

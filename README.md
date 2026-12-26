@@ -1,6 +1,6 @@
 # Mitenand
 
-> **English summary:** Mitenand is a self-hosted web app for shared flats (German user interface, installable as a PWA). It keeps track of shared expenses and guarantees that balances always add up, also when people move in or out. Stage 1 of 4: accounts, households and money. It runs as one container next to PostgreSQL, with Docker or Podman: copy `.env.example` to `.env`, fill in the four required values and run `docker compose up -d`. Licence: AGPL-3.0. The rest of this page is in German.
+> **English summary:** Mitenand is a self-hosted web app for shared flats (German user interface, installable as a PWA). It keeps track of shared expenses and guarantees that balances always add up, also when people move in or out. It also has a shared shopping list that works without a connection, and a task list. Stage 2 of 4: accounts, households, money and lists. It runs as one container next to PostgreSQL, with Docker or Podman: copy `.env.example` to `.env`, fill in the four required values and run `docker compose up -d`. Licence: AGPL-3.0. The rest of this page is in German.
 
 Mitenand ist eine App für WGs, die du auf einem eigenen Server betreibst.
 
@@ -11,9 +11,11 @@ Mitenand ist eine App für WGs, die du auf einem eigenen Server betreibst.
 - **Ein- und Auszug:** Offene Schulden bleiben nach einem Auszug bestehen, und alte Ausgaben bleiben unverändert. Schulden abschreiben, auf ein Guthaben verzichten und eine Schlussabrechnung abschliessen geht nur, solange noch jemand in der WG wohnt. Zahlungen lassen sich auch danach noch erfassen.
 - **Wiederkehrende Ausgaben** wie Miete oder Internet.
 - **Belegfotos** zu Ausgaben. Standortdaten und andere Metadaten der Fotos werden entfernt.
+- **Einkaufsliste:** gemeinsam mit der ganzen WG, auch im Laden ohne Empfang. Aus abgehakten Einträgen wird auf Wunsch gleich eine Ausgabe.
+- **Aufgaben** mit Notiz, zuständiger Person und Datum. Änderungen an den Listen erscheinen bei allen, die sie offen haben, von selbst.
 - **Eigene Daten** exportieren und das Konto selbst löschen.
 
-**Stand: Etappe 1 von 4.** Geplant sind danach Einkaufs- und Aufgabenliste (Etappe 2), Ämtli (Etappe 3) sowie Kalender und Erinnerungen (Etappe 4).
+**Stand: Etappe 2 von 4.** Geplant sind danach Ämtli (Etappe 3) sowie Kalender und Erinnerungen (Etappe 4).
 
 ## Schnellstart
 
@@ -87,8 +89,8 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `LIMIT_HOUSEHOLD_CREATIONS_PER_DAY` | `5` | Neue WGs pro Konto innert 24 Stunden |
 | `LIMIT_ENTRIES_PER_HOUSEHOLD` | `20000` | Buchungen pro WG. Danach gibt es keine neuen Ausgaben mehr, und wiederkehrende pausieren. Zahlungen bleiben möglich, damit die WG abrechnen kann. |
 | `LIMIT_TEMPLATES_PER_HOUSEHOLD` | `100` | Wiederkehrende Ausgaben pro WG, auch beendete |
-| `LIMIT_SHOPPING_ITEMS` | `300` | Einträge auf der Einkaufsliste pro WG, auch abgehakte |
-| `LIMIT_TASKS_PER_HOUSEHOLD` | `1000` | Aufgaben pro WG, offene und erledigte |
+| `LIMIT_SHOPPING_ITEMS` | `300` | Einträge auf der Einkaufsliste pro WG, auch abgehakte. Entfernte zählen nicht dazu. Die App merkt sie sich 60 Tage lang, höchstens bis zum Zehnfachen dieser Grenze, damit sie nicht wieder auftauchen, wenn ein Handy erst später wieder Empfang hat. Mit `0` fehlt auch diese Obergrenze. |
+| `LIMIT_TASKS_PER_HOUSEHOLD` | `1000` | Aufgaben pro WG, offene und erledigte. Danach müssen zuerst erledigte gelöscht werden. |
 | `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten, solange ihr Link gilt. Registrierungen dürfen höchstens die Hälfte brauchen, danach sind neue erst später wieder möglich. Ein Fünftel ist für bestätigte Konten reserviert. Setze nicht weniger als 25, sonst kann eine einzelne Person die Registrierung für alle blockieren. |
 | `LIMIT_REQUESTS_PER_MINUTE` | `300` | Anfragen pro Minute und Konto oder IP-Adresse |
 | `COMPOSE_FILE` | in der Vorlage `compose.yaml:compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
@@ -119,7 +121,7 @@ create database wgapp owner wgapp;
 
 Viele verwaltete Datenbanken erlauben `BYPASSRLS` nicht. Ohne dieses Recht bricht der Start mit einer Meldung ab. Kläre es, bevor du eine mietest.
 
-Die App braucht bis zu 20 Verbindungen zur Datenbank gleichzeitig.
+Die App braucht bis zu 21 Verbindungen zur Datenbank gleichzeitig. Eine davon bleibt für die [Meldungen an offene Seiten](#https) dauernd offen und braucht `LISTEN`: Ein Verbindungsverteiler wie PgBouncer im Modus «transaction» geht deshalb nicht.
 
 **Nur ein App-Container:** Das Anfragelimit zählt im Arbeitsspeicher. Mehrere Container gleichzeitig sind nicht vorgesehen.
 
@@ -127,8 +129,19 @@ Die App braucht bis zu 20 Verbindungen zur Datenbank gleichzeitig.
 
 Die App zeigt die drei Links auf allen Seiten ohne Anmeldung, bei der Registrierung und unter «Konto». Ohne `IMPRINT_URL` und `PRIVACY_URL` fehlen die entsprechenden Links. Die Texte selbst stellst du an einem anderen Ort bereit; erlaubt sind nur Adressen mit `http://` oder `https://`.
 
-- **Welche Texte nötig sind, musst du selbst abklären.** Das hängt davon ab, wo du wohnst und für wen du die App anbietest. Sie speichert Namen, E-Mail-Adressen, Buchungen, Fotos und in den Protokollen IP-Adressen.
+- **Welche Texte nötig sind, musst du selbst abklären.** Das hängt davon ab, wo du wohnst und für wen du die App anbietest. Sie speichert Namen, E-Mail-Adressen, Buchungen, Fotos, Einkaufslisten, Aufgaben und in den Protokollen IP-Adressen. Was auf den Geräten liegt, steht unter [Daten auf dem Gerät](#daten-auf-dem-gerät).
 - **Veränderst du die App,** verlangt Abschnitt 13 der [AGPL-3.0](LICENSE), dass du allen, die sie über das Netz nutzen, den Quellcode deiner Version anbietest. Trag dessen Adresse in `SOURCE_URL` ein.
+
+### Daten auf dem Gerät
+
+Damit die Einkaufsliste ohne Verbindung geht, liegen im Browser jeder angemeldeten Person:
+
+- die Einkaufslisten ihrer WGs, wie sie zuletzt zu sehen waren, dazu die Namen dieser WGs,
+- eigene Änderungen an diesen Listen, die der Server noch nicht hat. Das Gerät reicht sie bis zu 30 Tage lang nach.
+
+Passwörter, E-Mail-Adressen, Namen von Personen, Buchungen, Belegfotos und Aufgaben sind nicht dabei. Die Daten sind nicht verschlüsselt: Wer das entsperrte Gerät in der Hand hat, kann sie lesen.
+
+Abmelden und das Löschen des Kontos entfernen all das, auch noch nicht gesendete Änderungen. Endet die Anmeldung von selbst oder durch ein neues Passwort, verschwinden die Listen, sobald das Gerät wieder Verbindung hat. Nicht gesendete Änderungen bleiben dann liegen, bis sich dieselbe Person wieder anmeldet.
 
 ## HTTPS
 
@@ -149,7 +162,7 @@ Dazu in `.env`: `PUBLIC_URL=https://wg.example.com` und `TRUST_PROXY=1`.
 
 Mit HTTPS merken sich Browser ein Jahr lang, dass diese Adresse nur verschlüsselt erreichbar ist. Zurück zu HTTP geht es unter derselben Adresse also nicht so leicht.
 
-Offene Seiten erfahren über eine dauerhaft offene Verbindung (Server-Sent Events), dass sich etwas geändert hat. Caddy braucht dafür nichts. Andere Proxys dürfen Antworten von `/api/v1/households/*/events` nicht puffern, und ihr Zeitlimit für stille Verbindungen muss über 60 Sekunden liegen. Pro Konto sind höchstens 5 solche Verbindungen offen, auf dem ganzen Server 1000.
+Offene Seiten erfahren über eine dauerhaft offene Verbindung (Server-Sent Events), dass sich etwas geändert hat. Caddy braucht dafür nichts. Andere Proxys dürfen Antworten von `/api/v1/households/*/events` nicht puffern, und ihr Zeitlimit für stille Verbindungen muss über 60 Sekunden liegen. Pro Konto sind höchstens 5 solche Verbindungen offen, auf dem ganzen Server 1000. Wer keine bekommt, kann alles benutzen und sieht Änderungen der anderen erst beim nächsten Laden.
 
 Schreibt der Proxy ein Zugriffslog, stehen darin auch Einladungslinks. Wer einen gültigen Link kennt, kann der WG beitreten.
 
@@ -234,6 +247,8 @@ Probiere die Wiederherstellung einmal aus, bevor du sie brauchst. Das geht auf d
 
 Die App passt die Datenbank beim Start selbst an.
 
+**Von 0.1.1 auf 0.2.0:** Neu sind die Einstellungen `LIMIT_SHOPPING_ITEMS` und `LIMIT_TASKS_PER_HOUSEHOLD`; ohne sie gilt der Standard. Mit einem anderen Proxy als Caddy lies vorher unter [HTTPS](#https), was er für offene Verbindungen braucht. Buchungen und Salden bleiben unverändert. Auch wenn 0.1.1 danach noch startet, geh nur mit dem Backup dorthin [zurück](#zurück-nach-einem-missglückten-update): Auf der angepassten Datenbank lassen sich mit 0.1.1 keine wiederkehrenden Ausgaben mehr erstellen, und eine WG, die nur Listen hat, löscht es beim Auszug der letzten Person sofort.
+
 **PostgreSQL:** `docker compose pull db && docker compose up -d --wait` holt Sicherheitsupdates von PostgreSQL 17. Eine neue Hauptversion wie 18 kann die vorhandenen Daten nicht lesen. Sie braucht ein Backup, leere Volumes und die Wiederherstellung.
 
 Wer ein Image ganz genau festlegen will, hängt seinen Digest an: `ghcr.io/morzan4444/mitenand@sha256:...`. Das geht ebenso für das Node-Image im `Dockerfile` und für PostgreSQL in `compose.yaml`. Sicherheitsupdates kommen dann nur noch, wenn du den Digest anpasst.
@@ -284,7 +299,7 @@ Die Grenzen schützen davor, dass einzelne Personen den Server für alle füllen
 - **Aussperren:** Mit vielen falschen Passwörtern aus vielen Netzen lässt sich ein Konto für kurze Zeit sperren. Ein neues Passwort hebt die Sperre auf, ausser jemand hat auch die Links dafür aufgebraucht (nächster Punkt).
 - **Passwort zurücksetzen:** Pro Adresse verschickt die App in 24 Stunden höchstens 5 Links an Anfragen aus demselben Netz und 10 insgesamt. Wer eine Adresse kennt, kann diese Links von mehreren Netzen aus aufbrauchen. Dann kann die Person ihr Passwort bis zu 24 Stunden lang nicht zurücksetzen. Ist gleichzeitig ihr Konto gesperrt, kommt sie erst wieder hinein, wenn die Sperre endet.
 - **Plätze für WGs:** Ein einzelnes Konto kann jeden Tag 5 der `LIMIT_HOUSEHOLDS_TOTAL` Plätze belegen, indem es WGs erstellt, etwas bucht oder auf eine Liste setzt und wieder auszieht. Solche WGs verschwinden erst nach 12 Monaten ohne Aktivität. `LIMIT_HOUSEHOLD_CREATIONS_PER_DAY` bestimmt, wie viele es sind.
-- **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten.
+- **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten. Rund 200 genügen, um alle offenen Verbindungen zu belegen; bei den anderen erscheinen Änderungen dann nicht mehr von selbst.
 - **Einladungslinks:** Wer einen offenen Link kennt, kann beitreten. Ein Link gilt 7 Tage, Admins können ihn vorher widerrufen. Wenn ein Admin jemanden austrägt oder selbst geht, verfallen alle offenen Links der WG.
 - **Protokolle:** Die App schreibt die IP-Adresse jeder Anfrage ins Protokoll. Das sind persönliche Daten, ebenso in den Protokollen deines Reverse Proxys.
 

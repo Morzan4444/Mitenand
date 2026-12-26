@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import { day, flat } from '../support/money.ts'
 import { check } from '../support/screens.ts'
-import { db, expect, PASSWORD, signUp, test } from '../support/test.ts'
+import { api, db, expect, PASSWORD, signUp, test } from '../support/test.ts'
 
 const main = (page: Page) => page.getByRole('main')
 const alert = (page: Page) => page.getByRole('alert')
@@ -33,6 +34,47 @@ test('die eigenen Daten als Datei herunterladen', async ({ page }) => {
   await page.getByRole('button', { name: 'Daten herunterladen' }).click()
   await expect(alert(page)).toContainText('In einer Stunde geht es wieder')
   expect(requests).toBe(1)
+})
+
+test('Listen: der Export enthält das Eigene, und nach dem Löschen bleibt es ohne Namen für die anderen', async ({ page, newPerson }) => {
+  test.slow()
+  const { hid, url, anna, caro } = await flat(page, newPerson)
+  const add = (path: string, content: object, by = caro) =>
+    api(by.context, 'POST', `/households/${hid}/${path}`, { id: randomUUID(), ...content })
+  await add('shopping', { name: 'Milch', quantity: '2 l' })
+  await add('shopping', { name: 'Annas Brot' }, anna)
+  await add('tasks', { title: 'Altglas wegbringen', note: 'bis\n20 Uhr', assigneeId: caro.id, dueOn: day(1) }, anna)
+  await add('tasks', { title: 'Annas Aufgabe', assigneeId: anna.id }, anna)
+  const own = caro.page
+  await own.goto(url('/lists/shopping'))
+  await expect(main(own)).toContainText('Milch')
+
+  await own.goto('/account')
+  const download = own.waitForEvent('download')
+  await own.getByRole('button', { name: 'Daten herunterladen' }).click()
+  const text = await readFile(await (await download).path(), 'utf8')
+  const [me, other] = [{ name: 'Caro', me: true }, { name: 'Anna', me: false }]
+  expect(JSON.parse(text).households).toMatchObject([
+    {
+      shopping: [{ name: 'Milch', quantity: '2 l' }],
+      tasks: [{ title: 'Altglas wegbringen', note: 'bis\n20 Uhr', assignee: me, dueOn: day(1), createdBy: other, doneAt: null }],
+    },
+  ])
+  expect(text).not.toMatch(/Annas (Brot|Aufgabe)/)
+
+  await own.goto('/account/delete')
+  await deleteAccount(own)
+  await expect(own.getByRole('heading', { name: 'Dein Konto ist gelöscht' })).toBeVisible()
+  expect(await own.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
+
+  await page.goto(url('/lists/shopping'))
+  await expect(page.getByRole('checkbox', { name: 'Milch 2 l' })).toBeVisible()
+  await page.goto(url('/lists/tasks'))
+  const task = page.getByRole('list', { name: 'Offen' }).getByRole('listitem').filter({ hasText: 'Altglas wegbringen' })
+  await expect(task).toBeVisible()
+  await expect(main(page)).not.toContainText('Caro')
+  await page.getByRole('checkbox', { name: 'Altglas wegbringen' }).click()
+  await expect(task).toHaveCount(0)
 })
 
 test('Konto löschen: zuerst die Folgen und der offene Saldo, dann Passwort und Bestätigung', async ({ page, newPerson }) => {

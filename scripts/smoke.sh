@@ -128,7 +128,7 @@ for attempt in "copy (select 1) to program 'true'" "alter role wgapp superuser" 
   grep -q 'permission denied' "$work/refused" || fail "Unexpected answer to: $attempt"
 done
 
-step "Creating an account, an expense and a receipt"
+step "Creating an account, an expense, a receipt and a task"
 login='"password":"a-long-password"'
 post /api/v1/auth/register "{\"email\":\"anna@example.com\",\"name\":\"Anna\",$login}"
 token="$(sql 'select text from email_outbox' | sed -n 's/.*[?&#]token=\([A-Za-z0-9_-]*\).*/\1/p')"
@@ -145,13 +145,16 @@ call "$in_household/entries/$entry/receipts?id=$receipt" \
   --form "file=@\"$ROOT/apps/web/public/icon-512.png\";type=image/png" >/dev/null
 call "$in_household/receipts/$receipt" >"$work/before.webp"
 [ -s "$work/before.webp" ] || fail "The receipt is empty"
+task=44444444-4444-4444-8444-444444444444
+post "$in_household/tasks" "{\"id\":\"$task\",\"title\":\"Velo\",\"assigneeId\":\"$member\",\"dueOn\":\"2027-01-31\"}" >/dev/null
 
 step "Checking the live updates"
 # As the real user of the database. Stays open, because the app has to stop in spite of it.
 call "$in_household/events" --no-buffer >"$work/events" 2>/dev/null &
 stream=$!
 wait_for 10 "stream of events" test -s "$work/events"
-post "$in_household/shopping" '{"id":"33333333-3333-4333-8333-333333333333","name":"Milch"}' >/dev/null
+item=33333333-3333-4333-8333-333333333333
+post "$in_household/shopping" "{\"id\":\"$item\",\"name\":\"Milch\"}" >/dev/null
 wait_for 5 "message about the shopping list" grep -q '^data: shopping$' "$work/events"
 
 step "Replacing the app container"
@@ -165,5 +168,9 @@ call "$in_household/entries" >"$work/entries"
 grep -q "$entry" "$work/entries" || fail "The expense is gone"
 call "$in_household/receipts/$receipt" >"$work/after.webp"
 cmp "$work/before.webp" "$work/after.webp" || fail "The receipt has changed"
+call "$in_household/shopping" >"$work/shopping"
+grep -q "$item" "$work/shopping" || fail "The shopping item is gone"
+call "$in_household/tasks" >"$work/tasks"
+grep -q "$task" "$work/tasks" || fail "The task is gone"
 
 step "PASSED"

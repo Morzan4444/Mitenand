@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { entries, households, users } from '../src/db/schema.js'
+import { emailOutbox, entries, households, users } from '../src/db/schema.js'
 import { createHousehold, createTestApp } from './helpers.js'
 
 // Names and descriptions that say something else than they show, or show nothing.
@@ -39,6 +39,10 @@ async function setUp() {
       send('POST', `${url}/expenses`, expense(text)),
       send('POST', `${url}/payments`, payment),
       send('POST', `${url}/recurring`, { ...template, startOn, rhythm }),
+      send('POST', `${url}/shopping`, { id: randomUUID(), name: text }),
+      send('POST', `${url}/shopping`, { id: randomUUID(), name: 'Milch', quantity: text }),
+      send('POST', `${url}/tasks`, { id: randomUUID(), title: text }),
+      send('POST', `${url}/tasks`, { id: randomUUID(), title: 'Putzen', note: text }),
       t.app.inject({
         method: 'POST',
         url: '/api/v1/auth/register',
@@ -46,7 +50,7 @@ async function setUp() {
       }),
     ]
   }
-  return { householdId, userId, url, send, expense, all }
+  return { householdId, userId, headers, url, send, expense, all }
 }
 const code = (res: { statusCode: number; body: string }) => [res.statusCode, JSON.parse(res.body).error?.code]
 
@@ -98,4 +102,42 @@ test('was schon gespeichert ist, bleibt lesbar und änderbar', async () => {
   const household = await send('PATCH', url, { currency: 'CHF' })
   expect([household.statusCode, household.json().name]).toEqual([200, old])
   expect((await send('PATCH', '/me', { name: 'Anna' })).json().name).toBe('Anna')
+})
+
+test('HTML in den Listen ist gewöhnlicher Text: gespeichert wie getippt, nie als Seite ausgeliefert und in keiner E-Mail', async () => {
+  const { url, headers, send } = await setUp()
+  const html = '<img src=x onerror="alert(1)">'
+  const note = `</script>\n${html}`
+  const sent = [
+    await send('POST', `${url}/shopping`, { id: randomUUID(), name: html, quantity: '<b>2</b>' }),
+    await send('POST', `${url}/tasks`, { id: randomUUID(), title: html, note }),
+  ]
+  expect(sent.map((res) => res.statusCode)).toEqual([201, 201])
+  const read = (path: string) => t.app.inject({ url: `/api/v1${path}`, headers })
+  const [shopping, tasks, own] = await Promise.all([`${url}/shopping`, `${url}/tasks`, '/me/export'].map(read))
+  expect(shopping!.json().items).toMatchObject([{ name: html, quantity: '<b>2</b>' }])
+  expect(tasks!.json().tasks).toMatchObject([{ title: html, note }])
+  expect(own!.json().households).toMatchObject([{ shopping: [{ name: html }], tasks: [{ title: html, note }] }])
+  expect(own!.headers['content-disposition']).toMatch(/^attachment/)
+  for (const res of [shopping!, tasks!, own!, ...sent]) {
+    expect(res.headers).toMatchObject({ 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff' })
+  }
+  const mails = await t.db.select().from(emailOutbox)
+  expect(JSON.stringify(mails)).not.toContain('onerror')
+})
+
+test('zu lange Texte und zu grosse Anfragen an die Listen lehnt der Server ab', async () => {
+  const { url, send } = await setUp()
+  const item = (more: object) => send('POST', `${url}/shopping`, { id: randomUUID(), name: 'x', ...more })
+  const task = (more: object) => send('POST', `${url}/tasks`, { id: randomUUID(), title: 'x', ...more })
+  const x = (length: number) => 'x'.repeat(length)
+  const longest = await Promise.all([item({ name: x(100), quantity: x(40) }), task({ title: x(200), note: x(2000) })])
+  expect(longest.map((res) => res.statusCode)).toEqual([201, 201])
+  const ids = (length: number) => ({ ids: Array.from({ length }, () => randomUUID()) })
+  expect((await send('POST', `${url}/shopping/remove`, ids(300))).statusCode).toBe(204)
+  const tooLong = [item({ name: x(101) }), item({ quantity: x(41) }), task({ title: x(201) }), task({ note: x(2001) }), send('POST', `${url}/shopping/remove`, ids(301))]
+  for (const res of await Promise.all(tooLong)) expect(code(res)).toEqual([400, 'VALIDATION_ERROR'])
+  for (const res of [await item({ name: x(1024 * 1024) }), await task({ note: x(1024 * 1024) })]) {
+    expect(code(res)).toEqual([413, 'PAYLOAD_TOO_LARGE'])
+  }
 })
