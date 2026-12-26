@@ -50,6 +50,8 @@ test.each([
 test.each([
   [0, 'NETWORK_ERROR', 'Keine Verbindung'],
   [500, 'INTERNAL_ERROR', 'Das hat leider nicht geklappt'],
+  // From a proxy while the server restarts.
+  [404, 'UNKNOWN', 'Das hat leider nicht geklappt'],
 ])('%i beim Aktualisieren: Daten und Eingaben bleiben, mit einem einzigen Hinweis', async (status, code, text) => {
   const queryClient = await show()
   await userEvent.type(screen.getByLabelText('inner'), 'getippt')

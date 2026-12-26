@@ -357,7 +357,7 @@ test('Hinzufügen wird bestätigt, auch weit weg vom Ende der Liste, und ein Dop
   await openList(page, hid)
   await nameField(page).fill('Milch')
   await page.getByRole('button', { name: 'Hinzufügen' }).dblclick()
-  await expect(page.getByRole('status')).toHaveText('Milch hinzugefügt')
+  await expect(page.getByRole('status').filter({ hasText: 'Milch' })).toHaveText('Milch hinzugefügt')
   await expect(openItems(page)).toHaveCount(1)
   await expect(page.getByText('Bitte ausfüllen.')).toHaveCount(0)
   await page.waitForTimeout(600)
@@ -541,7 +541,7 @@ test('abmelden mit wartenden Änderungen fragt zuerst', async ({ page }) => {
   const question = page.getByRole('group', { name: '2 Änderungen an der Einkaufsliste sind noch nicht angekommen.' })
   await expect(question).toBeFocused()
   await question.getByRole('button', { name: 'Abbrechen' }).click()
-  await expect(logout).toBeVisible()
+  await expect(logout).toBeFocused()
   expect(await deviceKeys(page)).toContainEqual(expect.stringContaining(':op:'))
   await logout.click()
   await page.getByRole('button', { name: 'Trotzdem abmelden' }).click()
@@ -584,4 +584,50 @@ test('zwei Fenster zeigen dieselben wartenden Änderungen', async ({ page, conte
   expect(await db('select name, checked_at is not null as checked from shopping_items where household_id = $1', [hid])).toEqual([
     { name: 'Milch', checked: true },
   ])
+})
+
+test('kommen die Änderungen an, während die Frage vor dem Abmelden offen ist, ist der Fokus wieder bei «Abmelden»', async ({ page }) => {
+  const hid = await alone(page)
+  await openList(page, hid)
+  await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
+  await add(page, 'Milch')
+  await page.getByRole('link', { name: 'Dein Konto' }).click()
+  await page.getByRole('button', { name: 'Abmelden', exact: true }).click()
+  await expect(page.getByRole('group', { name: '1 Änderung' })).toBeFocused()
+  await page.unroute('**/shopping')
+  await expect(page.getByRole('button', { name: 'Abmelden', exact: true })).toBeFocused({ timeout: 15_000 })
+  expect(await stored(page, hid)).toEqual(['Milch'])
+})
+
+test('der Hinweis auf wartende Änderungen erscheint in einem Element, das schon da war', async ({ page, context }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch'])
+  await openList(page, hid)
+  const hint = page.locator('.offline[role=status]')
+  await expect(hint).toHaveText('')
+  await hint.evaluate((element) => element.setAttribute('data-seen', ''))
+  await context.setOffline(true)
+  await box(page, 'Milch').click()
+  await expect(page.locator('.offline[data-seen]')).toHaveText('1 Änderung wartet auf Verbindung')
+})
+
+test('hakt jemand den Eintrag im offenen Formular ab, bleibt der Fokus, wo er ist', async ({ page }) => {
+  const hid = await alone(page)
+  await stock(page, hid, ['Milch', 'Brot'])
+  await openList(page, hid)
+  const { items } = await api<{ items: { id: string }[] }>(page.context(), 'GET', `/households/${hid}/shopping`)
+  const setChecked = (checked: boolean) => api(page.context(), 'PATCH', `/households/${hid}/shopping/${items[0]!.id}`, { checked })
+  const form = (name: string) => page.getByRole('list', { name }).getByLabel('Menge')
+  await page.getByRole('button', { name: 'Milch bearbeiten' }).click()
+  await expect(page.getByLabel('Name')).toBeFocused()
+  await nameField(page).fill('Te')
+  await setChecked(true)
+  await expect(form('Im Korb')).toBeVisible()
+  await expect(nameField(page)).toBeFocused()
+
+  // Whoever is typing in the form stays in the same field.
+  await form('Im Korb').fill('2')
+  await setChecked(false)
+  await expect(form('Offen')).toBeFocused()
+  await expect(form('Offen')).toHaveValue('2')
 })

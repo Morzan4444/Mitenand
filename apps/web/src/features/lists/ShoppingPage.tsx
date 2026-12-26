@@ -9,6 +9,7 @@ import { Page } from '../../components/Page'
 import { errorText, t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import type { FromShopping } from '../money/NewExpensePage'
+import { focusNext } from './focusNext'
 import { TOO_OLD } from './outbox'
 import { useRepeatedTap } from './useRepeatedTap'
 import { useShopping, type Failed, type ItemChanges, type ListItem } from './useShopping'
@@ -44,11 +45,11 @@ export function ShoppingPage() {
     setEditing(undefined)
   }, [isGone])
   const vanishedNotice = useRef<HTMLDivElement>(null)
-  /** Whether the form that was closed last had the focus. */
-  const hadFocus = useRef(false)
+  /** Which control of the form has the focus when it opens, or had it when it closed; -1 for none. */
+  const focused = useRef(-1)
   useEffect(() => {
     // Whoever is typing somewhere else must not be interrupted.
-    if (vanished && hadFocus.current) vanishedNotice.current?.focus({ preventScroll: true })
+    if (vanished && focused.current >= 0) vanishedNotice.current?.focus({ preventScroll: true })
   }, [vanished])
 
   const title = () => document.querySelector('h1')?.focus({ preventScroll: true })
@@ -62,7 +63,7 @@ export function ShoppingPage() {
         {editing?.item.id === item.id ? (
           <ItemForm
             editing={editing}
-            hadFocus={hadFocus}
+            focused={focused}
             onEdit={setEditing}
             onSave={(changes) => {
               if (Object.keys(changes).length > 0) change(item.id, changes)
@@ -83,6 +84,7 @@ export function ShoppingPage() {
             }}
             onEdit={() => {
               setVanished(undefined)
+              focused.current = 0
               setEditing({ item, name: item.name, quantity: item.quantity ?? '' })
             }}
           />
@@ -96,11 +98,10 @@ export function ShoppingPage() {
         {() => (
           <>
             <AddForm onAdd={add} refused={failed?.ids ?? []} />
-            {(waiting > 0 || isOffline) && (
-              <p role="status" className="offline">
-                {waiting === 0 ? t('shopping.offline') : waiting === 1 ? t('shopping.waiting.one') : t('shopping.waiting', { count: String(waiting) })}
-              </p>
-            )}
+            {/* Always there, so that screen readers notice the change. */}
+            <p role="status" className="offline">
+              {connectionText(waiting, isOffline)}
+            </p>
             {(failed || vanished) && (
               <Messages>
                 {failed && <FailedNotice failed={failed} onDone={title} />}
@@ -167,6 +168,11 @@ export function ShoppingPage() {
       </Loaded>
     </Page>
   )
+}
+
+function connectionText(waiting: number, isOffline: boolean): string {
+  if (waiting === 0) return isOffline ? t('shopping.offline') : ''
+  return waiting === 1 ? t('shopping.waiting.one') : t('shopping.waiting', { count: String(waiting) })
 }
 
 /** Stay in view, because what they are about may be far down in the list. */
@@ -327,7 +333,7 @@ function ItemRow({ item: { id, name, quantity, checkedAt }, onCheck, onEdit }: R
           checked={checkedAt !== null}
           onChange={({ target }) => {
             onCheck(target.checked)
-            focusNext(target)
+            focusNext(target.closest('li'))
           }}
         />
         <span>
@@ -349,22 +355,24 @@ function ItemRow({ item: { id, name, quantity, checkedAt }, onCheck, onEdit }: R
 
 interface ItemFormProps {
   editing: Editing
-  /** Set when the form closes. */
-  hadFocus: RefObject<boolean>
+  /** The form also closes and opens when somebody else checks the item and it moves to the other list. */
+  focused: RefObject<number>
   onEdit: (editing: Editing) => void
   onSave: (changes: ItemChanges) => void
   onRemove: () => void
 }
 
-function ItemForm({ editing, hadFocus, onEdit, onSave, onRemove }: ItemFormProps) {
+function ItemForm({ editing, focused, onEdit, onSave, onRemove }: ItemFormProps) {
   const first = useRef<HTMLInputElement>(null)
   // The clean-up of a layout effect runs while the form is still in the document.
   useLayoutEffect(() => {
-    const form = first.current!.form!
+    const { elements } = first.current!.form!
+    const control = elements[focused.current]
+    if (control instanceof HTMLElement) control.focus()
     return () => {
-      hadFocus.current = form.contains(document.activeElement)
+      focused.current = [...elements].indexOf(document.activeElement!)
     }
-  }, [hadFocus])
+  }, [focused])
   const { item, name, quantity } = editing
   const save = () => {
     const changes: ItemChanges = {}
@@ -380,7 +388,6 @@ function ItemForm({ editing, hadFocus, onEdit, onSave, onRemove }: ItemFormProps
         label={t('field.name')}
         value={name}
         onChange={(event) => onEdit({ ...editing, name: event.target.value })}
-        autoFocus
         {...NAME}
       />
       <TextField
@@ -402,7 +409,7 @@ function ItemForm({ editing, hadFocus, onEdit, onSave, onRemove }: ItemFormProps
           aria-label={t('shopping.removeNamed', { name: item.name })}
           onClick={({ currentTarget }) => {
             onRemove()
-            focusNext(currentTarget)
+            focusNext(currentTarget.closest('li'))
           }}
         >
           {t('shopping.remove')}
@@ -410,12 +417,4 @@ function ItemForm({ editing, hadFocus, onEdit, onSave, onRemove }: ItemFormProps
       </div>
     </Form>
   )
-}
-
-/** Before an item leaves its list, moves the focus to the one that takes its place. */
-function focusNext(control: HTMLElement): void {
-  const row = control.closest('li')
-  const neighbour = row?.nextElementSibling ?? row?.previousElementSibling
-  const next = neighbour?.querySelector<HTMLElement>('input') ?? control.closest('main')?.querySelector('h1')
-  next?.focus({ preventScroll: next.tagName === 'H1' })
 }

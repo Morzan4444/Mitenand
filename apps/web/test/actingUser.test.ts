@@ -73,3 +73,11 @@ test('ist jemand anderes angemeldet, lädt die App neu, statt die Änderung zu w
   expect(queryClient.getQueryData(householdsQuery.queryKey)).toBeUndefined()
   expect(requests.filter(([method]) => method === 'PATCH')).toHaveLength(1)
 })
+
+test('was auf eine Verbindung gewartet hat, behält die Person, der es gehört', async () => {
+  await signIn(createQueryClient(), ben)
+  const params = { path: { hid: 'h' } }
+  const body = { id: 'x', name: 'Tee' }
+  await call(client.POST('/api/v1/households/{hid}/shopping', { ...options, params, body, headers: { 'x-acting-user': 'a' } }))
+  expect(requests).toEqual([['POST', 'a']])
+})

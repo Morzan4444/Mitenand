@@ -1,7 +1,6 @@
 import { newId } from '../../api/client'
-import { PREFIX } from './deviceStore'
+import { SENDER_KEY as KEY } from './deviceStore'
 
-const KEY = `${PREFIX}sender`
 /** Longer than one request may take, see outbox.ts. */
 const LEASE_MS = 30_000
 /** So that two windows that begin at the same moment notice each other. */

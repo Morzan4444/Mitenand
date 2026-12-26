@@ -7,7 +7,10 @@ import type { ItemChanges, ListItem, Operation } from './overlay'
 //   lists:<userId>:op:<hid>:<opId>    one change that the server has not confirmed
 //   lists:sender                      which window is sending, see sender.ts
 // Every change has a key of its own, so that two windows never overwrite each other's.
-export const PREFIX = 'lists:'
+const PREFIX = 'lists:'
+export const SENDER_KEY = `${PREFIX}sender`
+/** How many ids belong into the keys of each kind. */
+const PARTS: Record<string, number | undefined> = { me: 1, households: 1, items: 2, op: 3 }
 /** To be raised whenever the stored form changes. Whatever is from another version is removed. */
 const VERSION = 1
 
@@ -55,7 +58,7 @@ class Storage {
     attempt(() => localStorage.removeItem(key))
   }
   isOnlyInMemory = (key: string) => this.#memory.has(key)
-  /** Another window has written something newer. */
+  /** Leaves what is in localStorage, for example because another window has written something newer. */
   forgetMemory = (key: string) => void this.#memory.delete(key)
 }
 
@@ -114,9 +117,27 @@ export class DeviceStore {
    * the lists would otherwise open for anybody who picks up the device. If somebody else has signed
    * in through another window, what that one has stored since stays.
    */
-  leave({ nobodyIsSignedIn = false } = {}): void {
+  leave({ nobodyIsSignedIn = false, byOtherWindow = false } = {}): void {
+    if (byOtherWindow) {
+      // What is stored may already be from the next person, or from the same one signed in again.
+      this.#keys().forEach(({ key, kind }) => kind !== 'op' && this.#storage.forgetMemory(key))
+      this.#user = undefined
+      return this.changed()
+    }
     this.#remove(({ user, kind }) => kind !== 'op' && (nobodyIsSignedIn || user === this.#user))
     this.#user = undefined
+    this.changed()
+  }
+  /** Somebody has signed out in another window, which has removed everything there was at that time. */
+  signedOut(user: string, at: number): void {
+    this.#keys()
+      .filter((key) => key.user === user)
+      .forEach(({ key, kind }) => {
+        if (kind !== 'op') return this.#storage.forgetMemory(key)
+        const operation = this.#storage.read(key, isOperation)
+        // Later ones are from the same person signed in again.
+        if (operation && operation.at <= at) this.#storage.remove(key)
+      })
     this.changed()
   }
   /** Removes everything of everybody. */
@@ -129,10 +150,11 @@ export class DeviceStore {
   households = () => this.#read('households', isListOf(isHousehold))
   setHouseholds = (households: KnownHousehold[]) =>
     this.#write('households', households.map(({ id, name }) => ({ id, name })))
-  /** For somebody who lives only in these households. */
-  keepHouseholds(ids: string[]): void {
-    this.#remove(({ user, hid }) => user === this.#user && hid !== undefined && !ids.includes(hid))
-    this.changed()
+  /** All households of which something is stored, no matter for whom. */
+  householdIds(): Set<string> {
+    const lists = this.#keys().filter(({ kind }) => kind === 'households')
+    const households = lists.flatMap(({ key }) => this.#storage.read(key, isListOf(isHousehold)) ?? [])
+    return new Set([...households.map(({ id }) => id), ...this.#keys().flatMap(({ hid }) => hid ?? [])])
   }
   dropHousehold(hid: string): void {
     this.#remove((key) => key.user === this.#user && key.hid === hid)
@@ -154,7 +176,10 @@ export class DeviceStore {
       .flatMap(({ key, user, kind, hid, opId }): QueuedOperation[] => {
         if (user !== this.#user || kind !== 'op' || !hid) return []
         const operation = this.#storage.read(key, isOperation)
-        return operation && operation.opId === opId ? [{ ...operation, hid }] : []
+        if (!operation) return []
+        if (operation.opId === opId) return [{ ...operation, hid }]
+        this.#storage.remove(key)
+        return []
       })
       .sort((a, b) => a.at - b.at || (a.opId < b.opId ? -1 : 1)))
   }
@@ -175,10 +200,15 @@ export class DeviceStore {
   /** Whether a change would be lost if this window were closed or loaded again. */
   hasUnsaved = () => this.#keys().some(({ key, kind }) => kind === 'op' && this.#storage.isOnlyInMemory(key))
 
+  /** Removes those that this app would not write. */
   #keys(): StoredKey[] {
     return this.#storage.keys().flatMap((key) => {
-      const [, user, kind, hid, opId] = key.split(':')
-      return user !== undefined && kind !== undefined ? [{ key, user, kind, hid, opId }] : []
+      if (key === SENDER_KEY) return []
+      const [, user = '', kind = '', hid, opId, ...rest] = key.split(':')
+      const parts = [user, hid, opId].filter((part) => part !== undefined)
+      if (PARTS[kind] === parts.length && parts.every(Boolean) && rest.length === 0) return [{ key, user, kind, hid, opId }]
+      this.#storage.remove(key)
+      return []
     })
   }
   #remove(condition: (key: StoredKey) => boolean): void {

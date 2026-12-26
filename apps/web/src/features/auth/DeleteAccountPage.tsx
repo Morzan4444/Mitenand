@@ -15,9 +15,11 @@ import { lastKnown } from '../lists/lastKnown'
 import { EntryRow } from '../money/EntryRow'
 import { ownBalance, People } from '../money/people'
 import { ExportButton } from './ExportButton'
+import { useMe } from './guards'
 
 /** First what will happen and the password, then the question whether it is really meant. */
 export function DeleteAccountPage() {
+  const me = useMe()
   const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
   const [asking, setAsking] = useState(false)
@@ -28,7 +30,7 @@ export function DeleteAccountPage() {
     onSuccess: async () => {
       lastHousehold.forget()
       await signOut(queryClient)
-      lastKnown(queryClient).forgetAll()
+      lastKnown(queryClient).forgetAll(me.id)
       // A full page load leaves nothing of this person in memory, and "back" does not lead here.
       window.location.replace('/account/deleted')
     },

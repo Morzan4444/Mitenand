@@ -768,6 +768,11 @@ td {
   color: var(--ink-soft);
 }
 
+/* Takes no room, but stays there for screen readers. */
+.offline:empty {
+  margin-top: calc(-1 * var(--space-5));
+}
+
 /* Stays in view while the list is scrolled. */
 .messages {
   position: sticky;

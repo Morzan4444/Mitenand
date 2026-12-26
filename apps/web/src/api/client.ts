@@ -36,9 +36,14 @@ export class ApiError extends Error {
 
 export const hasCode = (error: unknown, code: string) => error instanceof ApiError && error.code === code
 
-/** There was no answer, or one that says that the server is not running properly. */
+/**
+ * There was no answer, or one that says nothing about what was asked for: the server is not running
+ * properly or wants to be asked later. Without a code of ours, the answer comes from something in
+ * between, for example a proxy while the server restarts.
+ */
 export const isUnreachable = (error: unknown) =>
-  error instanceof ApiError && (error.code === 'NETWORK_ERROR' || error.status >= 500)
+  error instanceof ApiError &&
+  (['NETWORK_ERROR', 'UNKNOWN'].includes(error.code) || error.status >= 500 || [408, 429].includes(error.status))
 
 /** The data of a successful request; throws an ApiError otherwise. */
 export async function call<T>(request: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {

@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { ApiError, call, client, hasCode, newId } from '../../api/client'
+import { ApiError, call, client, hasCode, isUnreachable, newId } from '../../api/client'
 import { shoppingQuery, type ListItem } from '../../api/lists'
 import { refreshSoon } from '../../api/queries'
 import type { DeviceStore, QueuedOperation } from './deviceStore'
@@ -151,12 +151,15 @@ export class Outbox {
   async #sendAll(isMyTurn: () => boolean): Promise<'done' | 'later'> {
     // A household for which the server has a problem does not hold up the others.
     const blocked = new Set<string>()
+    const tried = new Set<string>()
     for (;;) {
       this.#store.readAgain()
       const user = this.#store.user
       const next = this.#waiting().find(({ hid }) => !blocked.has(hid))
       if (user === undefined || !next) return blocked.size > 0 ? 'later' : 'done'
-      if (!isMyTurn()) return 'later'
+      // Whatever the reason that it is still there, it is not repeated without a pause.
+      if (tried.has(next.opId) || !isMyTurn()) return 'later'
+      tried.add(next.opId)
       if (Date.now() - next.at > MAX_AGE) {
         this.#fail(next, TOO_OLD)
         continue
@@ -265,8 +268,7 @@ function judge(operation: Operation, error: unknown): Verdict {
   // Until the same person has signed in again. If it is somebody else, everything is removed.
   if (status === 401 || hasCode(error, 'OTHER_USER')) return 'noConnection'
   if (status === 0 || status === 408 || status === 429) return 'noConnection'
-  // Without a code it comes from something in between, for example a proxy while the server restarts.
-  if (status >= 500 || code === 'UNKNOWN') return 'serverProblem'
+  if (status >= 500 || isUnreachable(error)) return 'serverProblem'
   if (code === 'MOVED_OUT') return 'householdGone'
   if (status === 404) return operation.kind === 'change' ? 'itemGone' : 'householdGone'
   return 'refused'

@@ -12,7 +12,7 @@ import {
 } from '@tanstack/react-query'
 import { ApiError, call, client, hasCode, showUser } from './client'
 import { withDistinctNames } from './names'
-import { onChangeInOtherWindow, tellOtherWindows } from './otherWindows'
+import { onChangeInOtherWindow, sessionMark, tellOtherWindows } from './otherWindows'
 import type { paths } from './schema'
 
 export type Json<Path extends keyof paths> = paths[Path] extends {
@@ -32,14 +32,23 @@ export const meQuery = queryOptions({
   // A second line of defence: windows tell each other about a new session, see otherWindows.ts.
   refetchOnWindowFocus: 'always',
   queryFn: async (): Promise<User | null> => {
-    try {
-      return await call(client.GET('/api/v1/me'))
-    } catch (error) {
-      if (hasCode(error, 'UNAUTHENTICATED')) return null
-      throw error
+    for (;;) {
+      const session = sessionMark.get()
+      const me = await askMe()
+      // Otherwise somebody has signed in or out in the meantime, maybe in another window.
+      if (sessionMark.get() === session) return me
     }
   },
 })
+
+async function askMe(): Promise<User | null> {
+  try {
+    return await call(client.GET('/api/v1/me'))
+  } catch (error) {
+    if (hasCode(error, 'UNAUTHENTICATED')) return null
+    throw error
+  }
+}
 
 export const householdsQuery = queryOptions({
   queryKey: ['households'],
@@ -217,13 +226,13 @@ export function createQueryClient(): QueryClient {
     },
   })
   forgetOnUserChange(queryClient)
-  onChangeInOtherWindow(() => startOver(queryClient))
+  onChangeInOtherWindow(() => startOver(queryClient, { byOtherWindow: true }))
   return queryClient
 }
 
 /** The session belongs to somebody else now. */
-function startOver(queryClient: QueryClient): void {
-  forget(queryClient)
+function startOver(queryClient: QueryClient, change?: UserChange): void {
+  forget(queryClient, change)
   // Without `me`, no screen of the previous person stays, and with it no button to press.
   void queryClient.resetQueries(meQuery)
 }
@@ -260,18 +269,23 @@ function forgetOnUserChange(queryClient: QueryClient): void {
   })
 }
 
-const forgetters = new WeakMap<QueryClient, (() => void)[]>()
+interface UserChange {
+  /** That window has already taken care of what is stored on the device. */
+  byOtherWindow: boolean
+}
+type Forgetter = (change?: UserChange) => void
+const forgetters = new WeakMap<QueryClient, Forgetter[]>()
 
 /** For what belongs to the signed-in person but is not in the cache. */
-export const onUserChange = (queryClient: QueryClient, listener: () => void) =>
+export const onUserChange = (queryClient: QueryClient, listener: Forgetter) =>
   void forgetters.set(queryClient, [...(forgetters.get(queryClient) ?? []), listener])
 
-function forget(queryClient: QueryClient): void {
+function forget(queryClient: QueryClient, change?: UserChange): void {
   queryClient.removeQueries({ predicate: isNotMe })
   // Those that still wait for their turn would run in the name of the next person.
   const mutations = queryClient.getMutationCache()
   mutations.findAll({ mutationKey: ['household'] }).forEach((mutation) => mutations.remove(mutation))
-  forgetters.get(queryClient)?.forEach((listener) => listener())
+  forgetters.get(queryClient)?.forEach((listener) => listener(change))
 }
 
 /** Takes over a new session. */
@@ -283,6 +297,8 @@ export const signOut = (queryClient: QueryClient) => setMe(queryClient, null)
 async function setMe(queryClient: QueryClient, user: User | null): Promise<void> {
   // An answer that is still on its way belongs to the previous session.
   await queryClient.cancelQueries(meQuery)
+  // First, so that no other window still acts on an older answer. Signing out removes it, see LastKnown.
+  if (user) sessionMark.renew()
   storeMe(queryClient, user)
 }
 
