@@ -1,3 +1,4 @@
+import { attempt } from '../attempt'
 import { newId } from './client'
 
 // All windows share the session cookie. After somebody signs in or out in one of them, a request
@@ -18,15 +19,6 @@ export const sessionMark = {
   remove: () => attempt(() => localStorage.removeItem(MARK)),
 }
 const MARK = 'session'
-
-/** localStorage throws if it is full or blocked. Then nothing else is stored there either. */
-function attempt<T>(action: () => T): T | undefined {
-  try {
-    return action()
-  } catch {
-    return undefined
-  }
-}
 
 const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('session') : undefined
 

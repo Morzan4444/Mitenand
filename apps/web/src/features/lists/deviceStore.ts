@@ -1,3 +1,4 @@
+import { attempt } from '../../attempt'
 import type { ItemChanges, ListItem, Operation } from './overlay'
 
 // What this device keeps for using the shopping list without a connection, in localStorage:
@@ -225,15 +226,6 @@ export class DeviceStore {
 }
 
 const keyOf = (user: string, name: string) => `${PREFIX}${user}:${name}`
-
-/** localStorage throws if it is blocked. */
-function attempt<T>(action: () => T): T | undefined {
-  try {
-    return action()
-  } catch {
-    return undefined
-  }
-}
 
 // Whatever is stored may have been changed by anything, so nothing is taken for granted.
 

@@ -555,10 +555,11 @@ test('was Anna nicht mehr senden konnte, sieht und sendet Ben auf demselben Ger√
   await openList(page, hid)
   await page.route('**/shopping', (route) => (route.request().method() === 'POST' ? route.abort() : route.continue()))
   await add(page, 'Geschenk f√ºr Ben')
-  await page.unroute('**/shopping')
   // The session of Anna ends without signing out, and Ben takes over the device.
   await context.clearCookies()
   await context.addCookies(await ben.context.cookies())
+  // Only now, or the page could still send it for Anna.
+  await page.unroute('**/shopping')
   await page.reload()
   await expect(page.getByText('Alles da')).toBeVisible()
   await page.waitForTimeout(1000)

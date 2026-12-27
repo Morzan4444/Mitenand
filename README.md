@@ -90,7 +90,7 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `LIMIT_ENTRIES_PER_HOUSEHOLD` | `20000` | Buchungen pro WG. Danach gibt es keine neuen Ausgaben mehr, und wiederkehrende pausieren. Zahlungen bleiben möglich, damit die WG abrechnen kann. |
 | `LIMIT_TEMPLATES_PER_HOUSEHOLD` | `100` | Wiederkehrende Ausgaben pro WG, auch beendete |
 | `LIMIT_SHOPPING_ITEMS` | `300` | Einträge auf der Einkaufsliste pro WG, auch abgehakte. Entfernte zählen nicht dazu. Die App merkt sie sich 60 Tage lang, höchstens bis zum Zehnfachen dieser Grenze, damit sie nicht wieder auftauchen, wenn ein Handy erst später wieder Empfang hat. Mit `0` fehlt auch diese Obergrenze. |
-| `LIMIT_TASKS_PER_HOUSEHOLD` | `1000` | Aufgaben pro WG, offene und erledigte. Danach müssen zuerst erledigte gelöscht werden. |
+| `LIMIT_TASKS_PER_HOUSEHOLD` | `1000` | Aufgaben pro WG, offene und erledigte. Danach müssen zuerst erledigte gelöscht werden. Offen sind höchstens 200 davon, auch mit `0`. |
 | `LIMIT_EMAILS_PER_DAY` | `200` | E-Mails pro Tag, ab Mitternacht UTC. Weitere warten, solange ihr Link gilt. Registrierungen dürfen höchstens die Hälfte brauchen, danach sind neue erst später wieder möglich. Ein Fünftel ist für bestätigte Konten reserviert. Setze nicht weniger als 25, sonst kann eine einzelne Person die Registrierung für alle blockieren. |
 | `LIMIT_REQUESTS_PER_MINUTE` | `300` | Anfragen pro Minute und Konto oder IP-Adresse |
 | `COMPOSE_FILE` | in der Vorlage `compose.yaml:compose.build.yaml` | Mit `compose.build.yaml` wird das Image selbst gebaut und `APP_IMAGE` nicht beachtet |
@@ -98,7 +98,7 @@ Alle Einstellungen stehen in `.env`. Leer bedeutet, dass der Standard gilt; nur 
 | `APP_BIND` | `127.0.0.1` | Adresse, an der die App auf dem Server lauscht. Mit `0.0.0.0` ist sie von aussen ohne HTTPS erreichbar, und Passwörter gehen unverschlüsselt durchs Netz. Eine Firewall wie ufw schützt davor nicht unbedingt, weil Docker veröffentlichte Ports an ihr vorbei öffnen kann. |
 | `APP_PORT` | `3000` | Port auf dem Server |
 
-Bei allen `LIMIT_`-Variablen schaltet `0` die Grenze aus.
+Bei allen `LIMIT_`-Variablen schaltet `0` die Grenze aus. Einige Grenzen sind fest, damit keine Antwort des Servers zu gross wird: 200 offene Aufgaben pro WG und 200 Änderungen pro Buchung.
 
 `compose.yaml` setzt die folgenden Werte selbst. Sie sind nur wichtig, wenn du das Image anders startest:
 
@@ -138,7 +138,8 @@ Damit die Einkaufsliste ohne Verbindung geht, liegen im Browser jeder angemeldet
 
 - die Einkaufslisten ihrer WGs, wie sie zuletzt zu sehen waren, dazu die Namen dieser WGs,
 - eigene Änderungen an diesen Listen, die der Server noch nicht hat. Das Gerät reicht sie bis zu 30 Tage lang nach,
-- die interne Nummer der Person, zu der das gehört.
+- die interne Nummer der Person, zu der das gehört,
+- unter dem Schlüssel `session` eine zufällige Nummer. An ihr merken andere Fenster, dass sich jemand an- oder abgemeldet hat. Sie sagt nichts über die Person und taugt nicht zum Anmelden.
 
 Dazu merkt sich der Browser die interne Nummer der WG, die zuletzt offen war, damit die App beim nächsten Mal dort startet.
 
@@ -287,6 +288,7 @@ Die App nutzt keine Dienste, die nach Verbrauch abrechnen, und wächst nicht von
 
 - **Speicherplatz:** Alle Belegfotos zusammen belegen höchstens `LIMIT_RECEIPT_GB_TOTAL`, mit dem Standardwert **20 GB**. Danach nimmt die App keine neuen Fotos mehr an. Die Platte braucht zusätzlich Platz für Datenbank, Protokolle, Images, laufende Uploads und Backups. Jedes Backup, das auf dem Server bleibt, ist noch einmal so gross wie alle Fotos zusammen. Mit 20 GB Fotos und einem Backup auf dem Server sind 60 GB Platte ein vernünftiger Anfang.
 - **Arbeitsspeicher:** `compose.yaml` begrenzt die App auf 1 GB. Gemessen sind höchstens rund 770 MB, wenn viele Leute gleichzeitig die grössten erlaubten Fotos (51 Megapixel) hochladen, im Leerlauf rund 280 MB. Ein tieferer Wert führt dazu, dass grosse Fotos die App abstürzen lassen; sie startet dann neu. Für PostgreSQL gilt eine Grenze von 512 MB. Mit dem Betriebssystem ergibt das die 2 GB für den Server.
+- **Datenverkehr:** Ohne den Cache des Browsers lädt die App beim Öffnen rund 0,5 MB, danach pro Seite meist einige kB und pro Foto höchstens rund 1,6 MB. Eine Grenze für die Menge gibt es nicht, nur für die Anzahl Anfragen. Wer es darauf anlegt, kann mit einem einzigen Konto in jeder Minute 300 grosse Fotos laden, also rund 0,5 GB pro Minute oder 700 GB pro Tag. Ein tieferer Wert für `LIMIT_REQUESTS_PER_MINUTE` senkt das im gleichen Verhältnis. Für die Dateien der App selbst, zusammen rund 0,5 MB, gilt auch diese Grenze nicht. Kostet Datenverkehr bei deinem Anbieter extra, richte dort eine Warnung oder eine Obergrenze ein.
 - **E-Mails:** Setze `LIMIT_EMAILS_PER_DAY` unter die Grenze deines Mailanbieters.
 - **Protokolle:** `compose.yaml` begrenzt sie auf 10 MB pro Container.
 - **Alte WGs:** WGs ohne Aktivität werden nach 12 Monaten gelöscht, nach mehreren Warnungen per E-Mail. Auch offene Beträge gehen dabei verloren. Darum wird zusätzlich gewarnt, wer noch Geld bekommt oder schuldet, auch nach dem Auszug, und jede dieser Personen hat ab ihrer letzten Warnung 14 Tage Zeit. Kommt bei jemandem 60 Tage lang keine E-Mail an, wartet die Löschung nicht mehr auf diese Person. Ist der Server regelmässig länger als 3 Tage am Stück aus, werden sie nie gelöscht, weil die letzte Frist nach jedem solchen Unterbruch neu beginnt.
@@ -302,7 +304,8 @@ Die Grenzen schützen davor, dass einzelne Personen den Server für alle füllen
 - **Aussperren:** Mit vielen falschen Passwörtern aus vielen Netzen lässt sich ein Konto für kurze Zeit sperren. Ein neues Passwort hebt die Sperre auf, ausser jemand hat auch die Links dafür aufgebraucht (nächster Punkt).
 - **Passwort zurücksetzen:** Pro Adresse verschickt die App in 24 Stunden höchstens 5 Links an Anfragen aus demselben Netz und 10 insgesamt. Wer eine Adresse kennt, kann diese Links von mehreren Netzen aus aufbrauchen. Dann kann die Person ihr Passwort bis zu 24 Stunden lang nicht zurücksetzen. Ist gleichzeitig ihr Konto gesperrt, kommt sie erst wieder hinein, wenn die Sperre endet.
 - **Plätze für WGs:** Ein einzelnes Konto kann jeden Tag 5 der `LIMIT_HOUSEHOLDS_TOTAL` Plätze belegen, indem es WGs erstellt, etwas bucht oder auf eine Liste setzt und wieder auszieht. Solche WGs verschwinden erst nach 12 Monaten ohne Aktivität. `LIMIT_HOUSEHOLD_CREATIONS_PER_DAY` bestimmt, wie viele es sind.
-- **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten. Rund 200 genügen, um alle offenen Verbindungen zu belegen; bei den anderen erscheinen Änderungen dann nicht mehr von selbst.
+- **Antworten, die niemand abholt:** Wer Daten verlangt und sie nicht liest, belegt Arbeitsspeicher. Pro Konto warten deshalb höchstens rund 8 MB, ohne Anmeldung rund 32 MB pro IP-Adresse; danach lehnt die App weitere Anfragen ab. Verbindungen, auf denen nichts mehr vorwärtsgeht, trennt sie nach ein bis zwei Minuten.
+- **Viele Konten:** Die meisten Grenzen gelten pro Konto oder WG. Viele bestätigte Konten zusammen können den Server trotzdem belasten, auch seinen Arbeitsspeicher. Rund 200 genügen, um alle offenen Verbindungen zu belegen; bei den anderen erscheinen Änderungen dann nicht mehr von selbst.
 - **Einladungslinks:** Wer einen offenen Link kennt, kann beitreten. Ein Link gilt 7 Tage, Admins können ihn vorher widerrufen. Wenn ein Admin jemanden austrägt oder selbst geht, verfallen alle offenen Links der WG.
 - **Protokolle:** Die App schreibt die IP-Adresse jeder Anfrage ins Protokoll. Das sind persönliche Daten, ebenso in den Protokollen deines Reverse Proxys.
 
