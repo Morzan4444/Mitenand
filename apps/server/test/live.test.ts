@@ -109,6 +109,9 @@ describe('Meldungen', () => {
     const steps = [
       () => send('POST', '', { id, name: 'Milch' }),
       () => send('PATCH', `/${id}`, { checked: true }),
+      () => send('PATCH', `/${id}`, { name: 'Hafermilch' }),
+      () => send('PATCH', `/${id}`, { quantity: '2 l' }),
+      () => send('PATCH', `/${id}`, { name: 'Hafermilch', quantity: null, checked: true }),
       () => send('POST', '/remove', { ids: [id] }),
     ]
     for (const [i, step] of steps.entries()) {
@@ -119,7 +122,7 @@ describe('Meldungen', () => {
     // Messages keep their order, so one from a repetition would arrive before this one.
     await withHousehold(t, { householdId, userId: members.Anna.userId }, (tx) => announce(tx, 'tasks'))
     await vi.waitFor(() => expect(anna.events()).toContain('change tasks'))
-    expect(anna.events()).toEqual([...Array(3).fill('change shopping'), 'change tasks'])
+    expect(anna.events()).toEqual([...Array(6).fill('change shopping'), 'change tasks'])
   })
 
   test('jede Änderung an den Aufgaben wird gemeldet, eine Anfrage ohne Wirkung nicht', async () => {
@@ -197,6 +200,16 @@ describe('Zugang', () => {
     const head = await t.app.inject({ method: 'HEAD', url: pathOf(householdId), headers: members.Anna.headers })
     expect(head.statusCode).toBe(404)
     expect(listeners.size).toBe(0)
+  })
+
+  test('eine Seite auf einer anderen Subdomain kann keine Verbindung öffnen und so keine verdrängen', async () => {
+    const { householdId, members } = await createHousehold(t.app, ['Anna'])
+    const status = async (site?: string) => {
+      const { res } = await listen(householdId, { ...members.Anna.headers, ...(site && { 'sec-fetch-site': site }) })
+      return res.status
+    }
+    expect([await status(), await status('same-origin')]).toEqual([200, 200])
+    for (const site of ['same-site', 'cross-site', 'none']) expect(await status(site)).toBe(403)
   })
 
   test('nach dem Abmelden und nach dem Auszug endet die Verbindung bei der nächsten Prüfung', async () => {

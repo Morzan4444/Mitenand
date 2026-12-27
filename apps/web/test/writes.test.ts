@@ -1,4 +1,4 @@
-import { QueryObserver } from '@tanstack/react-query'
+import { CancelledError, QueryObserver } from '@tanstack/react-query'
 import { ApiError } from '../src/api/client'
 import { Changes, sameContent } from '../src/api/content'
 import { entryKeys } from '../src/api/money'
@@ -88,6 +88,29 @@ describe('Was eine laufende Änderung selbst noch lädt', () => {
     answer('neu')
     await expect(loading).resolves.toBe('neu')
     expect(page.getCurrentResult().data).toBe('neu')
+  })
+
+  test('abgebrochen gilt es nicht als beantwortet, auch wenn inzwischen ein anderes Fenster etwas hingelegt hat', async () => {
+    const queryClient = createQueryClient()
+    queryClient.setQueryData(options.queryKey, 'alt')
+    onTestFinished(new QueryObserver(queryClient, { ...options, queryFn: async () => 'alt', staleTime: Infinity }).subscribe(() => {}))
+    const queryFn = vi.fn(() => new Promise<string>(() => {}))
+    const loading = fetchForWrite(queryClient, { ...options, queryFn })
+    const ended = expect(loading).rejects.toBeInstanceOf(CancelledError)
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalled())
+    queryClient.setQueryData(options.queryKey, 'aus dem anderen Fenster')
+    await queryClient.cancelQueries({ queryKey: options.queryKey })
+    await ended
+  })
+
+  test('laden zwei Änderungen gleichzeitig dasselbe, bekommen beide die Antwort', async () => {
+    const queryClient = createQueryClient()
+    let answer = (_: string) => {}
+    const queryFn = vi.fn(() => new Promise<string>((done) => (answer = done)))
+    const loading = [fetchForWrite(queryClient, { ...options, queryFn }), fetchForWrite(queryClient, { ...options, queryFn })]
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalled())
+    answer('neu')
+    await expect(Promise.all(loading)).resolves.toEqual(['neu', 'neu'])
   })
 
   test('endet, wenn sich jemand anderes anmeldet', async () => {

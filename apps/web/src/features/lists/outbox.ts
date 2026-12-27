@@ -183,7 +183,7 @@ export class Outbox {
       else {
         if (verdict === 'itemGone') this.#dropChange(next)
         else this.#fail(next, (outcome.error as ApiError).code)
-        refreshSoon(this.#queryClient, shoppingQuery(next.hid).queryKey)
+        refreshSoon(this.#queryClient, shoppingQuery(next.hid).queryKey, { isOwn: true })
       }
     }
   }
@@ -225,7 +225,7 @@ export class Outbox {
     this.#delay = FIRST_RETRY
     this.#setStuck(false)
     // The message about the own change leads here as well, but it may not arrive.
-    refreshSoon(this.#queryClient, queryKey)
+    refreshSoon(this.#queryClient, queryKey, { isOwn: true })
     this.#known.reload()
   }
 

@@ -22,6 +22,7 @@ export interface User {
 /** The columns of a `User`. Only deleted accounts have no address, and these have no sessions either. */
 export const publicUser = { id: users.id, email: sql<string>`${users.email}`, name: users.name }
 
+export const foreignOrigin = () => new AppError(403, 'FOREIGN_ORIGIN', 'Die Anfrage kommt von einer fremden Seite.')
 export const unauthenticated = () => new AppError(401, 'UNAUTHENTICATED', 'Bitte melde dich an.')
 
 declare module 'fastify' {
@@ -130,6 +131,6 @@ function assertOwnOrigin(req: FastifyRequest): void {
   if (READ_ONLY_METHODS.has(req.method)) return
   // Browsers always send Origin with writes, so a missing one is rejected as well.
   if (req.headers.origin !== new URL(req.server.deps.config.PUBLIC_URL).origin) {
-    throw new AppError(403, 'FOREIGN_ORIGIN', 'Die Anfrage kommt von einer fremden Seite.')
+    throw foreignOrigin()
   }
 }

@@ -5,6 +5,7 @@ import type { Tx } from '../db/client.js'
 import { memberships, shoppingItems, users } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, type Membership } from '../households/access.js'
+import { STORED_PER_PLACE } from '../households/requests.js'
 import { lockForWriting } from '../ledger/rules.js'
 import { announce } from '../live/bus.js'
 import { DAY } from '../units.js'
@@ -14,8 +15,6 @@ import { DAY } from '../units.js'
  * request must not bring the item back.
  */
 const KEEP_REMOVED = 60 * DAY
-/** With the removed ones, a household keeps at most this many times the limit. */
-const STORED_PER_PLACE = 10
 
 /** A job for all households; may be repeated and run in parallel. */
 export async function purgeRemovedItems({ db, now }: Pick<AppDeps, 'db' | 'now'>): Promise<void> {
@@ -62,15 +61,14 @@ export async function addItem(tx: Tx, me: Membership, { id, name, quantity }: Ne
 /** Only touches the fields in `changes`. Whoever checked an item first stays the one who did. */
 export async function changeItem(tx: Tx, me: Membership, id: string, changes: ItemChanges, now: Date) {
   await lockForWriting(tx, me.id, now)
-  const { checked, ...content } = changes
-  const { checkedAt } = await getItem(tx, id)
-  const isToggled = checked !== undefined && checked !== (checkedAt !== null)
+  const item = await getItem(tx, id)
+  const { checked, name = item.name, quantity = item.quantity } = changes
+  const isToggled = checked !== undefined && checked !== (item.checkedAt !== null)
+  // Everybody loads the list again after a change, so nothing is announced that is none.
+  if (!isToggled && name === item.name && quantity === item.quantity) return item
   const check = checked ? { checkedAt: now, checkedBy: me.id } : { checkedAt: null, checkedBy: null }
-  // Without any value, there is no statement to send.
-  if (isToggled || Object.values(content).some((value) => value !== undefined)) {
-    await tx.update(shoppingItems).set({ ...content, ...(isToggled && check) }).where(isItem(id))
-    await announce(tx, 'shopping')
-  }
+  await tx.update(shoppingItems).set({ name, quantity, ...(isToggled && check) }).where(isItem(id))
+  await announce(tx, 'shopping')
   return getItem(tx, id)
 }
 

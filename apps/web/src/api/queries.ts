@@ -8,6 +8,8 @@ import {
   queryOptions,
   type FetchQueryOptions,
   type Query,
+  type QueryFunction,
+  type QueryFunctionContext,
   type QueryKey,
 } from '@tanstack/react-query'
 import { ApiError, call, client, hasCode, showUser } from './client'
@@ -129,37 +131,62 @@ function refresh(queryClient: QueryClient, affects: readonly QueryKey[] = HOUSEH
   }
 }
 
+/** How long changes are gathered before loading. The longest applies while they keep coming. */
 const PAUSE_MS = 300
+const MAX_PAUSE_MS = 8000
+/** So long after the pause that would be next without any change, everything starts from the beginning. */
+const QUIET_MS = 2000
 /** An answer that takes longer may never come and must not hold back what is asked for later. */
 const MAX_WAIT_MS = 10_000
-/** What is to be loaded again, and whether it has changed once more since loading began. */
-const refreshing = new WeakMap<QueryClient, Map<string, { again: boolean }>>()
+
+interface Refreshing {
+  isRunning: boolean
+  /** Something has changed since loading last began, ... */
+  again: boolean
+  /** ... and it was this person who changed it. */
+  isOwn: boolean
+  /** Ends the current pause. */
+  hurry: () => void
+  pause: number
+  endedAt: number
+}
+const refreshing = new WeakMap<QueryClient, Map<string, Refreshing>>()
 
 /**
  * For changes that come in quick succession: gathers them for a moment and never loads the same
  * thing twice at a time. Loads only what is on the screen, by the same rule as after a write.
+ *
+ * While others keep changing something, it loads less and less often. Otherwise a single person could
+ * use up the requests that the server allows to everybody else in the household. Whoever changes
+ * something themselves does not wait for that.
  */
-export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey): void {
-  const running = refreshing.get(queryClient) ?? new Map<string, { again: boolean }>()
-  refreshing.set(queryClient, running)
+export function refreshSoon(queryClient: QueryClient, queryKey: QueryKey, { isOwn = false } = {}): void {
+  const all = refreshing.get(queryClient) ?? new Map<string, Refreshing>()
+  refreshing.set(queryClient, all)
   const key = hashKey(queryKey)
-  const current = running.get(key)
-  if (current) {
-    current.again = true
-    return
+  const state = all.get(key) ?? { isRunning: false, again: false, isOwn: false, hurry: () => {}, pause: PAUSE_MS, endedAt: 0 }
+  all.set(key, state)
+  state.again = true
+  if (isOwn) {
+    state.isOwn = true
+    state.hurry()
   }
-  const state = { again: true }
-  running.set(key, state)
+  if (state.isRunning) return
+  if (performance.now() - state.endedAt > QUIET_MS + state.pause) state.pause = PAUSE_MS
+  state.isRunning = true
   void (async () => {
     while (state.again) {
-      await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
-      state.again = false
+      if (!state.isOwn) await atMost(state.pause, new Promise<void>((resolve) => (state.hurry = resolve)))
+      if (state.isOwn) await new Promise((resolve) => setTimeout(resolve, PAUSE_MS))
+      else state.pause = Math.min(state.pause * 2, MAX_PAUSE_MS)
+      state.again = state.isOwn = false
       // An answer that is still on its way may be from before. The very first one would not be replaced.
       await queryClient.cancelQueries({ queryKey, predicate: isNotForWrite })
       refresh(queryClient, [queryKey])
       await atMost(MAX_WAIT_MS, refreshed(queryClient, queryKey))
     }
-    running.delete(key)
+    state.isRunning = false
+    state.endedAt = performance.now()
   })()
 }
 
@@ -168,6 +195,9 @@ async function atMost(ms: number, work: Promise<unknown>): Promise<void> {
   await Promise.race([work, new Promise((resolve) => (timer = setTimeout(resolve, ms)))])
   clearTimeout(timer)
 }
+
+/** How often `fetchForWrite` got an answer, by the hash of the query. */
+const answered = new WeakMap<QueryClient, Map<string, number>>()
 
 /**
  * For what a write has to load while it is running. Unlike a page that was left, it still waits for
@@ -179,12 +209,22 @@ export async function fetchForWrite<T, K extends QueryKey>(
   options: FetchQueryOptions<T, Error, T, K>,
 ): Promise<T> {
   await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true, predicate: isNotForWrite })
-  const answers = () => queryClient.getQueryState(options.queryKey)?.dataUpdateCount
-  const before = answers()
+  // If the clock was set back, what is there would count as fresh and stand in for an answer.
+  await queryClient.invalidateQueries({ queryKey: options.queryKey, exact: true, refetchType: 'none' })
+  const counts = answered.get(queryClient) ?? new Map<string, number>()
+  answered.set(queryClient, counts)
+  const key = hashKey(options.queryKey)
+  const before = counts.get(key)
+  const queryFn = async (context: QueryFunctionContext<K>) => {
+    const data = await (options.queryFn as QueryFunction<T, K>)(context)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    return data
+  }
   try {
-    const data = await queryClient.fetchQuery({ ...options, staleTime: 0, meta: { forWrite: true } })
-    // When a load is cancelled, TanStack Query passes off what was there before as its result.
-    if (before !== undefined && answers() === before) throw new CancelledError()
+    const data = await queryClient.fetchQuery({ ...options, queryFn, staleTime: 0, meta: { forWrite: true } })
+    // When a load is cancelled, TanStack Query passes off what was there before as its result. Others
+    // may also have put something there in the meantime, so only the load itself can tell.
+    if (counts.get(key) === before) throw new CancelledError()
     return data
   } finally {
     // It may be from before another write, so no page may open with it.

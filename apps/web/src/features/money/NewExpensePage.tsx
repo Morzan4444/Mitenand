@@ -81,7 +81,8 @@ function NewExpense({ household, members, shopping }: NewExpenseProps) {
     onStored: ({ description }) => {
       // They go on by themselves; the page of the expense shows how far they are.
       queue.send({ hid, entryId: id, title: description }, photos.photos)
-      // Not awaited: the expense is saved, whatever becomes of this. The list tells if it failed.
+      // Not awaited: the expense is saved, whatever becomes of this. What could not be taken off is
+      // still on the list.
       if (takeOff) void takeOffChecked(queryClient, hid, bought.map(({ id }) => id))
     },
     onSaved: () =>

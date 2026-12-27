@@ -3,7 +3,7 @@ import { finished, Readable } from 'node:stream'
 import type { FastifyReply } from 'fastify'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { hasSession, unauthenticated } from '../auth/sessions.js'
+import { foreignOrigin, hasSession, unauthenticated } from '../auth/sessions.js'
 import { AppError, loggable } from '../errors.js'
 import { withHousehold } from '../households/access.js'
 import { MINUTE, SECOND } from '../units.js'
@@ -76,6 +76,9 @@ export const liveRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (req, reply) => {
+      // Browsers send the cookie from other subdomains as well. A page there could not read anything,
+      // but take away the few connections of this person. Older browsers do not say where it comes from.
+      if ((req.headers['sec-fetch-site'] ?? 'same-origin') !== 'same-origin') throw foreignOrigin()
       const { household } = req
       const res = reply.raw
       const checkMembership = () => withHousehold(deps, household, async () => {})

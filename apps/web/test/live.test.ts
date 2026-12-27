@@ -85,16 +85,21 @@ afterEach(() => {
 
 test('jedes Öffnen lädt beide Listen, ein Ereignis nur seine; Geld nie', async () => {
   openWindow()
+  /** After a quiet moment. What comes in quick succession takes longer and longer. */
+  const says = async (what: string) => {
+    await wait(3000)
+    latest().says('change', what)
+  }
   expect(latest().url).toBe('/api/v1/households/h/events')
   latest().opens()
   expect(await loaded()).toEqual(['shopping', 'tasks'])
-  latest().says('change', 'shopping')
+  await says('shopping')
   expect(await loaded()).toEqual(['shopping'])
-  latest().says('change', 'tasks')
+  await says('tasks')
   expect(await loaded()).toEqual(['tasks'])
-  latest().says('change', 'all')
+  await says('all')
   expect(await loaded()).toEqual(['shopping', 'tasks'])
-  latest().says('change', 'etwas Neues')
+  await says('etwas Neues')
   expect(await loaded()).toEqual([])
 })
 
@@ -104,6 +109,50 @@ test('viele Ereignisse kurz nacheinander laden einmal', async () => {
   await loaded()
   for (let i = 0; i < 20; i++) latest().says('change', 'shopping')
   expect(await loaded()).toEqual(['shopping'])
+})
+
+describe('ändert jemand ohne Ende etwas', () => {
+  async function flood(seconds: number) {
+    for (let i = 0; i < seconds * 5; i++) {
+      latest().says('change', 'shopping')
+      await wait(200)
+    }
+  }
+
+  test('lädt es immer seltener, und nach einer Ruhe ist eine einzelne Änderung wieder sofort da', async () => {
+    openWindow()
+    await flood(120)
+    // At first after 0.3, 0.6, 1.2, 2.4 and 4.8 seconds, then every 8.
+    expect(loads.length).toBeGreaterThanOrEqual(15)
+    expect(loads.length).toBeLessThanOrEqual(20)
+    await wait(30_000)
+    loads.length = 0
+    latest().says('change', 'shopping')
+    await wait(400)
+    expect(loads).toEqual(['shopping'])
+  })
+
+  test('wartet die eigene Änderung nicht darauf', async () => {
+    const queryClient = createQueryClient()
+    const { queryKey } = shoppingQuery('h')
+    const queryFn = vi.fn(async () => [])
+    onTestFinished(new QueryObserver(queryClient, { queryKey, queryFn }).subscribe(() => {}))
+    for (let i = 0; i < 300; i++) {
+      refreshSoon(queryClient, queryKey)
+      await wait(200)
+    }
+    // Right after a load, when the whole pause is still ahead.
+    queryFn.mockClear()
+    while (queryFn.mock.calls.length === 0) {
+      refreshSoon(queryClient, queryKey)
+      await wait(100)
+    }
+    queryFn.mockClear()
+    refreshSoon(queryClient, queryKey)
+    refreshSoon(queryClient, queryKey, { isOwn: true })
+    await wait(400)
+    expect(queryFn).toHaveBeenCalledOnce()
+  })
 })
 
 test('dauert das Laden lange, läuft nie mehr als eine Anfrage, und die letzte Änderung fehlt nicht', async () => {

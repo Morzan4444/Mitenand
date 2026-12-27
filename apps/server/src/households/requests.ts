@@ -3,8 +3,8 @@ import type { Tx } from '../db/client.js'
 import type { recurringExpenses, recurringRequests, taskRequests, tasks } from '../db/schema.js'
 import { currentHousehold } from './access.js'
 
-/** A household keeps at most this many times the limit of what may exist. */
-const STORED_PER_PLACE = 10
+/** With what was deleted, a household keeps at most this many times the limit of what may exist. */
+export const STORED_PER_PLACE = 10
 
 /**
  * Makes room for one more request, by giving up the oldest ones if there are too many. Those whose

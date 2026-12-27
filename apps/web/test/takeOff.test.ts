@@ -1,3 +1,4 @@
+import { QueryObserver } from '@tanstack/react-query'
 import { client } from '../src/api/client'
 import { shoppingQuery, type ListItem } from '../src/api/lists'
 import { createQueryClient, meQuery, refreshSoon, signIn } from '../src/api/queries'
@@ -69,6 +70,29 @@ test('auch wenn beim Laden eine eigene Änderung den Server erreicht', async () 
   expect(removed()).toEqual(['Milch'])
 })
 
+test('auch wenn die Uhr des Geräts seither zurückgestellt wurde und die Liste offen ist', async () => {
+  const load = vi.fn(async () => list(item('Milch'), item('Brot', false)))
+  const { queryClient, removed } = setUp(load)
+  onTestFinished(new QueryObserver(queryClient, { ...shoppingQuery('h'), staleTime: Infinity }).subscribe(() => {}))
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now - 3_600_000)
+  await takeOffChecked(queryClient, 'h', ['Milch', 'Brot'])
+  expect(load).toHaveBeenCalledOnce()
+  expect(removed()).toEqual(['Milch'])
+})
+
+test('wird jedes Laden abgebrochen, hört es irgendwann auf und nimmt nichts weg', async () => {
+  const load = vi.fn(() => new Promise<Answer>(() => {}))
+  const { queryClient, removed } = setUp(load)
+  load.mockImplementation(() => {
+    setTimeout(() => void queryClient.cancelQueries({ queryKey }))
+    return new Promise(() => {})
+  })
+  await takeOffChecked(queryClient, 'h', ['Milch', 'Brot'])
+  expect(load).toHaveBeenCalledTimes(20)
+  expect(removed()).toEqual([])
+})
+
 test('meldet sich inzwischen jemand anderes an, geschieht nichts mehr', async () => {
   const load = vi.fn(() => new Promise<Answer>(() => {}))
   const { queryClient, removed } = setUp(load)
@@ -87,7 +111,7 @@ test('ohne Verbindung zählt, was das Gerät zuletzt wusste', async () => {
 })
 
 test('lehnt der Server das Laden ab, bleibt alles auf der Liste', async () => {
-  const { queryClient, removed } = setUp(async () => refusal(429, 'TOO_MANY_REQUESTS'))
+  const { queryClient, removed } = setUp(async () => refusal(400, 'INVALID_REQUEST'))
   await takeOffChecked(queryClient, 'h', ['Milch', 'Brot'])
   expect(removed()).toEqual([])
 })
