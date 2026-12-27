@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { call, client, hasCode } from '../../api/client'
-import { doneTasksQuery, tasksQuery, type Task } from '../../api/lists'
+import { doneTasksQuery, taskQuery, tasksQuery, type ListedTask, type Task } from '../../api/lists'
 import { changedNothing, membersQuery, refreshSoon } from '../../api/queries'
 import { inOrder } from './tasks'
 
@@ -9,20 +9,25 @@ export async function storeTask(queryClient: QueryClient, hid: string, id: strin
   const { queryKey } = tasksQuery(hid)
   // An answer that is still on its way may be from before.
   await queryClient.cancelQueries({ queryKey })
-  const others = (list: Task[]) => list.filter((other) => other.id !== id)
+  // Only what the lists would contain: they are kept for longer than a page is open.
+  const listed = task && withoutNote(task)
+  const others = (list: ListedTask[]) => list.filter((other) => other.id !== id)
   queryClient.setQueryData(queryKey, (list) =>
-    list && (task && !task.doneAt ? [...others(list), task].sort(inOrder) : others(list)),
+    list && (listed && !listed.doneAt ? [...others(list), listed].sort(inOrder) : others(list)),
   )
+  queryClient.setQueryData(taskQuery(hid, id).queryKey, task)
   queryClient.setQueryData(doneTasksQuery(hid).queryKey, (data) =>
     data && {
       ...data,
       pages: data.pages.map((page, index) => ({
         ...page,
-        tasks: [...(index === 0 && task?.doneAt ? [task] : []), ...others(page.tasks)],
+        tasks: [...(index === 0 && listed?.doneAt ? [listed] : []), ...others(page.tasks)],
       })),
     },
   )
 }
+
+const withoutNote = ({ note: _, ...listed }: Task): ListedTask => listed
 
 /**
  * A write to one task. `write` returns the task as it is stored now, null if it is gone, or
@@ -47,7 +52,7 @@ export function useTaskWrite<Variables = void>(
       if (hasCode(error, 'ASSIGNEE_NOT_ACTIVE')) {
         void queryClient.invalidateQueries({ queryKey: membersQuery(hid).queryKey })
       }
-      if (!error || !changedNothing(error)) refreshSoon(queryClient, tasksQuery(hid).queryKey)
+      if (!error || !changedNothing(error)) refreshSoon(queryClient, tasksQuery(hid).queryKey, { isOwn: true })
     },
   })
 }

@@ -3418,7 +3418,8 @@ export interface paths {
                                 id: string;
                                 version: number;
                                 title: string;
-                                note: string;
+                                /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                                hasNote: boolean;
                                 /** @description Kann inzwischen ausgezogen sein */
                                 assigneeId: string | null;
                                 dueOn: string | null;
@@ -3474,7 +3475,8 @@ export interface paths {
                             id: string;
                             version: number;
                             title: string;
-                            note: string;
+                            /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                            hasNote: boolean;
                             /** @description Kann inzwischen ausgezogen sein */
                             assigneeId: string | null;
                             dueOn: string | null;
@@ -3484,6 +3486,7 @@ export interface paths {
                             createdAt: string;
                             doneAt: string | null;
                             doneByName: string | null;
+                            note: string;
                         };
                     };
                 };
@@ -3498,7 +3501,8 @@ export interface paths {
                             id: string;
                             version: number;
                             title: string;
-                            note: string;
+                            /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                            hasNote: boolean;
                             /** @description Kann inzwischen ausgezogen sein */
                             assigneeId: string | null;
                             dueOn: string | null;
@@ -3508,6 +3512,7 @@ export interface paths {
                             createdAt: string;
                             doneAt: string | null;
                             doneByName: string | null;
+                            note: string;
                         };
                     };
                 };
@@ -3551,7 +3556,8 @@ export interface paths {
                                 id: string;
                                 version: number;
                                 title: string;
-                                note: string;
+                                /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                                hasNote: boolean;
                                 /** @description Kann inzwischen ausgezogen sein */
                                 assigneeId: string | null;
                                 dueOn: string | null;
@@ -3583,7 +3589,46 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    hid: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Default Response */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                            title: string;
+                            /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                            hasNote: boolean;
+                            /** @description Kann inzwischen ausgezogen sein */
+                            assigneeId: string | null;
+                            dueOn: string | null;
+                            /** Format: uuid */
+                            createdBy: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            doneAt: string | null;
+                            doneByName: string | null;
+                            note: string;
+                        };
+                    };
+                };
+            };
+        };
         put: {
             parameters: {
                 query?: never;
@@ -3618,7 +3663,8 @@ export interface paths {
                             id: string;
                             version: number;
                             title: string;
-                            note: string;
+                            /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                            hasNote: boolean;
                             /** @description Kann inzwischen ausgezogen sein */
                             assigneeId: string | null;
                             dueOn: string | null;
@@ -3628,6 +3674,7 @@ export interface paths {
                             createdAt: string;
                             doneAt: string | null;
                             doneByName: string | null;
+                            note: string;
                         };
                     };
                 };
@@ -3697,7 +3744,8 @@ export interface paths {
                             id: string;
                             version: number;
                             title: string;
-                            note: string;
+                            /** @description Die Notiz steht nur in der einzelnen Aufgabe */
+                            hasNote: boolean;
                             /** @description Kann inzwischen ausgezogen sein */
                             assigneeId: string | null;
                             dueOn: string | null;
@@ -3707,6 +3755,7 @@ export interface paths {
                             createdAt: string;
                             doneAt: string | null;
                             doneByName: string | null;
+                            note: string;
                         };
                     };
                 };

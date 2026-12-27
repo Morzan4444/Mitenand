@@ -135,12 +135,6 @@ export async function listExpensesOutside(tx: Tx, memberId: string, joinedOn: st
   return { entries: rows.slice(0, PAGE_SIZE).map(entryView), more: rows.length > PAGE_SIZE }
 }
 
-/** Valid entries in which one of these members takes part, newest first. */
-export const listEntriesWith = (tx: Tx, memberIds: string[]): Promise<StoredEntry[]> => {
-  const { date, seq, deletedAt } = entries
-  return selectEntries(tx, and(isNull(deletedAt), takesPart(memberIds))).orderBy(desc(date), desc(seq))
-}
-
 export const takesPart = (memberIds: string[]) =>
   or(inArray(entries.payerId, memberIds), inArray(entries.toId, memberIds), isSharedBy(memberIds))
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type { Task } from '../../api/lists'
+import type { ListedTask } from '../../api/lists'
 import type { Household, Member } from '../../api/queries'
 import { Icon } from '../../components/Icon'
 import { Loaded } from '../../components/Loading'
@@ -55,7 +55,7 @@ interface SectionProps {
   onCheck: () => void
 }
 
-function OpenTasks({ household, members, tasks, onCheck }: SectionProps & { members: Member[]; tasks: Task[] }) {
+function OpenTasks({ household, members, tasks, onCheck }: SectionProps & { members: Member[]; tasks: ListedTask[] }) {
   const today = useToday(household.timezone)
   const people = new People(members, household)
   const [filter, setFilter] = useState<'all' | 'mine'>('all')

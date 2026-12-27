@@ -8,6 +8,8 @@ declare module 'fastify' {
   interface FastifyInstance {
     /** Lets further requests with this token count for the account instead of the IP address. */
     rememberAccount: (tokenHash: string, userId: string) => void
+    /** Whom a request counts for: "account:…" or, without a known session, "ip:…". */
+    clientKey: (req: FastifyRequest) => string
   }
 }
 
@@ -34,7 +36,8 @@ export function registerRequestLimit(app: FastifyInstance): void {
     accounts = new Map()
   }
 
-  const keyOf = (req: FastifyRequest) => {
+  const clientKey = (req: FastifyRequest) => {
+    startWindow(now().getTime())
     const tokenHash = readToken(req)?.tokenHash
     const userId = tokenHash && (accounts.get(tokenHash) ?? earlierAccounts.get(tokenHash))
     if (!tokenHash || !userId) return `ip:${ipKey(req.ip)}`
@@ -42,9 +45,8 @@ export function registerRequestLimit(app: FastifyInstance): void {
     return `account:${userId}`
   }
 
-  app.decorate('rememberAccount', (tokenHash: string, userId: string) => {
-    if (max > 0) accounts.set(tokenHash, userId)
-  })
+  app.decorate('clientKey', clientKey)
+  app.decorate('rememberAccount', (tokenHash: string, userId: string) => void accounts.set(tokenHash, userId))
   app.addHook('onRequest', async (req, reply) => {
     if (max === 0) return
     // Not for health checks and the web app. Its route also matches unknown addresses of the API, and
@@ -54,8 +56,7 @@ export function registerRequestLimit(app: FastifyInstance): void {
     if (!isApi) return
 
     const time = now().getTime()
-    startWindow(time)
-    const key = keyOf(req)
+    const key = clientKey(req)
     const count = (counts.get(key) ?? 0) + 1
     if (count > max) {
       reply.header('retry-after', Math.ceil((windowStart + MINUTE - time) / 1000))

@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { withHousehold } from '../households/access.js'
 import { calendarDay, id, multilineText, readableText } from '../validation.js'
-import { createTask, deleteTask, listDoneTasks, listOpenTasks, setTaskDone, updateTask, type DoneCursor } from './service.js'
+import { createTask, deleteTask, getTask, listDoneTasks, listOpenTasks, setTaskDone, updateTask, type DoneCursor } from './service.js'
 
 const content = z.object({
   title: readableText.min(1),
@@ -11,11 +11,11 @@ const content = z.object({
   dueOn: calendarDay.nullable(),
 })
 const { note, assigneeId, dueOn } = content.shape
-const task = z.object({
+const listedTask = z.object({
   id: z.uuid(),
   version: z.int(),
   title: z.string(),
-  note: z.string(),
+  hasNote: z.boolean().describe('Die Notiz steht nur in der einzelnen Aufgabe'),
   assigneeId: z.uuid().nullable().describe('Kann inzwischen ausgezogen sein'),
   dueOn: z.string().nullable(),
   createdBy: z.uuid(),
@@ -23,6 +23,7 @@ const task = z.object({
   doneAt: z.date().nullable(),
   doneByName: z.string().nullable(),
 })
+const task = listedTask.extend({ note: z.string() })
 
 const cursor = z
   .string()
@@ -44,7 +45,7 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
     {
       schema: {
         params: ofHousehold,
-        response: { 200: z.object({ tasks: z.array(task) }).describe('Alle offenen') },
+        response: { 200: z.object({ tasks: z.array(listedTask) }).describe('Alle offenen') },
       },
     },
     async (req) => ({ tasks: await withHousehold(deps, req.household, (tx) => listOpenTasks(tx)) }),
@@ -56,13 +57,17 @@ export const taskRoutes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         params: ofHousehold,
         querystring: z.object({ cursor: cursor.optional() }),
-        response: { 200: z.object({ tasks: z.array(task), nextCursor: z.string().nullable() }) },
+        response: { 200: z.object({ tasks: z.array(listedTask), nextCursor: z.string().nullable() }) },
       },
     },
     async (req) => {
       const page = await withHousehold(deps, req.household, (tx) => listDoneTasks(tx, req.query.cursor))
       return { tasks: page.tasks, nextCursor: formatCursor(page.next) }
     },
+  )
+
+  app.get('/tasks/:id', { schema: { params: ofTask, response: { 200: task } } }, async (req) =>
+    withHousehold(deps, req.household, (tx) => getTask(tx, req.params.id)),
   )
 
   app.post(

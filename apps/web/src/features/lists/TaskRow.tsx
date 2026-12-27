@@ -1,15 +1,16 @@
 import { useId, useRef, type ReactNode } from 'react'
 import { call, client } from '../../api/client'
-import type { Task } from '../../api/lists'
+import type { ListedTask } from '../../api/lists'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
 import { t } from '../../i18n/de'
 import { focusNext } from './focusNext'
+import { TaskNote } from './TaskNote'
 import { deleteTask, useTaskWrite } from './taskWrites'
 
 interface Props {
   hid: string
-  task: Task
+  task: ListedTask
   /** Below the title: who and when. */
   facts: ReactNode
   /** Next to the title. */
@@ -18,12 +19,12 @@ interface Props {
   /** The row leaves its list soon after, see `useRepeatedTap`. */
   onCheck: () => void
   /** The server has confirmed it. The row is about to leave its list. */
-  onStored?: (task: Task) => void
+  onStored?: (task: ListedTask) => void
 }
 
 /** One task in a list. Reports by itself what did not work, so that it is clear which task is meant. */
 export function TaskRow({ hid, task, facts, action, deletable = false, onCheck, onStored }: Props) {
-  const { id, title, note } = task
+  const { id, title, hasNote } = task
   const row = useRef<HTMLLIElement>(null)
   const ids = useId()
   const isDone = task.doneAt !== null
@@ -74,12 +75,7 @@ export function TaskRow({ hid, task, facts, action, deletable = false, onCheck, 
           }}
         />
       )}
-      {note && (
-        <details>
-          <summary aria-label={t('tasks.noteOf', { title })}>{t('tasks.note')}</summary>
-          <p className="note">{note}</p>
-        </details>
-      )}
+      {hasNote && <TaskNote hid={hid} task={task} />}
       <ErrorNotice error={check.error ?? remove.error} />
     </li>
   )

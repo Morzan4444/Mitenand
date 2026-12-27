@@ -6,7 +6,7 @@ import type { Tx } from '../db/client.js'
 import { households, memberships, receipts, recurringExpenses, shoppingItems, tasks, users, type RecurringSplit } from '../db/schema.js'
 import { currentHousehold, inHousehold, memberStatus, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
-import { listEntriesWith } from '../ledger/views.js'
+import { listEntries, takesPart, type Cursor, type StoredEntry } from '../ledger/views.js'
 
 const person = z.object({ name: z.string(), me: z.boolean() })
 const shares = z.array(person.extend({ amount: z.int() }))
@@ -77,12 +77,19 @@ export const accountExport = z.object({
   households: z.array(exportedHousehold),
 })
 
+type Exported = z.infer<typeof exportedHousehold>
+/** Takes one piece of the text after the other. */
+type Write = (text: string) => Promise<unknown>
+
 /**
- * Everything about one person. Of others it contains only their display names and what they wrote in
- * entries, templates and lists that concern this person. Closed settlements are included, because these
- * entries were visible to the person until the end.
+ * Writes everything about one person as JSON, in the form of `accountExport`. Of others it contains
+ * only their display names and what they wrote in entries, templates and lists that concern this
+ * person. Closed settlements are included, because these entries were visible to the person until the
+ * end.
+ *
+ * In pieces, because years in several households can be more than fits into the memory.
  */
-export function exportAccount({ db, now }: AppDeps, userId: string): Promise<z.infer<typeof accountExport>> {
+export function writeExport({ db, now }: AppDeps, userId: string, write: Write): Promise<void> {
   return db.transaction(
     async (tx) => {
       const [user] = await tx.select().from(users).where(eq(users.id, userId))
@@ -93,27 +100,34 @@ export function exportAccount({ db, now }: AppDeps, userId: string): Promise<z.i
         .innerJoin(households, eq(households.id, memberships.householdId))
         .where(eq(memberships.userId, userId))
         .orderBy(asc(households.name), asc(households.id), asc(memberships.joinedOn))
-      const exported = []
+      const { id, email, name, createdAt } = user
+      await write(`${openObject({ exportedAt: now(), profile: { id, email, name, createdAt } })},"households":[`)
+      let separator = ''
       for (const own of Map.groupBy(rows, (row) => row.household.id).values()) {
         const { household } = own[0]!
         const mine = own.map((row) => row.membership)
         const today = todayIn(household.timezone, now())
-        exported.push(await inHousehold(tx, household.id, () => exportHousehold(tx, household, mine, today)))
+        await write(separator)
+        await inHousehold(tx, household.id, () => writeHousehold(tx, household, mine, today, write))
+        separator = ','
       }
-      const { id, email, name, createdAt } = user
-      return { exportedAt: now(), profile: { id, email, name, createdAt }, households: exported }
+      await write(']}')
     },
     // One state for all queries.
     { isolationLevel: 'repeatable read', accessMode: 'read only' },
   )
 }
 
-async function exportHousehold(
+/** As JSON without the last bracket, so that more can follow. */
+const openObject = (value: object) => JSON.stringify(value).slice(0, -1)
+
+async function writeHousehold(
   tx: Tx,
   { id, name, currency, timezone }: Household,
   mine: Membership[],
   today: string,
-): Promise<z.infer<typeof exportedHousehold>> {
+  write: Write,
+): Promise<void> {
   const myIds = mine.map((m) => m.id)
   const members = await tx
     .select({ id: memberships.id, name: users.name })
@@ -123,40 +137,7 @@ async function exportHousehold(
   const names = new Map(members.map((m) => [m.id, m.name]))
   const personOf = (memberId: string) => ({ name: names.get(memberId) ?? '', me: myIds.includes(memberId) })
 
-  const own = await listEntriesWith(tx, myIds)
-  // Others may have changed the templates and lists since, which are only for people who live there.
-  const isActive = mine.some((m) => memberStatus(m, today) === 'active')
-  const templates = isActive
-    ? await tx
-        .select()
-        .from(recurringExpenses)
-        .where(and(eq(recurringExpenses.householdId, currentHousehold), inArray(recurringExpenses.createdBy, myIds)))
-        .orderBy(asc(recurringExpenses.description), asc(recurringExpenses.id))
-    : []
-  const { name: item, quantity, createdAt } = shoppingItems
-  const isMine = and(eq(shoppingItems.householdId, currentHousehold), inArray(shoppingItems.addedBy, myIds))
-  const shopping = isActive
-    ? await tx
-        .select({ name: item, quantity, createdAt })
-        .from(shoppingItems)
-        .where(and(isMine, isNull(shoppingItems.removedAt)))
-        .orderBy(asc(createdAt), asc(shoppingItems.id))
-    : []
-  const concernsMe = or(inArray(tasks.createdBy, myIds), inArray(tasks.assigneeId, myIds))
-  const ownTasks = isActive
-    ? await tx
-        .select()
-        .from(tasks)
-        .where(and(eq(tasks.householdId, currentHousehold), concernsMe))
-        .orderBy(asc(tasks.createdAt), asc(tasks.id))
-    : []
-  const photos = await tx
-    .select({ id: receipts.id, entryId: receipts.entryId, bytes: receipts.bytes, createdAt: receipts.createdAt })
-    .from(receipts)
-    .where(and(eq(receipts.householdId, currentHousehold), inArray(receipts.createdBy, myIds)))
-    .orderBy(asc(receipts.createdAt), asc(receipts.id))
-
-  return {
+  const about = {
     id,
     name,
     currency,
@@ -168,19 +149,64 @@ async function exportHousehold(
       leftOn: m.leftOn,
       status: memberStatus(m, today),
     })),
-    entries: own.map((entry) => ({
-      id: entry.id,
-      kind: entry.kind,
-      date: entry.date,
-      description: entry.description,
-      amount: entry.amount,
-      payer: personOf(entry.payerId),
-      to: entry.toId === null ? null : personOf(entry.toId),
-      direction: entry.direction,
-      shares: entry.shares.map(({ memberId, amount }) => ({ ...personOf(memberId), amount })),
-      createdBy: entry.createdBy === null ? null : personOf(entry.createdBy),
-      createdAt: entry.createdAt,
-    })),
+  } satisfies Partial<Exported>
+  await write(`${openObject(about)},"entries":[`)
+  let after: Cursor | undefined
+  do {
+    const { entries, next } = await listEntries(tx, after, takesPart(myIds))
+    const texts = entries.map((entry) => JSON.stringify(exportedEntry(entry, personOf)))
+    await write((after ? ',' : '') + texts.join())
+    after = next ?? undefined
+  } while (after)
+
+  // Others may have changed the templates and lists since, which are only for people who live there.
+  const isActive = mine.some((m) => memberStatus(m, today) === 'active')
+  const lists = isActive ? await loadLists(tx, myIds, personOf) : { recurring: [], shopping: [], tasks: [] }
+  const photos = await tx
+    .select({ id: receipts.id, entryId: receipts.entryId, bytes: receipts.bytes, createdAt: receipts.createdAt })
+    .from(receipts)
+    .where(and(eq(receipts.householdId, currentHousehold), inArray(receipts.createdBy, myIds)))
+    .orderBy(asc(receipts.createdAt), asc(receipts.id))
+  const rest = { ...lists, receipts: photos } satisfies Omit<Exported, keyof typeof about | 'entries'>
+  await write(`],${JSON.stringify(rest).slice(1)}`)
+}
+
+type PersonOf = (memberId: string) => z.infer<typeof person>
+
+const exportedEntry = (entry: StoredEntry, personOf: PersonOf): Exported['entries'][number] => ({
+  id: entry.id,
+  kind: entry.kind,
+  date: entry.date,
+  description: entry.description,
+  amount: entry.amount,
+  payer: personOf(entry.payerId),
+  to: entry.toId === null ? null : personOf(entry.toId),
+  direction: entry.direction,
+  shares: entry.shares.map(({ memberId, amount }) => ({ ...personOf(memberId), amount })),
+  createdBy: entry.createdBy === null ? null : personOf(entry.createdBy),
+  createdAt: entry.createdAt,
+})
+
+async function loadLists(tx: Tx, myIds: string[], personOf: PersonOf): Promise<Pick<Exported, 'recurring' | 'shopping' | 'tasks'>> {
+  const templates = await tx
+    .select()
+    .from(recurringExpenses)
+    .where(and(eq(recurringExpenses.householdId, currentHousehold), inArray(recurringExpenses.createdBy, myIds)))
+    .orderBy(asc(recurringExpenses.description), asc(recurringExpenses.id))
+  const { name, quantity, createdAt } = shoppingItems
+  const isMine = and(eq(shoppingItems.householdId, currentHousehold), inArray(shoppingItems.addedBy, myIds))
+  const shopping = await tx
+    .select({ name, quantity, createdAt })
+    .from(shoppingItems)
+    .where(and(isMine, isNull(shoppingItems.removedAt)))
+    .orderBy(asc(createdAt), asc(shoppingItems.id))
+  const concernsMe = or(inArray(tasks.createdBy, myIds), inArray(tasks.assigneeId, myIds))
+  const ownTasks = await tx
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.householdId, currentHousehold), concernsMe))
+    .orderBy(asc(tasks.createdAt), asc(tasks.id))
+  return {
     recurring: templates.map((template) => ({
       id: template.id,
       description: template.description,
@@ -191,7 +217,6 @@ async function exportHousehold(
       startOn: template.startOn,
       endOn: template.endOn,
     })),
-    receipts: photos,
     shopping,
     tasks: ownTasks.map(({ title, note, assigneeId, dueOn, createdBy, createdAt, doneAt }) => ({
       title,

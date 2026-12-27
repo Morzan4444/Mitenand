@@ -113,13 +113,14 @@ test('HTML in den Listen ist gewöhnlicher Text: gespeichert wie getippt, nie al
     await send('POST', `${url}/tasks`, { id: randomUUID(), title: html, note }),
   ]
   expect(sent.map((res) => res.statusCode)).toEqual([201, 201])
+  const task = `${url}/tasks/${sent[1]!.json().id}`
   const read = (path: string) => t.app.inject({ url: `/api/v1${path}`, headers })
-  const [shopping, tasks, own] = await Promise.all([`${url}/shopping`, `${url}/tasks`, '/me/export'].map(read))
+  const [shopping, single, own] = await Promise.all([`${url}/shopping`, task, '/me/export'].map(read))
   expect(shopping!.json().items).toMatchObject([{ name: html, quantity: '<b>2</b>' }])
-  expect(tasks!.json().tasks).toMatchObject([{ title: html, note }])
+  expect(single!.json()).toMatchObject({ title: html, note })
   expect(own!.json().households).toMatchObject([{ shopping: [{ name: html }], tasks: [{ title: html, note }] }])
   expect(own!.headers['content-disposition']).toMatch(/^attachment/)
-  for (const res of [shopping!, tasks!, own!, ...sent]) {
+  for (const res of [shopping!, single!, own!, ...sent]) {
     expect(res.headers).toMatchObject({ 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff' })
   }
   const mails = await t.db.select().from(emailOutbox)

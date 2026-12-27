@@ -266,6 +266,7 @@ test('Aufgaben', async ({ page, newPerson }) => {
   await page.getByText('Notiz', { exact: true }).nth(1).click()
   await page.getByText('Erledigt', { exact: true }).click()
   await expect(page.getByRole('checkbox')).toHaveCount(7)
+  await expect(page.getByText('Flickzeug liegt im Keller')).toBeVisible()
   await check(page, 'tasks')
   await page.setViewportSize({ ...page.viewportSize()!, width: 320 })
   await page.getByRole('button', { name: 'Löschen Abfall' }).click()
@@ -320,4 +321,15 @@ test('Aufgaben', async ({ page, newPerson }) => {
   await page.getByRole('checkbox', { name: 'Aufgabe 1', exact: true }).click()
   await expect(page.getByText('«Aufgabe 1» ist erledigt.')).toBeVisible()
   await check(page, 'home-task-finished')
+
+  await db(
+    `insert into tasks (id, household_id, title, note, created_by, created_at)
+     select gen_random_uuid(), $1, 'Aufgabe ' || i, '', $2, now() from generate_series(1, 200) i`,
+    [hid, anna.id],
+  )
+  await page.goto(url('/lists/tasks/new'))
+  await page.getByLabel('Was ist zu tun?').fill('Noch eine')
+  await page.getByRole('button', { name: 'Speichern' }).click()
+  await expect(page.getByRole('alert')).toContainText('200')
+  await check(page, 'task-too-many')
 })

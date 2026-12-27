@@ -580,6 +580,17 @@ describe('Ändern und Löschen', () => {
   })
 })
 
+test('eine Buchung lässt sich 200-mal ändern und danach noch löschen', async () => {
+  const wg = await setUp()
+  const { id } = await wg.addExpense()
+  const change = (version: number) =>
+    wg.call('PUT', `/entries/${id}`, { ...wg.expense({ description: `Fassung ${version}` }), id: undefined, kind: 'expense', version })
+  await t.db.update(entries).set({ version: 200 }).where(eq(entries.id, id))
+  expect((await change(200)).statusCode).toBe(200)
+  expect(code(await change(201))).toEqual([409, 'TOO_MANY_CHANGES'])
+  expect((await wg.call('DELETE', `/entries/${id}?version=201`)).statusCode).toBe(204)
+})
+
 describe('Eine einzelne Buchung', () => {
   test('sieht aus wie in der Liste, auch gelöscht', async () => {
     const wg = await setUp()

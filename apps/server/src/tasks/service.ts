@@ -2,7 +2,7 @@ import { and, asc, desc, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-or
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Tx } from '../db/client.js'
-import { memberships, taskRequests, tasks, users } from '../db/schema.js'
+import { memberships, taskRequests, tasks } from '../db/schema.js'
 import { AppError, notFound } from '../errors.js'
 import { currentHousehold, memberStatus, type Household, type Membership } from '../households/access.js'
 import { todayIn } from '../households/dates.js'
@@ -13,6 +13,8 @@ import { announce } from '../live/bus.js'
 // Everything here runs inside of withHousehold.
 
 const PAGE_SIZE = 50
+/** The open ones come all at once and are loaded again with every change, so this limit is fixed. */
+const MAX_OPEN = 200
 
 export interface TaskContent {
   title: string
@@ -27,9 +29,26 @@ export interface DoneCursor {
   id: string
 }
 
+const { id, version, title, assigneeId, dueOn, createdBy, createdAt, doneAt } = tasks
+const listed = {
+  id,
+  version,
+  title,
+  hasNote: sql<boolean>`${tasks.note} <> ''`,
+  assigneeId,
+  dueOn,
+  createdBy,
+  createdAt,
+  doneAt,
+  // The columns of tasks are written out, see sharesOfEntry in ledger/views.ts.
+  doneByName: sql<string | null>`(
+    select u.name from memberships m join users u on u.id = m.user_id
+    where m.household_id = tasks.household_id and m.id = tasks.done_by)`,
+}
+
 /** The earliest due date first, then those without one, each in the order of creation. */
 export const listOpenTasks = (tx: Tx) =>
-  selectTasks(tx, isNull(tasks.doneAt)).orderBy(
+  listTasks(tx, isNull(tasks.doneAt)).orderBy(
     sql`${tasks.dueOn} asc nulls last`,
     asc(tasks.createdAt),
     asc(tasks.id),
@@ -40,7 +59,7 @@ export async function listDoneTasks(tx: Tx, after: DoneCursor | undefined) {
   // Both values come from the cursor, because the task may have been opened again or deleted since.
   const older =
     after && sql`(${tasks.doneAt}, ${tasks.id}) < (${after.doneAt.toISOString()}::timestamptz, ${after.id}::uuid)`
-  const rows = await selectTasks(tx, and(isNotNull(tasks.doneAt), older))
+  const rows = await listTasks(tx, and(isNotNull(tasks.doneAt), older))
     .orderBy(desc(tasks.doneAt), desc(tasks.id))
     .limit(PAGE_SIZE + 1)
   const page = rows.slice(0, PAGE_SIZE)
@@ -76,6 +95,7 @@ export async function createTask(
   if (limit > 0 && (await tx.$count(tasks, eq(tasks.householdId, currentHousehold))) >= limit) {
     throw new AppError(409, 'TOO_MANY_TASKS', 'Diese WG hat zu viele Aufgaben. Lösche zuerst erledigte.')
   }
+  await assertRoomForOpen(tx)
   if (assigneeId !== null) await assertActive(tx, household, assigneeId, now)
   await tx.insert(tasks).values({ ...content, id, householdId: household.id, createdBy: me.id, createdAt: now })
   await dropOldRequests(tx, taskRequests, tasks, limit)
@@ -116,6 +136,7 @@ export async function setTaskDone(tx: Tx, me: Membership, id: string, done: bool
   await lockForWriting(tx, me.id, now)
   const task = await getTask(tx, id)
   if (done === (task.doneAt !== null)) return task
+  if (!done) await assertRoomForOpen(tx)
   await tx
     .update(tasks)
     .set(done ? { doneAt: now, doneBy: me.id } : { doneAt: null, doneBy: null })
@@ -135,6 +156,13 @@ const hashContent = ({ title, note, assigneeId, dueOn }: TaskContent) =>
   createHash('sha256').update(JSON.stringify([title, note, assigneeId, dueOn])).digest('hex')
 
 /** Needs the lock on the household to stay true. */
+async function assertRoomForOpen(tx: Tx): Promise<void> {
+  if ((await tx.$count(tasks, and(eq(tasks.householdId, currentHousehold), isNull(tasks.doneAt)))) < MAX_OPEN) return
+  const message = `Diese WG hat schon ${MAX_OPEN} offene Aufgaben. Erledige oder lösche zuerst einige.`
+  throw new AppError(409, 'TOO_MANY_OPEN_TASKS', message)
+}
+
+/** Needs the lock on the household to stay true. */
 async function assertActive(tx: Tx, household: Household, memberId: string, now: Date): Promise<void> {
   const [member] = await tx
     .select()
@@ -147,18 +175,16 @@ async function assertActive(tx: Tx, household: Household, memberId: string, now:
 
 const isTask = (id: string) => and(eq(tasks.householdId, currentHousehold), eq(tasks.id, id))
 
-async function getTask(tx: Tx, id: string) {
-  const [task] = await selectTasks(tx, eq(tasks.id, id))
+/** With the note. */
+export async function getTask(tx: Tx, id: string) {
+  const [task] = await tx.select({ ...listed, note: tasks.note }).from(tasks).where(isTask(id))
   if (!task) throw notFound()
   return task
 }
 
-function selectTasks(tx: Tx, condition: SQL | undefined) {
-  const { id, householdId, version, title, note, assigneeId, dueOn, createdBy, createdAt, doneAt, doneBy } = tasks
-  return tx
-    .select({ id, version, title, note, assigneeId, dueOn, createdBy, createdAt, doneAt, doneByName: users.name })
+/** Notes can be long, so that only the single task has one. */
+const listTasks = (tx: Tx, condition: SQL | undefined) =>
+  tx
+    .select(listed)
     .from(tasks)
-    .leftJoin(memberships, and(eq(memberships.householdId, householdId), eq(memberships.id, doneBy)))
-    .leftJoin(users, eq(users.id, memberships.userId))
-    .where(and(eq(householdId, currentHousehold), condition))
-}
+    .where(and(eq(tasks.householdId, currentHousehold), condition))

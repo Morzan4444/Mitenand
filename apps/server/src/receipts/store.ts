@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { ReadStream } from 'node:fs'
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { and, eq, inArray } from 'drizzle-orm'
@@ -47,6 +48,27 @@ export async function readPhoto(deps: Files, file: StoredFile) {
     return handle.createReadStream()
   } catch (error) {
     if (isMissing(error)) return undefined
+    throw error
+  }
+}
+
+/**
+ * For an answer that may be too large for the memory: `fill` writes it to the disk, from where it is
+ * read as fast as the client takes it. The file has no name any more, so that it disappears by itself.
+ */
+export async function viaDisk(
+  { config }: Files,
+  fill: (write: (text: string) => Promise<unknown>) => Promise<void>,
+): Promise<{ stream: ReadStream; bytes: number }> {
+  await mkdir(config.UPLOAD_DIR, { recursive: true })
+  const path = join(config.UPLOAD_DIR, `${randomUUID()}.tmp`)
+  const handle = await open(path, 'wx+', 0o600)
+  try {
+    await rm(path)
+    await fill((text) => handle.appendFile(text))
+    return { stream: handle.createReadStream({ start: 0 }), bytes: (await handle.stat()).size }
+  } catch (error) {
+    await handle.close()
     throw error
   }
 }

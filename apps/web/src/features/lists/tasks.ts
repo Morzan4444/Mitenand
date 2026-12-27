@@ -1,4 +1,4 @@
-import type { Task } from '../../api/lists'
+import type { ListedTask } from '../../api/lists'
 import type { Member } from '../../api/queries'
 import { formatDay, t } from '../../i18n/de'
 import type { People } from '../money/people'
@@ -27,7 +27,7 @@ export const hasMovedOut = (id: string, members: Member[]) =>
   members.some((member) => member.id === id && member.status !== 'active')
 
 /** What this person should think of soon: own tasks and those of nobody, in the order given. */
-export function tasksForHome(tasks: Task[], me: string, members: Member[], today: string): Task[] {
+export function tasksForHome(tasks: ListedTask[], me: string, members: Member[], today: string): ListedTask[] {
   const last = addDays(today, HOME_DAYS)
   return tasks
     .filter(({ assigneeId }) => assigneeId === null || assigneeId === me || hasMovedOut(assigneeId, members))
@@ -42,7 +42,7 @@ export function assigneeLabel(id: string | null, members: Member[], people: Peop
 }
 
 /** Like the server: the earliest due date first, then those without one, each in the order of creation. */
-export function inOrder(a: Task, b: Task): number {
-  const key = ({ dueOn, createdAt, id }: Task) => [dueOn ?? '~', createdAt, id].join(' ')
+export function inOrder(a: ListedTask, b: ListedTask): number {
+  const key = ({ dueOn, createdAt, id }: ListedTask) => [dueOn ?? '~', createdAt, id].join(' ')
   return key(a) < key(b) ? -1 : 1
 }

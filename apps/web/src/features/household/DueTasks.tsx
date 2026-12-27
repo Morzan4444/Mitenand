@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type { Task } from '../../api/lists'
+import type { ListedTask } from '../../api/lists'
 import type { Household } from '../../api/queries'
 import { Loaded } from '../../components/Loading'
 import { t } from '../../i18n/de'
@@ -17,7 +17,7 @@ export function DueTasks({ household }: { household: Household }) {
   const { tasks, members } = useTasks(household.id)
   const today = useToday(household.timezone)
   const taps = useRepeatedTap()
-  const [finished, setFinished] = useState<Task>()
+  const [finished, setFinished] = useState<ListedTask>()
   return (
     <Loaded query={members}>
       {(list) => (

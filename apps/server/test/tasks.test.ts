@@ -18,16 +18,19 @@ afterAll(async () => {
 beforeEach(() => t.setNow(START))
 
 type Name = 'Anna' | 'Ben'
-interface Task {
+interface ListedTask {
   id: string
   version: number
   title: string
-  note: string
+  hasNote: boolean
   assigneeId: string | null
   dueOn: string | null
   doneAt: string | null
   doneByName: string | null
 }
+type Task = ListedTask & { note: string }
+/** As the lists show it. */
+const listed = ({ note: _, ...task }: Task): ListedTask => task
 const after = (ms: number) => t.setNow(new Date(START.getTime() + ms))
 const code = (res: { statusCode: number; body: string }) => [res.statusCode, res.body && JSON.parse(res.body).error?.code]
 
@@ -63,8 +66,9 @@ async function setUp() {
       expect(res.statusCode).toBe(200)
       return res.json()
     },
-    open: async (): Promise<Task[]> => (await call('GET', '')).json().tasks,
-    done: async (cursor = ''): Promise<{ tasks: Task[]; nextCursor: string | null }> =>
+    one: async (id: string): Promise<Task> => (await call('GET', `/${id}`)).json(),
+    open: async (): Promise<ListedTask[]> => (await call('GET', '')).json().tasks,
+    done: async (cursor = ''): Promise<{ tasks: ListedTask[]; nextCursor: string | null }> =>
       (await call('GET', `/done${cursor && `?cursor=${encodeURIComponent(cursor)}`}`)).json(),
     moveOut: (name: Name) =>
       t.db
@@ -83,6 +87,7 @@ describe('Aufgaben', () => {
       id: task.id,
       version: 1,
       title: 'Velo flicken',
+      hasNote: false,
       note: '',
       assigneeId: null,
       dueOn: null,
@@ -97,15 +102,15 @@ describe('Aufgaben', () => {
     const res = await wg.put(task, { assigneeId: ben.toUpperCase(), dueOn: '2027-01-02' })
     const assigned = { ...expected, version: 2, assigneeId: ben, dueOn: '2027-01-02' }
     expect([res.statusCode, res.json()]).toEqual([200, assigned])
-    expect(await wg.open()).toEqual([assigned])
+    expect(await wg.open()).toEqual([listed(assigned)])
 
     after(MINUTE)
     const done = { ...assigned, doneAt: t.now().toISOString(), doneByName: 'Ben' }
     expect(await wg.setDone(task.id, true, 'Ben')).toEqual(done)
-    expect([await wg.open(), await wg.done()]).toEqual([[], { tasks: [done], nextCursor: null }])
+    expect([await wg.open(), await wg.done()]).toEqual([[], { tasks: [listed(done)], nextCursor: null }])
 
     for (let i = 0; i < 2; i++) expect(await wg.setDone(task.id, false)).toEqual(assigned)
-    expect([await wg.open(), await wg.done()]).toEqual([[assigned], { tasks: [], nextCursor: null }])
+    expect([await wg.open(), await wg.done()]).toEqual([[listed(assigned)], { tasks: [], nextCursor: null }])
   })
 
   test('Reihenfolge: Frist vor ohne Frist', async () => {
@@ -123,6 +128,14 @@ describe('Aufgaben', () => {
     const task = await wg.add('Einkauf', { note: ' Zeile 1\r\nZeile 2\n\nZeile 4\n' })
     expect(task.note).toBe('Zeile 1\nZeile 2\n\nZeile 4')
     expect((await wg.put(task, { note: 'a\nb' })).json().note).toBe('a\nb')
+    // The lists only say that there is one.
+    const [inList] = await wg.open()
+    expect([inList, await wg.one(task.id)]).toEqual([listed({ ...task, version: 2 }), { ...task, version: 2, note: 'a\nb' }])
+    expect(inList!.hasNote).toBe(true)
+    expect(inList).not.toHaveProperty('note')
+    const done = await wg.setDone(task.id, true)
+    expect([(await wg.done()).tasks, await wg.one(task.id)]).toEqual([[listed(done)], done])
+    await wg.call('DELETE', `/${task.id}`)
     // Counted as it is stored.
     expect((await wg.add('Lang', { note: 'x\r\n'.repeat(999) + 'xy' })).note).toHaveLength(2000)
   })
@@ -154,6 +167,7 @@ describe('Aufgaben', () => {
     expect(await wg.open()).toEqual([])
     for (const id of [task.id, randomUUID(), 'keine-uuid']) {
       const requests = [
+        wg.call('GET', `/${id}`),
         wg.call('DELETE', `/${id}`),
         wg.call('PUT', `/${id}/done`, { done: true }),
         wg.put({ ...task, id }, { title: 'x' }),
@@ -218,7 +232,7 @@ describe('Wiederholte und gleichzeitige Anfragen', () => {
         },
       },
     ])
-    expect(await wg.open()).toEqual([{ ...task, version: 2, title: 'Bad putzen' }])
+    expect(await wg.open()).toEqual([listed({ ...task, version: 2, title: 'Bad putzen' })])
   })
 
   test('wird die Aufgabe gerade gelöscht, scheitern wartende Änderungen', async () => {
@@ -274,7 +288,7 @@ describe('Zuständige', () => {
       expect(code(await wg.call('POST', '', { id: randomUUID(), title: 'x', assigneeId }))).toEqual([400, 'ASSIGNEE_NOT_ACTIVE'])
       expect(code(await wg.put(task, { assigneeId }))).toEqual([400, 'ASSIGNEE_NOT_ACTIVE'])
     }
-    expect(await wg.open()).toEqual([task])
+    expect(await wg.open()).toEqual([listed(task)])
   })
 
   test('zieht die zuständige Person aus, bleibt die Aufgabe, und jemand anders kann sie bearbeiten', async () => {
@@ -286,7 +300,7 @@ describe('Zuständige', () => {
     const [task] = await wg.open()
     expect(task).toMatchObject({ assigneeId: ben, doneAt: null })
 
-    const kept = await wg.put(task!, { title: 'Bad putzen' })
+    const kept = await wg.put(await wg.one(task!.id), { title: 'Bad putzen' })
     expect([kept.statusCode, kept.json()]).toMatchObject([200, { title: 'Bad putzen', assigneeId: ben }])
     const freed = await wg.put(kept.json(), { assigneeId: null })
     expect(freed.json().assigneeId).toBeNull()
@@ -375,6 +389,35 @@ describe('Grenzen', () => {
     expect((await add()).statusCode).toBe(201)
   })
 
+  test.each([1000, 0])('höchstens 200 sind offen, beim Erfassen und beim Wiederöffnen, auch mit der Grenze %i', async (limit) => {
+    setLimit(limit)
+    const wg = await setUp()
+    const by = wg.members.Anna.membershipId
+    const row = { householdId: wg.householdId, title: 'x', createdBy: by, createdAt: START }
+    await t.db.insert(tasks).values(Array.from({ length: 198 }, () => ({ ...row, id: randomUUID() })))
+    const done = randomUUID()
+    await t.db.insert(tasks).values({ ...row, id: done, doneAt: START, doneBy: by })
+    const payload = { id: randomUUID(), title: 'Putzen' }
+    const FULL = [409, 'TOO_MANY_OPEN_TASKS']
+    const add = (more = payload) => wg.call('POST', '', more)
+    const reopen = () => wg.call('PUT', `/${done}/done`, { done: false })
+    const other = { id: randomUUID(), title: 'Kochen' }
+
+    // All want the last two places.
+    const results = await whileLocked(t.db, wg.householdId, [add, reopen, () => add(other)])
+    expect(results.map(code)).toEqual([[201, undefined], [200, undefined], FULL])
+    expect(await wg.open()).toHaveLength(200)
+    // What exists already needs no place.
+    expect([(await add()).statusCode, (await reopen()).statusCode]).toEqual([200, 200])
+
+    await wg.setDone(done, true)
+    expect((await add(other)).statusCode).toBe(201)
+    expect(code(await reopen())).toEqual(FULL)
+    expect((await wg.one(done)).doneAt).not.toBeNull()
+    await wg.call('DELETE', `/${other.id}`)
+    expect((await reopen()).statusCode).toBe(200)
+  })
+
   /** Creates tasks, one a minute, and deletes all but the first. */
   async function withRequests(count: number) {
     const wg = await setUp()
@@ -442,7 +485,7 @@ describe('WG', () => {
     for (const res of await Promise.all(attempts)) expect(code(res)).toEqual([404, 'NOT_FOUND'])
     // The same id in another household is a different task, and nothing reveals the first one.
     expect((await b.call('POST', '', { id: task.id, title: 'Kochen' })).statusCode).toBe(201)
-    expect(await a.open()).toEqual([task])
+    expect(await a.open()).toEqual([listed(task)])
   })
 
   test('auch ohne Filter sind nur die eigenen Aufgaben sichtbar und änderbar', async () => {
@@ -454,7 +497,7 @@ describe('WG', () => {
     expect((await inA((tx) => tx.select().from(tasks))).map((task) => task.title)).toEqual(['Putzen'])
     await inA((tx) => tx.update(tasks).set({ title: 'x' }))
     await inA((tx) => tx.delete(tasks))
-    expect([await a.open(), await b.open()]).toEqual([[], [foreign]])
+    expect([await a.open(), await b.open()]).toEqual([[], [listed(foreign)]])
     const values = { id: randomUUID(), householdId: b.householdId, title: 'x', createdBy: b.members.Anna.membershipId, createdAt: START }
     await expect(inA((tx) => tx.insert(tasks).values(values))).rejects.toMatchObject({ cause: { code: '42501' } })
   })

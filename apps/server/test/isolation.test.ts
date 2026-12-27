@@ -212,6 +212,7 @@ describe('Routen unter /households/:hid', () => {
       { res: await call(a, 'POST', '/shopping/remove', { ids: [item] }), status: 204 },
       ...(await Promise.all(
         [task, done].flatMap((id) => [
+          call(a, 'GET', `/tasks/${id}`),
           call(a, 'PUT', `/tasks/${id}`, content),
           call(a, 'PUT', `/tasks/${id}/done`, { done: id === task }),
           call(a, 'DELETE', `/tasks/${id}`),

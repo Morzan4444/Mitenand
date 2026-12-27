@@ -33,6 +33,8 @@ import { contentOf, findEntry, getEntry, showEntry, type EntryRow, type StoredEn
 
 /** A statement can hold about 65,000 values, and every participant needs four. */
 const BOOK_AT_ONCE = 500
+/** The history of an entry is always shown as a whole, so it must not grow without end. */
+const MAX_CHANGES = 200
 
 export interface ExpenseContent {
   date: string
@@ -178,6 +180,11 @@ export async function updateEntry(
   const after = { ...draft, date: input.date }
   await assertUnlocked(tx, [...participants(before), ...participants(after)])
   if (isDeepStrictEqual(before, after)) return entry
+  // Every change raises the version by one.
+  if (entry.version > MAX_CHANGES) {
+    const message = `Diese Buchung wurde schon ${MAX_CHANGES}-mal geändert. Lösche sie und erfasse sie neu.`
+    throw new AppError(409, 'TOO_MANY_CHANGES', message)
+  }
   await assertRoomToSettle(tx, limit)
   await assertAllowed(tx, kind, after, todayIn(household.timezone, now))
 

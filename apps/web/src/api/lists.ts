@@ -1,11 +1,13 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
-import { call, client } from './client'
+import { call, client, hasCode } from './client'
 import type { Json } from './queries'
 
 export type ShoppingItem = Json<'/api/v1/households/{hid}/shopping'>['items'][number]
 /** What the screens use of an item, and all that a device may store of it. */
 export type ListItem = Pick<ShoppingItem, 'id' | 'name' | 'quantity' | 'createdAt' | 'checkedAt'>
-export type Task = Json<'/api/v1/households/{hid}/tasks'>['tasks'][number]
+/** As the lists show it, without the note. */
+export type ListedTask = Json<'/api/v1/households/{hid}/tasks'>['tasks'][number]
+export type Task = Json<'/api/v1/households/{hid}/tasks/{id}'>
 
 /** What is on the shopping list, checked or not. Screens use `useShopping`, which knows more. */
 export const shoppingQuery = (hid: string) =>
@@ -43,14 +45,15 @@ const loadDoneTasks = (hid: string, cursor?: string) =>
     client.GET('/api/v1/households/{hid}/tasks/done', { params: { path: { hid }, query: { ...(cursor && { cursor }) } } }),
   )
 
-/** The task as it is stored now, open or done; undefined if it was deleted. */
-export async function loadTask(hid: string, id: string): Promise<Task | undefined> {
-  const { tasks } = await call(client.GET('/api/v1/households/{hid}/tasks', { params: { path: { hid } } }))
-  let found = tasks.find((task) => task.id === id)
-  for (let cursor: string | null | undefined; !found && cursor !== null; ) {
-    const page = await loadDoneTasks(hid, cursor)
-    found = page.tasks.find((task) => task.id === id)
-    cursor = page.nextCursor
+/** One task with its note, open or done; null if it was deleted. Also loaded again together with the lists. */
+export const taskQuery = (hid: string, id: string) =>
+  queryOptions({ queryKey: [...tasksQuery(hid).queryKey, 'one', id], queryFn: () => loadTask(hid, id) })
+
+export async function loadTask(hid: string, id: string): Promise<Task | null> {
+  try {
+    return await call(client.GET('/api/v1/households/{hid}/tasks/{id}', { params: { path: { hid, id } } }))
+  } catch (error) {
+    if (hasCode(error, 'NOT_FOUND')) return null
+    throw error
   }
-  return found
 }

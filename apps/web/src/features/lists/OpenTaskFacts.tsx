@@ -1,10 +1,10 @@
-import type { Task } from '../../api/lists'
+import type { ListedTask } from '../../api/lists'
 import type { Member } from '../../api/queries'
 import type { People } from '../money/people'
 import { assigneeLabel, dueLabel } from './tasks'
 
 interface Props {
-  task: Task
+  task: ListedTask
   members: Member[]
   people: People
   today: string

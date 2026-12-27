@@ -1,10 +1,12 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { client } from '../src/api/client'
-import { doneTasksQuery, tasksQuery, type Task } from '../src/api/lists'
-import { createQueryClient, membersQuery, type Member } from '../src/api/queries'
+import { doneTasksQuery, taskQuery, tasksQuery, type Task } from '../src/api/lists'
+import { createQueryClient, membersQuery, refreshSoon, type Member } from '../src/api/queries'
 import { dueLabel, tasksForHome } from '../src/features/lists/tasks'
+import { TaskRow } from '../src/features/lists/TaskRow'
 import { storeTask } from '../src/features/lists/taskWrites'
 import { useDoneTasks } from '../src/features/lists/useDoneTasks'
 import { useTaskForm } from '../src/features/lists/useTaskForm'
@@ -15,6 +17,7 @@ const task = (id: string, more: Partial<Task> = {}): Task => ({
   version: 1,
   title: id,
   note: '',
+  hasNote: false,
   assigneeId: null,
   dueOn: null,
   createdBy: 'anna',
@@ -101,6 +104,67 @@ test('eine gespeicherte Aufgabe steht sofort am richtigen Ort', async () => {
   expect(ids()).toEqual([['b', 'c'], ['a']])
 })
 
+test('die Listen behalten keine Notizen, das Formular schon', async () => {
+  const { queryClient } = provide()
+  queryClient.setQueryData(tasksQuery('h').queryKey, [])
+  const stored = task('a', { note: 'Küche', hasNote: true })
+  await storeTask(queryClient, 'h', 'a', stored)
+  const [listed] = queryClient.getQueryData(tasksQuery('h').queryKey)!
+  expect(listed).toMatchObject({ id: 'a', hasNote: true })
+  expect(listed).not.toHaveProperty('note')
+  expect(queryClient.getQueryData(taskQuery('h', 'a').queryKey)).toEqual(stored)
+})
+
+describe('Notiz', () => {
+  let load: () => Promise<unknown>
+  const answer = (note: string) => async () => ({ data: task('a', { note, hasNote: true }), response: new Response() })
+  const refuse = (status: number, code: string) => async () => ({ error: { error: { code } }, response: new Response(null, { status }) })
+  const get = vi.fn(() => load())
+  beforeEach(() => {
+    get.mockClear()
+    vi.spyOn(client, 'GET').mockImplementation(get as never)
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  async function unfold() {
+    const { queryClient, wrapper } = provide()
+    queryClient.setDefaultOptions({ queries: { ...queryClient.getDefaultOptions().queries, retry: false } })
+    render(<TaskRow hid="h" task={task('a', { hasNote: true })} facts={null} onCheck={() => {}} />, { wrapper })
+    expect(get).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByText('Notiz'))
+    return queryClient
+  }
+
+  test('lädt erst beim Aufklappen und bleibt danach aktuell', async () => {
+    load = answer('Küche')
+    const queryClient = await unfold()
+    await screen.findByText('Küche')
+    load = answer('Bad')
+    // As a message about a change does it.
+    refreshSoon(queryClient, tasksQuery('h').queryKey)
+    await screen.findByText('Bad')
+  })
+
+  test('sagt, dass sie lädt, und was nicht ging, und lädt auf Wunsch nochmals', async () => {
+    let fail = (_: Error) => {}
+    load = () => new Promise((_, reject) => (fail = reject))
+    await unfold()
+    await screen.findByText('Einen Moment …')
+    fail(new TypeError('Failed to fetch'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Keine Verbindung')
+    load = answer('Küche')
+    await userEvent.click(screen.getByRole('button', { name: 'Nochmals versuchen' }))
+    await screen.findByText('Küche')
+  })
+
+  test('zeigt nichts, wenn die Aufgabe gerade gelöscht wurde', async () => {
+    load = refuse(404, 'NOT_FOUND')
+    await unfold()
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('Erledigtes seitenweise', () => {
   const pages = [{ tasks: [task('a')], nextCursor: '1' }, { tasks: [task('b')], nextCursor: null }]
   let requests: { cursor: string | undefined; answer: (status?: number) => void }[]
@@ -167,12 +231,12 @@ describe('Formular', () => {
   type Answer = { data?: unknown; status?: number; code?: string } | 'lost'
   let answers: Answer[]
   let sent: { method: string; body: Record<string, unknown> }[]
-  let stored: { open: Task[]; done: Task[][] }
+  let stored: Task | undefined
 
   beforeEach(() => {
     answers = []
     sent = []
-    stored = { open: [], done: [[]] }
+    stored = undefined
     const write = (method: string) => async (_path: string, { body }: { body: Record<string, unknown> }) => {
       sent.push({ method, body })
       const answer = answers.shift()
@@ -183,12 +247,10 @@ describe('Formular', () => {
     }
     vi.spyOn(client, 'POST').mockImplementation(write('POST') as never)
     vi.spyOn(client, 'PUT').mockImplementation(write('PUT') as never)
-    vi.spyOn(client, 'GET').mockImplementation((async (path: string, { params }: { params: { query?: { cursor?: string } } }) => {
-      if (!path.endsWith('/done')) return { data: { tasks: stored.open }, response: new Response() }
-      const page = Number(params.query?.cursor ?? 0)
-      const nextCursor = page + 1 < stored.done.length ? String(page + 1) : null
-      return { data: { tasks: stored.done[page], nextCursor }, response: new Response() }
-    }) as never)
+    vi.spyOn(client, 'GET').mockImplementation((async () =>
+      stored
+        ? { data: stored, response: new Response() }
+        : { error: { error: { code: 'NOT_FOUND' } }, response: new Response(null, { status: 404 }) }) as never)
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -240,7 +302,7 @@ describe('Formular', () => {
     answers = ['lost']
     await save()
     const id = sent[0]!.body.id as string
-    stored.open = [task(id, { title: 'Fenster' })]
+    stored = task(id, { title: 'Fenster' })
     type({ title: 'Fenster putzen' })
     answers = [{ status: 409, code: 'ID_IN_USE' }, { data: task(id, { version: 2 }) }]
     await save()
@@ -253,7 +315,7 @@ describe('Formular', () => {
     type({ title: 'Fenster putzen' })
     const theirs = { ...windows, version: 4, title: 'Fenster im Bad', note: 'Küche und Bad', assigneeId: 'ben' }
     // Marked as done as well, so it is no longer among the open ones.
-    stored.done = [[task('x')], [{ ...theirs, doneAt: '2027-01-02T12:00:00.000Z' }]]
+    stored = { ...theirs, doneAt: '2027-01-02T12:00:00.000Z' }
     answers = [changed]
     await save()
     expect(form().save.error).toMatchObject({ code: 'TASK_CHANGED' })
@@ -272,7 +334,7 @@ describe('Formular', () => {
     type({ title: 'Fenster putzen' })
     answers = ['lost']
     await save()
-    stored.open = [{ ...windows, version: 4, title: 'Fenster putzen' }]
+    stored = { ...windows, version: 4, title: 'Fenster putzen' }
     type({ title: 'Alle Fenster' })
     answers = [changed, { data: { ...windows, version: 5 } }]
     await save()
@@ -286,7 +348,7 @@ describe('Formular', () => {
     answers = ['lost']
     await save()
     type({ title: 'Fenster' })
-    stored.open = [{ ...windows, version: 5, title: 'Türen', note: 'Bad' }]
+    stored = { ...windows, version: 5, title: 'Türen', note: 'Bad' }
     answers = [changed]
     await save()
     expect(form().draft).toMatchObject({ title: 'Fenster', note: 'Bad' })
@@ -307,11 +369,11 @@ describe('Formular', () => {
     answers = ['lost']
     await save()
     const id = sent[0]!.body.id as string
-    stored.open = [task(id, { title: 'Fenster' })]
+    stored = task(id, { title: 'Fenster' })
     type({ title: 'Fenster putzen' })
     answers = [{ status: 409, code: 'ID_IN_USE' }, 'lost']
     await save()
-    stored.open = [task(id, { title: 'Fenster putzen', version: 2 })]
+    stored = task(id, { title: 'Fenster putzen', version: 2 })
     type({ title: 'Alle Fenster putzen' })
     answers = [changed, { data: task(id, { version: 3 }) }]
     await save()

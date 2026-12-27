@@ -378,8 +378,11 @@ describe('Export', () => {
 
   test('höchstens zehnmal pro Stunde und Konto', async () => {
     const [anna, ben] = [await createUser(t.app, 'Anna'), await createUser(t.app, 'Ben')]
-    const results = await Promise.all(Array.from({ length: 11 }, () => exportOf(anna.headers)))
-    expect(results.map((res) => res.statusCode).sort()).toEqual([...Array(10).fill(200), 429])
+    // One at a time. Those that are refused do not count.
+    const together = await Promise.all(Array.from({ length: 3 }, () => exportOf(anna.headers)))
+    expect(together.map((res) => res.statusCode).sort()).toEqual([200, 429, 429])
+    for (let i = 0; i < 9; i++) expect((await exportOf(anna.headers)).statusCode).toBe(200)
+    expect((await exportOf(anna.headers)).statusCode).toBe(429)
     expect((await exportOf(ben.headers)).statusCode).toBe(200)
     t.setNow(new Date(START.getTime() + 60 * 60_000))
     expect((await exportOf(anna.headers)).statusCode).toBe(200)

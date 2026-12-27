@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Page } from '@playwright/test'
 import { day, flat } from '../support/money.ts'
-import { api, createHousehold, expect, signUp, test } from '../support/test.ts'
+import { api, createHousehold, db, expect, signUp, test } from '../support/test.ts'
 
 const openTasks = (page: Page) => page.getByRole('list', { name: 'Offen' }).getByRole('listitem')
 const dueTasks = (page: Page) => page.getByRole('list', { name: 'Fällige Aufgaben' }).getByRole('listitem')
@@ -30,7 +30,7 @@ async function addTask(context: BrowserContext, hid: string, content: object, do
   return id
 }
 const stored = async (context: BrowserContext, hid: string) =>
-  (await api<{ tasks: { title: string; note: string }[] }>(context, 'GET', `/households/${hid}/tasks`)).tasks
+  (await api<{ tasks: { id: string; title: string }[] }>(context, 'GET', `/households/${hid}/tasks`)).tasks
 async function alone(page: Page) {
   await signUp(page.context(), 'Anna')
   return (await createHousehold(page.context(), 'WG Sonnenweg')).id
@@ -69,9 +69,51 @@ test('Aufgabe erfassen, Ben zuteilen, Ben erledigt sie auf der Startseite, Anna 
   await expect(openTasks(page)).toHaveCount(1)
 })
 
+test('eine aufgeklappte Notiz bleibt offen und aktuell; ohne Verbindung sagt sie es', async ({ page, newPerson }) => {
+  const { hid, ben } = await flat(page, newPerson)
+  const id = await addTask(page.context(), hid, { title: 'Fenster', note: 'Küche' })
+  await addTask(page.context(), hid, { title: 'Abfall' })
+  let lists = 0
+  page.on('response', async (response) => {
+    if (!response.url().endsWith('/tasks') || !response.ok()) return
+    lists++
+    expect(await response.text()).not.toContain('Küche')
+  })
+  await openList(page, hid)
+  await expect(openTasks(page)).toHaveCount(2)
+  expect(lists).toBeGreaterThan(0)
+  const note = page.getByText('Notiz', { exact: true })
+  await expect(note).toHaveCount(1)
+  await page.route(`**/tasks/${id}`, (route) => route.abort())
+  await note.click()
+  await expect(page.getByRole('alert')).toContainText('Keine Verbindung', { timeout: 15_000 })
+  await page.unroute(`**/tasks/${id}`)
+  await page.getByRole('button', { name: 'Nochmals versuchen' }).click()
+  await expect(page.getByText('Küche', { exact: true })).toBeVisible()
+
+  await api(ben.context, 'PUT', `/households/${hid}/tasks/${id}`, { version: 1, title: 'Alle Fenster', note: 'Küche und Bad', assigneeId: null, dueOn: null })
+  await expect(page.getByText('Küche und Bad')).toBeVisible()
+  await expect(openTasks(page).filter({ hasText: 'Alle Fenster' })).toBeVisible()
+})
+
+test('mehr als 200 offene Aufgaben gehen nicht, und das Getippte bleibt stehen', async ({ page }) => {
+  const hid = await alone(page)
+  await db(
+    `insert into tasks (id, household_id, title, note, created_by, created_at)
+     select gen_random_uuid(), $1, 'Aufgabe ' || i, '', m.id, now() from memberships m, generate_series(1, 200) i where m.household_id = $1`,
+    [hid],
+  )
+  await openList(page, hid)
+  await startNew(page)
+  await title(page).fill('Fenster')
+  await save(page).click()
+  await expect(page.getByRole('alert')).toContainText('200')
+  await expect(title(page)).toHaveValue('Fenster')
+})
+
 test('gleichzeitig bearbeitet: nichts geht verloren', async ({ page, newPerson }) => {
   const { hid, ben } = await flat(page, newPerson)
-  await addTask(page.context(), hid, { title: 'Fenster', note: 'Küche' })
+  const id = await addTask(page.context(), hid, { title: 'Fenster', note: 'Küche' })
   await openList(page, hid)
   await edit(page, 'Fenster')
   await title(page).fill('Fenster putzen')
@@ -91,7 +133,8 @@ test('gleichzeitig bearbeitet: nichts geht verloren', async ({ page, newPerson }
   await expect(page.getByLabel('Notiz')).toHaveValue('Küche und Bad')
   await save(page).click()
   await expect(openTasks(page)).toContainText('Fenster putzen')
-  expect(await stored(page.context(), hid)).toMatchObject([{ title: 'Fenster putzen', note: 'Küche und Bad' }])
+  expect(await stored(page.context(), hid)).toMatchObject([{ title: 'Fenster putzen' }])
+  expect(await api(page.context(), 'GET', `/households/${hid}/tasks/${id}`)).toMatchObject({ note: 'Küche und Bad' })
 })
 
 test('Doppelklick auf Speichern ergibt eine Aufgabe', async ({ page }) => {

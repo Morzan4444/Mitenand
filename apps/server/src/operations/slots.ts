@@ -90,6 +90,8 @@ export function registerSlots(app: FastifyInstance): void {
       if (owner !== undefined) return
       owner = userId
       await take(userId, slotTimes.wait)
+      // Only now: the answers to those before it may have been left unread.
+      app.assertReadsAnswers(`account:${userId}`)
     }
     req.outsideOfSlot = async (fn) => {
       if (owner === undefined) return fn()

@@ -1,6 +1,7 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import type { Task } from '../../api/lists'
+import { taskQuery, type Task } from '../../api/lists'
 import type { Household, Member } from '../../api/queries'
 import { ConfirmButton } from '../../components/ConfirmButton'
 import { ErrorNotice } from '../../components/ErrorNotice'
@@ -10,24 +11,25 @@ import { t } from '../../i18n/de'
 import { useHousehold } from '../household/HouseholdLayout'
 import { TaskForm } from './TaskForm'
 import { deleteTask, useTaskWrite } from './taskWrites'
-import { useTasks } from './useTasks'
+import { useAssignees } from './useTasks'
 
 export function EditTaskPage() {
   const household = useHousehold()
   const { tid = '' } = useParams()
-  const { tasks, members } = useTasks(household.id)
+  const query = useQuery(taskQuery(household.id, tid))
+  const members = useAssignees(household.id, query.data ? [query.data] : undefined)
   return (
     <Page title={t('tasks.edit')} back={`/h/${household.id}/lists/tasks`}>
       <Loaded query={members}>
         {(list) => (
-          <Loaded query={tasks}>
-            {(open) => (
+          <Loaded query={query}>
+            {(task) => (
               <EditTask
                 key={tid}
                 household={household}
                 members={list}
-                task={open.find(({ id }) => id === tid)}
-                isFetching={tasks.isFetching}
+                task={task && !task.doneAt ? task : undefined}
+                isFetching={query.isFetching}
               />
             )}
           </Loaded>
@@ -40,7 +42,7 @@ export function EditTaskPage() {
 interface Props {
   household: Household
   members: Member[]
-  /** Nothing if it is not among the open ones. */
+  /** Nothing if it is done or deleted. */
   task: Task | undefined
   isFetching: boolean
 }
@@ -51,7 +53,7 @@ function EditTask({ household, members, task, isFetching }: Props) {
   const [last, setLast] = useState(task)
   if (task && task !== last) setLast(task)
   if (!last) {
-    // The list may be from before the task was created.
+    // The answer may be from before somebody opened the task again.
     if (isFetching) return <Loading />
     return (
       <>

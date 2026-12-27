@@ -1,3 +1,4 @@
+import { finished } from 'node:stream'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod'
 import { z } from 'zod'
@@ -15,7 +16,8 @@ import { inHousehold, memberStatus, type Household } from '../households/access.
 import { todayIn } from '../households/dates.js'
 import { findMember } from '../households/members.js'
 import { lockForWriting } from '../ledger/rules.js'
-import { accountExport, exportAccount } from './export.js'
+import { viaDisk } from '../receipts/store.js'
+import { accountExport, writeExport } from './export.js'
 
 const PASSWORD_ATTEMPTS = { max: 10, windowMs: 15 * 60_000 }
 /** An export loads everything about a person. */
@@ -24,14 +26,29 @@ const EXPORTS = { max: 10, windowMs: 60 * 60_000 }
 /** What people may do with their account as a whole; the rest is in auth/routes.ts. */
 export const accountRoutes: FastifyPluginAsyncZod = async (app) => {
   const { deps } = app
+  /** Accounts whose export is being written or sent. */
+  const exporting = new Set<string>()
 
   app.get('/me/export', { schema: { response: { 200: accountExport } } }, async (req, reply) => {
     const { id } = await requireUser(req)
+    // Every export occupies disk space until it has arrived.
+    if (exporting.has(id)) {
+      reply.header('retry-after', 60)
+      throw new AppError(429, 'TOO_MANY_REQUESTS', 'Ein Export läuft bereits. Bitte später erneut versuchen.')
+    }
+    exporting.add(id)
+    finished(reply.raw, () => exporting.delete(id))
     await throttle(deps.db, `export:account:${id}`, EXPORTS, deps.now())
-    const data = await exportAccount(deps, id)
-    const day = data.exportedAt.toISOString().slice(0, 10)
-    reply.header('content-disposition', `attachment; filename="mitenand-export-${day}.json"`)
-    return data
+    const day = deps.now().toISOString().slice(0, 10)
+    const { stream, bytes } = await viaDisk(deps, (write) => writeExport(deps, id, write))
+    return reply
+      .headers({
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': bytes,
+        'content-disposition': `attachment; filename="mitenand-export-${day}.json"`,
+      })
+      // Not one of the declared type, which is only for the documentation: it is already written out.
+      .send(stream as never)
   })
 
   app.delete(
