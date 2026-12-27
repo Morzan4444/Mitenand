@@ -40,7 +40,8 @@ export function registerRequestLimit(app: FastifyInstance): void {
     startWindow(now().getTime())
     const tokenHash = readToken(req)?.tokenHash
     const userId = tokenHash && (accounts.get(tokenHash) ?? earlierAccounts.get(tokenHash))
-    if (!tokenHash || !userId) return `ip:${ipKey(req.ip)}`
+    // There is no address any more once the connection was reset.
+    if (!tokenHash || !userId) return `ip:${ipKey((req.ip as string | undefined) ?? '')}`
     accounts.set(tokenHash, userId)
     return `account:${userId}`
   }

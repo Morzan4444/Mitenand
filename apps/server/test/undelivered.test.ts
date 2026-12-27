@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { Readable } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { FastifyRequest } from 'fastify'
 import { requireUser } from '../src/auth/sessions.js'
 import { connectionTimes, undeliveredLimits } from '../src/operations/undelivered.js'
 import { MB } from '../src/units.js'
@@ -17,6 +18,8 @@ let t: Awaited<ReturnType<typeof createTestApp>>
 /** Holds back the big answers of accounts. */
 let gate = Promise.withResolvers<void>()
 let inside = 0
+/** Requests to /counted that have reached the app. */
+let received = 0
 const defaults = { ...undeliveredLimits }
 
 beforeAll(async () => {
@@ -45,6 +48,7 @@ beforeAll(async () => {
     await sleep(4 * STALLED)
     return 'done'
   })
+  t.app.get('/counted', async () => ++received)
   t.app.post('/upload', async () => 'received')
   await t.app.listen({ port: 0, host: '127.0.0.1' })
 })
@@ -168,6 +172,54 @@ describe('Die Zählung endet mit jeder Antwort', () => {
     const { status } = await open(request(`/api/v1/households/${householdId}/events`, members.Anna.headers))
     expect([status, t.app.undelivered.size]).toEqual([200, 0])
   })
+})
+
+describe('Viele Anfragen über dieselbe Verbindung', () => {
+  const send = (text: string, times: number) => {
+    const connection = { socket: dial(), text: '', isOpen: true }
+    connection.socket.on('data', (data) => (connection.text += data))
+    connection.socket.on('close', () => (connection.isOpen = false))
+    connection.socket.write(text.repeat(times))
+    return connection
+  }
+
+  test.each(['/healthz', '/unbekannt', '/api/v1/site', '/%', '/big-stream', '/counted'])(
+    'ohne auf Antworten zu warten: getrennt, bevor sie Arbeit machen (%s)',
+    async (path) => {
+      received = 0
+      const connection = send(request(path), 1000)
+      await vi.waitFor(() => expect(connection.isOpen).toBe(false), 3000)
+      expect(received).toBe(path === '/counted' ? 4 : 0)
+      await nothingWaits()
+    },
+  )
+
+  // The same holds for requests without a host, but there Node also closes the connection by itself.
+  test('auch solche, die Node selbst beantwortet', async () => {
+    const connection = send(request('/counted', { expect: 'x' }), 1000)
+    await vi.waitFor(() => expect(connection.isOpen).toBe(false), 3000)
+  })
+
+  test('wenige miteinander gehen', async () => {
+    const connection = send(request('/healthz'), 4)
+    await vi.waitFor(() => expect(connection.text.match(/HTTP\/1\.1 200/g)).toHaveLength(4), 3000)
+    expect(connection.isOpen).toBe(true)
+  })
+
+  test('eine nach der anderen gehen beliebig viele', async () => {
+    const socket = dial()
+    for (const path of Array(20).fill(['/healthz', '/unbekannt', '/api/v1/site', '/fails']).flat()) {
+      const answered = new Promise<Buffer>((resolve) => socket.once('data', resolve))
+      socket.write(request(path))
+      expect((await answered).toString()).toMatch(/^HTTP/)
+    }
+    expect(socket.destroyed).toBe(false)
+  })
+})
+
+test('ist die Verbindung schon weg, gibt es keine IP-Adresse und auch keinen Fehler', () => {
+  const gone = { ip: undefined, server: t.app, headers: {}, cookies: {} } as unknown as FastifyRequest
+  expect(t.app.clientKey(gone)).toBe('ip:')
 })
 
 describe('Langsam ist nicht untätig', () => {

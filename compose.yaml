@@ -51,7 +51,8 @@ services:
     security_opt:
       - no-new-privileges
     # What the system keeps for each connection until the other side takes it counts for the memory
-    # below, and the app cannot see it. By default, it is up to 4 MB.
+    # below, and the app cannot see it. By default, it is up to 4 MB, and 300 connections are enough
+    # to crash the app. If the container does not start because of this setting, see the README.
     sysctls:
       net.ipv4.tcp_wmem: 4096 16384 262144
     # Equal values: no swap.

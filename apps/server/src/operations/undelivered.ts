@@ -1,3 +1,4 @@
+import { ServerResponse, type IncomingMessage, type RequestListener, type Server } from 'node:http'
 import type { Socket } from 'node:net'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { AppError } from '../errors.js'
@@ -16,10 +17,16 @@ export const connectionTimes = { stalled: MINUTE }
  */
 export const undeliveredLimits = { account: 8 * MB, ip: 32 * MB }
 /**
- * What a request counts at least, from its beginning. A file is read piece by piece, as the client takes it, so that only
- * about this much of it waits in memory, whatever its size.
+ * What a request counts at least, from its beginning. A file is read piece by piece, as the client
+ * takes it, so that only about this much of it waits in memory, whatever its size.
  */
 const MIN_BYTES = 64 * 1024
+
+/**
+ * How many requests one connection may send ahead of their answers. Browsers and reverse proxies wait
+ * for each answer. Everything beyond is an attack: 64 KB hold more than a thousand small requests.
+ */
+const MAX_AHEAD = 4
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -37,6 +44,7 @@ declare module 'fastify' {
  * once the answer before it is counted.
  */
 export function registerUndelivered(app: FastifyInstance): void {
+  skipAfterReset(app.server)
   const waiting = new Map<string, number>()
 
   const add = (key: string, bytes: number) => {
@@ -78,5 +86,40 @@ export function registerUndelivered(app: FastifyInstance): void {
   app.addHook('onSend', async (req, reply, payload) => {
     const bytes = typeof payload === 'string' || Buffer.isBuffer(payload) ? Buffer.byteLength(payload) : 0
     if (bytes > MIN_BYTES) count(req, reply, bytes - MIN_BYTES)
+  })
+}
+
+const unanswered = new WeakMap<Socket, number>()
+
+/**
+ * Resets connections with too many requests at once, whatever they ask for. Node creates one of these
+ * for every request, also for those that it answers itself because their headers are wrong.
+ */
+export class CountedResponse<Req extends IncomingMessage = IncomingMessage> extends ServerResponse<Req> {
+  constructor(...args: ConstructorParameters<typeof ServerResponse<Req>>) {
+    super(...args)
+    const [{ socket }] = args
+    // The rest of what had arrived before the reset.
+    if (socket.destroyed) return
+    const count = unanswered.get(socket) ?? 0
+    if (count >= MAX_AHEAD) {
+      socket.resetAndDestroy()
+      return
+    }
+    unanswered.set(socket, count + 1)
+    // Comes after every end: all of it is with the system, or the connection is gone.
+    this.once('close', () => unanswered.set(socket, unanswered.get(socket)! - 1))
+  }
+}
+
+/**
+ * Not in a hook: Node reads all requests that have arrived in one go, and what Fastify creates for
+ * them before the reset takes effect would fill the memory.
+ */
+function skipAfterReset(server: Server): void {
+  const [handle] = server.listeners('request') as RequestListener[]
+  server.removeAllListeners('request')
+  server.on('request', (req, res) => {
+    if (!req.socket.destroyed) handle!(req, res)
   })
 }

@@ -19,7 +19,7 @@ import { operatorRoutes } from './operations/operator.js'
 import { registerRequestLimit } from './operations/request-limit.js'
 import { siteRoutes } from './operations/site.js'
 import { registerSlots } from './operations/slots.js'
-import { connectionTimes, registerUndelivered } from './operations/undelivered.js'
+import { connectionTimes, CountedResponse, registerUndelivered } from './operations/undelivered.js'
 
 export interface AppDeps {
   config: Config
@@ -47,6 +47,8 @@ export async function buildApp(deps: AppDeps, onRoute?: (route: RouteOptions) =>
     requestTimeout: REQUEST_TIMEOUT,
     // Nor with an answer that it does not read.
     connectionTimeout: connectionTimes.stalled,
+    // Nor may it send many requests without waiting for the answers.
+    http: { ServerResponse: CountedResponse },
     // Counted from this server outwards: what comes before the entries of our own proxies was
     // written by the client itself.
     trustProxy: (_address: string, hop: number) => hop < config.TRUST_PROXY,
