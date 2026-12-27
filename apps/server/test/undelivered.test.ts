@@ -125,6 +125,14 @@ test('ohne Anmeldung zählt die IP-Adresse; Angemeldete dahinter und die Überwa
   expect((await get('/api/v1/site', headers)).statusCode).toBe(200)
 })
 
+test('ohne Anmeldung zählen auch die Anfragen, deren Antwort noch nicht bereit ist', async () => {
+  undeliveredLimits.ip = 10 * 64 * 1024
+  // As in a burst: all of them arrive before the first answer.
+  const connections = await Promise.all(Array.from({ length: 40 }, () => open(request('/long'))))
+  expect(connections.filter(({ status }) => status === 200)).toHaveLength(10)
+  expect(connections.filter(({ status }) => status === 429)).toHaveLength(30)
+})
+
 describe('Die Zählung endet mit jeder Antwort', () => {
   const read = ({ socket }: Awaited<ReturnType<typeof open>>) => socket.resume()
   test.each([

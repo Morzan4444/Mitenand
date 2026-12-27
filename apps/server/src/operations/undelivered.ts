@@ -1,5 +1,5 @@
 import type { Socket } from 'node:net'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { AppError } from '../errors.js'
 import { MB, MINUTE } from '../units.js'
 
@@ -16,7 +16,7 @@ export const connectionTimes = { stalled: MINUTE }
  */
 export const undeliveredLimits = { account: 8 * MB, ip: 32 * MB }
 /**
- * What an answer counts at least. A file is read piece by piece, as the client takes it, so that only
+ * What a request counts at least, from its beginning. A file is read piece by piece, as the client takes it, so that only
  * about this much of it waits in memory, whatever its size.
  */
 const MIN_BYTES = 64 * 1024
@@ -45,6 +45,17 @@ export function registerUndelivered(app: FastifyInstance): void {
     else waiting.delete(key)
   }
 
+  /** Until all of it is with the system, or the connection is gone. */
+  const count = (req: FastifyRequest, reply: FastifyReply, bytes: number) => {
+    // Streams of events have their own rules, see live/routes.ts.
+    if (req.routeOptions.config.endsWithClient) return
+    // The client has left. Nothing is sent any more, and nothing would tell the end.
+    if (reply.raw.destroyed) return
+    const key = app.clientKey(req)
+    add(key, bytes)
+    reply.raw.once('close', () => add(key, -bytes))
+  }
+
   app.decorate('undelivered', waiting)
   app.decorate('assertReadsAnswers', (key: string) => {
     const limit = key.startsWith('ip:') ? undeliveredLimits.ip : undeliveredLimits.account
@@ -61,17 +72,11 @@ export function registerUndelivered(app: FastifyInstance): void {
     })
     // Whoever watches over the server must always get an answer.
     if (req.routeOptions.url !== '/healthz') app.assertReadsAnswers(app.clientKey(req))
+    // Already now, or a burst of requests would pass before the first of their answers counts.
+    count(req, reply, MIN_BYTES)
   })
   app.addHook('onSend', async (req, reply, payload) => {
-    // Streams of events have their own rules, see live/routes.ts.
-    if (req.routeOptions.config.endsWithClient) return
-    // The client has left. Nothing is sent any more, and nothing would tell the end.
-    if (reply.raw.destroyed) return
     const bytes = typeof payload === 'string' || Buffer.isBuffer(payload) ? Buffer.byteLength(payload) : 0
-    const key = app.clientKey(req)
-    const counted = Math.max(bytes, MIN_BYTES)
-    add(key, counted)
-    // Once all of it is with the system, or the connection is gone.
-    reply.raw.once('close', () => add(key, -counted))
+    if (bytes > MIN_BYTES) count(req, reply, bytes - MIN_BYTES)
   })
 }

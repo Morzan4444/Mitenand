@@ -110,6 +110,8 @@ Bei allen `LIMIT_`-Variablen schaltet `0` die Grenze aus. Einige Grenzen sind fe
 | `UPLOAD_DIR` | `/data/uploads` | Belegfotos. Hier gehört ein Volume hin, das der Benutzer 1000 beschreiben darf. |
 | `WEB_DIR` | `/app/apps/web/dist` | Gebaute Weboberfläche |
 
+Starte das Image dann auch mit `--memory 1g --memory-swap 1g` und `--sysctl net.ipv4.tcp_wmem="4096 16384 262144"`, wie es `compose.yaml` tut. Ohne die zweite Angabe kann jede Verbindung, auf der niemand liest, mehrere MB belegen, und einige hundert davon bringen die App zum Absturz.
+
 **Andere Datenbank:** Getestet ist PostgreSQL 17. Die App braucht eine eigene Datenbank und einen eigenen Benutzer mit `BYPASSRLS`, dem sie gehört. `SUPERUSER` geht auch, ist aber gefährlicher: Eine Lücke in der App könnte dann Programme auf dem Datenbankserver starten. So richtest du beides als Superuser ein:
 
 ```sql
